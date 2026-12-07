@@ -4,13 +4,14 @@
 
 <p align="center">
   <b>EP.01 — 「始まり」 · un lector de mangas con un diseño fresco, lejos de las apps de siempre</b><br>
-  <sub>Windows + Android · gratis · sin publicidad · sin cuentas raras</sub>
+  <sub>Windows + Android · español e inglés · gratis · sin publicidad · sin cuentas raras</sub>
 </p>
 
 <p align="center">
   <a href="../../releases/latest"><img alt="Descargar" src="https://img.shields.io/badge/%E2%96%B6%20DESCARGAR-ff5a1f?style=for-the-badge&labelColor=111111"></a>
   <img alt="Windows" src="https://img.shields.io/badge/WINDOWS-111111?style=for-the-badge">
   <img alt="Android" src="https://img.shields.io/badge/ANDROID-111111?style=for-the-badge">
+  <img alt="Español e inglés" src="https://img.shields.io/badge/ESPA%C3%91OL%20%C2%B7%20ENGLISH-111111?style=for-the-badge">
   <img alt="Rust" src="https://img.shields.io/badge/hecho%20en-RUST-ff5a1f?style=for-the-badge&labelColor=111111">
 </p>
 
@@ -52,6 +53,7 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 | 📴 **Sin internet** | Baja solo los capítulos que te faltan de lo que estás leyendo, y vos decidís cuánto espacio usa (en el teléfono, también si baja solo con Wi-Fi). |
 | 🗃️ **Tus archivos** | En Windows: CBZ, CBR, PDF y carpetas de imágenes. En Android: CBZ, PDF y carpetas de imágenes. |
 | 🔥 **Combo** | Terminá capítulos seguidos y sumás ×2, ×3, ×4… |
+| 🌐 **Español e inglés** | Elegís el idioma en Primeros pasos y lo cambiás cuando quieras en Ajustes. |
 | 🎵 **Música** *(Windows)* | YouTube, Spotify o tus mp3: un vinilo que gira mientras leés. |
 
 ## 第3話 · Instalar
@@ -63,6 +65,8 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 3. Explorá, tocá una portada, **+ AGREGAR**… y a leer. 🔥
 
 > **¿Windows te avisa que no reconoce el programa?** Es porque todavía no está firmado: está en trámite la firma gratuita de [SignPath Foundation](https://signpath.org) ([política de firma](CODE_SIGNING.md)). Mientras tanto: *Más información › Ejecutar de todas formas.*
+>
+> **¿Android te avisa que no reconoce la app?** Es Play Protect: aparece con las apps que no vienen de Play Store y todavía no están verificadas por Google. Esa verificación está pendiente. Mientras tanto: *Más detalles › Instalar de todas formas.*
 
 ## 第4話 · Fuentes
 
