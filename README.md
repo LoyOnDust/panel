@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="PANEL — lector de mangas con alma de opening" width="100%">
+  <img src="docs/banner.png" alt="PANEL — lector de mangas y cómics para Windows y Android" width="100%">
 </p>
 
 <p align="center">
