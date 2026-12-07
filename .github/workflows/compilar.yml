@@ -53,7 +53,7 @@ jobs:
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
-          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-33" "build-tools;34.0.0"
           echo "Plataformas instaladas:"; ls "$SDK/platforms"
           # cargo-apk mira estas variables: todas al mismo SDK
           echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
