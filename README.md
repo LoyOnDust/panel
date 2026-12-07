@@ -66,7 +66,7 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 
 > **¿Windows te avisa que no reconoce el programa?** Es porque todavía no está firmado: está en trámite la firma gratuita de [SignPath Foundation](https://signpath.org) ([política de firma](CODE_SIGNING.md)). Mientras tanto: *Más información › Ejecutar de todas formas.*
 >
-> **¿Android te avisa que no reconoce la app?** Es Play Protect: aparece con las apps que no vienen de Play Store y todavía no están verificadas por Google. Esa verificación está pendiente. Mientras tanto: *Más detalles › Instalar de todas formas.*
+> **Android:** Panel está registrada en el Android Developer Console de Google (paquete `ar.panel.lector`, firmada con una llave verificada). Si igual tu teléfono muestra un aviso de seguridad (algunas marcas, como Xiaomi, tienen su propio escáner), tocá *Más detalles › Instalar de todas formas.*
 
 ## 第4話 · Fuentes
 
