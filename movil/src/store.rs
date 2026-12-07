@@ -112,7 +112,13 @@ impl Store {
     }
 
     pub fn load() -> Store {
-        std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        // sin datos guardados se arma desde "{}" para que valgan los valores de fábrica de cada campo
+        // (animación HOJA, sentido manga…), que Default no conoce
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .or_else(|| serde_json::from_str("{}").ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -185,6 +191,13 @@ pub fn chapter_number(c: &ChapterRef, idx: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn de_fabrica_hoja_y_manga() {
+        let s: Store = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.page_anim, 2);
+        assert!(s.rtl);
+    }
+
     #[test]
     fn numero_de_capitulo() {
         let c = |n: &str| ChapterRef { name: n.into(), url: String::new(), date: String::new() };
