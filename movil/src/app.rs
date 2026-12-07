@@ -295,23 +295,29 @@ impl App {
         }
         self.offline_at = t;
         let mut lists: Vec<Vec<(String, String)>> = vec![];
-        for i in self.store.reading() {
+        let reading = self.store.reading();
+        // optimizado: lo que te falta leer de lo que estás leyendo (y lo leído se borra);
+        // toda la biblioteca: todos los capítulos de todo (primero lo que estás leyendo)
+        let all = self.store.offline_all;
+        let order: Vec<usize> = if all { reading.iter().copied().chain((0..self.store.series.len()).filter(|i| !reading.contains(i))).collect() } else { reading };
+        for i in order {
             let s = &self.store.series[i];
             if s.url.starts_with("local:") {
                 continue;
             }
-            let v: Vec<(String, String)> = s
-                .chapters
-                .iter()
-                .enumerate()
-                .skip(s.chapter)
-                .take(crate::offline::AHEAD)
-                .map(|(k, c)| (c.url.clone(), format!("{} · EP.{}", s.title, store::chapter_number(c, k))))
-                .collect();
+            let label = |k: usize| format!("{} · EP.{}", s.title, store::chapter_number(&s.chapters[k], k));
+            let start = s.chapter.min(s.chapters.len());
+            let v: Vec<(String, String)> = if all {
+                (start..s.chapters.len()).chain(0..start).map(|k| (s.chapters[k].url.clone(), label(k))).collect()
+            } else {
+                (start..s.chapters.len()).take(crate::offline::AHEAD).map(|k| (s.chapters[k].url.clone(), label(k))).collect()
+            };
             lists.push(v);
         }
+        // de a uno por manga: el próximo de cada uno, después el siguiente de cada uno…
         let mut chapters = vec![];
-        for k in 0..crate::offline::AHEAD {
+        let longest = lists.iter().map(|v| v.len()).max().unwrap_or(0);
+        for k in 0..longest {
             for v in &lists {
                 if let Some(c) = v.get(k) {
                     chapters.push(c.clone());

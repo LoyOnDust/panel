@@ -43,6 +43,23 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("ÚLTIMOS CAPÍTULOS", "LATEST CHAPTERS"),
+    ("recién actualizados", "just updated"),
+    ("SERIES NUEVAS", "NEW SERIES"),
+    ("recién llegadas", "just added"),
+    ("según tus géneros favoritos", "from your favorite genres"),
+    ("SIN LEER", "UNREAD"),
+    ("lo que te falta de tus mangas", "what's left in your manga"),
+    ("Cuando agregues mangas, acá aparecen los capítulos que te faltan leer.", "When you add manga, the chapters you haven't read show up here."),
+    ("Estás al día con todo.", "You're up to date with everything."),
+    ("Toda la biblioteca: baja todos los capítulos de todos tus mangas (primero los de LEYENDO) y no borra nada. Ocupa mucho: subí el límite.", "Whole library: downloads every chapter of all your manga (READING first) and deletes nothing. It takes a lot of space: raise the limit."),
+    ("QUÉ BAJAR", "WHAT TO DOWNLOAD"),
+    ("OPTIMIZADO", "OPTIMIZED"),
+    ("TODA LA BIBLIOTECA", "WHOLE LIBRARY"),
+    ("SIN LÍMITE", "NO LIMIT"),
+    ("sin límite", "no limit"),
+    ("TODA LA BIBLIOTECA: mientras Panel está abierto, baja todos los capítulos de todos tus mangas (primero los que estás leyendo) y no borra nada. Ocupa mucho: elegí bien el espacio.", "WHOLE LIBRARY: while Panel is open, it downloads every chapter of all your manga (the ones you're reading first) and deletes nothing. It takes a lot of space: pick it carefully."),
+    ("OPTIMIZADO: mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.", "OPTIMIZED: while Panel is open, it downloads only what you still have to read from the manga you're reading, and deletes what you already read."),
     ("← MANGA", "← MANGA"),
     ("CÓMIC →", "COMIC →"),
     ("RECIÉN SALIDOS", "LATEST"),

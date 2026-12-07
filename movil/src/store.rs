@@ -118,6 +118,9 @@ pub struct Store {
     /// Bajar solo con Wi-Fi (no gasta datos).
     #[serde(default = "yes")]
     pub offline_wifi: bool,
+    /// Bajar toda la biblioteca (todos los capítulos, y no se borra lo leído) en vez de solo lo que falta leer.
+    #[serde(default)]
+    pub offline_all: bool,
     /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
     #[serde(default = "two")]
     pub page_anim: u8,

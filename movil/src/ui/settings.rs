@@ -117,21 +117,29 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             // ---------- sin internet ----------
             section(&p, Pos2::new(x0, y), i18n::tr("SIN INTERNET"), true);
             y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste."), 12.0, cw - 8.0, 60.0);
+            let what = if app.store.offline_all {
+                i18n::tr("TODA LA BIBLIOTECA: mientras Panel está abierto, baja todos los capítulos de todos tus mangas (primero los que estás leyendo) y no borra nada. Ocupa mucho: elegí bien el espacio.")
+            } else {
+                i18n::tr("OPTIMIZADO: mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.")
+            };
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), what, 12.0, cw - 8.0, 80.0);
             y += h + 10.0;
-            let rows: [(&str, Vec<String>, usize); 3] = [
+            const MBS: [u32; 7] = [500, 1024, 2048, 5120, 10240, 20480, u32::MAX];
+            let rows: [(&str, Vec<String>, usize); 4] = [
+                (i18n::tr("QUÉ BAJAR"), vec![i18n::tr("OPTIMIZADO").into(), i18n::tr("TODA LA BIBLIOTECA").into()], app.store.offline_all as usize),
                 (i18n::tr("BAJAR SOLO"), vec![i18n::tr("SÍ").into(), i18n::tr("NO").into()], if app.store.offline_on { 0 } else { 1 }),
                 (i18n::tr("CON"), vec![i18n::tr("SOLO WI-FI").into(), i18n::tr("WI-FI Y DATOS").into()], if app.store.offline_wifi { 0 } else { 1 }),
-                (i18n::tr("ESPACIO"), ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB"].iter().map(|s| s.to_string()).collect(), [500u32, 1024, 2048, 5120, 10240].iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
+                (i18n::tr("ESPACIO"), ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", i18n::tr("SIN LÍMITE")].iter().map(|s| s.to_string()).collect(), MBS.iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
             ];
             for (k, (lab, opts, on)) in rows.iter().enumerate() {
                 p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
                 let mut cy = y + 22.0;
                 if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("off_{k}")) {
                     match k {
-                        0 => app.store.offline_on = pick == 0,
-                        1 => app.store.offline_wifi = pick == 0,
-                        _ => app.store.offline_mb = [500u32, 1024, 2048, 5120, 10240][pick],
+                        0 => app.store.offline_all = pick == 1,
+                        1 => app.store.offline_on = pick == 0,
+                        2 => app.store.offline_wifi = pick == 0,
+                        _ => app.store.offline_mb = MBS[pick],
                     }
                     app.dirty = true;
                     app.offline_at = -10.0;
@@ -143,12 +151,13 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let limit = app.store.offline_mb as u64 * 1024 * 1024;
             let bar = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 18.0));
             skew_box(&p, bar, 5.0, WHITE, Stroke::new(2.0, INK));
-            let k = (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0);
+            let k = if app.store.offline_mb == u32::MAX { 0.0 } else { (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0) };
             if k > 0.0 {
                 skew_box(&p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
             }
             y += 28.0;
-            let mut lines = vec![tf!("{} de {} capítulos · {} de {}", "{} of {} chapters · {} of {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), crate::offline::fmt_bytes(limit))];
+            let cap = if app.store.offline_mb == u32::MAX { i18n::tr("sin límite").to_string() } else { crate::offline::fmt_bytes(limit) };
+            let mut lines = vec![tf!("{} de {} capítulos · {} de {}", "{} of {} chapters · {} of {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), cap)];
             if !st.busy.is_empty() {
                 lines.push(if st.page.1 > 0 { tf!("bajando {} · pág {}/{}", "downloading {} · pg {}/{}", st.busy, st.page.0, st.page.1) } else { tf!("bajando {}", "downloading {}", st.busy) });
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));

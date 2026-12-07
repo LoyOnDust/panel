@@ -393,7 +393,7 @@ impl App {
         let paused: Vec<usize> = all.iter().copied().filter(|&i| self.list_status(i) == "PAUSED").collect();
         let wc_rows = self.wc_rows.clone();
         // filas: las dos de siempre y, si la pantalla es alta, más
-        let mut rows: Vec<(&str, Color32, Color32, Option<Vec<usize>>, Option<Vec<crate::net::Trend>>)> = vec![(if hay_nuevos { i18n::tr("CAPS NUEVOS") } else { i18n::tr("SEGUÍ LEYENDO") }, ORANGE, INK, Some(row0), None)];
+        let mut rows: Vec<(&str, Color32, Color32, Option<Vec<usize>>, Option<Vec<crate::net::Trend>>)> = vec![(if hay_nuevos { i18n::tr("SIN LEER") } else { i18n::tr("SEGUÍ LEYENDO") }, ORANGE, INK, Some(row0), None)];
         if !self.trending.is_empty() {
             rows.push((i18n::tr("POPULARES"), INK, WHITE, None, Some(self.trending.clone())));
         } else {
@@ -404,7 +404,7 @@ impl App {
         for (k, (name, items)) in wc_rows.iter().enumerate() {
             let items: Vec<crate::net::Trend> = items.iter().filter(|it| !self.in_library(&it.url)).cloned().collect();
             if !items.is_empty() {
-                rows.push((crate::i18n::tr(name.as_str()), wc_cols[k % 3], WHITE, None, Some(items)));
+                rows.push((crate::i18n::tr(crate::sources::row_label(name.as_str()).0), wc_cols[k % 3], WHITE, None, Some(items)));
             }
         }
         if !self.trending.is_empty() && !favs.is_empty() {

@@ -72,6 +72,9 @@ pub struct Store {
     pub offline_on: bool,
     #[serde(default = "fifty")]
     pub offline_gb: f32,
+    /// Bajar toda la biblioteca (todos los capítulos, y no se borra lo leído) en vez de solo lo que falta leer.
+    #[serde(default)]
+    pub offline_all: bool,
     #[serde(default = "musica")]
     pub music_dir: PathBuf,
     /// Playlists elegidas para tener sin internet (links).
@@ -178,6 +181,7 @@ impl Default for Store {
             music_repeat: 0,
             offline_on: true,
             offline_gb: 50.0,
+            offline_all: false,
             music_dir: musica(),
             offline_lists: vec![],
             rail_open: false,

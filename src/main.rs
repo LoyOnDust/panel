@@ -1114,22 +1114,27 @@ impl App {
         }
         offline::set_music_dir(&self.store.music_dir);
         let mut lists: Vec<(u64, Vec<(String, String)>)> = Vec::new();
+        // optimizado: lo que te falta leer de lo que está en LEYENDO (lo leído se borra);
+        // toda la biblioteca: todos los capítulos de todo, y no se borra nada
+        let all = self.store.offline_all;
         for (i, s) in self.series.iter().enumerate() {
-            if !s.chapters.iter().any(|c| matches!(c.kind, library::Kind::Web)) || self.list_status(i) != "CURRENT" {
+            let reading = self.list_status(i) == "CURRENT";
+            if !s.chapters.iter().any(|c| matches!(c.kind, library::Kind::Web)) || (!all && !reading) {
                 continue;
             }
             let pr = self.store.progress.get(&s.key);
-            let start = pr.map(|p| p.chapter).unwrap_or(0);
+            let start = pr.map(|p| p.chapter).unwrap_or(0).min(s.chapters.len());
             let done: Vec<usize> = pr.map(|p| p.finished.clone()).unwrap_or_default();
-            let v: Vec<(String, String)> = s
-                .chapters
-                .iter()
-                .enumerate()
-                .skip(start)
-                .filter(|(k, c)| matches!(c.kind, library::Kind::Web) && (!done.contains(k) || *k == start))
+            let order: Vec<usize> = if all { (start..s.chapters.len()).chain(0..start).collect() } else { (start..s.chapters.len()).collect() };
+            let v: Vec<(String, String)> = order
+                .into_iter()
+                .map(|k| (k, &s.chapters[k]))
+                .filter(|(k, c)| matches!(c.kind, library::Kind::Web) && (all || !done.contains(k) || *k == start))
                 .map(|(k, c)| (c.path.to_string_lossy().to_string(), format!("{} · EP.{}", s.title, c.number(k))))
                 .collect();
-            lists.push((pr.map(|p| p.last_read).unwrap_or(0), v));
+            // primero lo que estás leyendo, después lo demás (por última lectura)
+            let last = pr.map(|p| p.last_read).unwrap_or(0);
+            lists.push((if reading { u64::MAX / 2 + last } else { last }, v));
         }
         lists.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
         // de a uno por manga: el próximo de cada uno, después el siguiente de cada uno…

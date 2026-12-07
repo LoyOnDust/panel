@@ -969,8 +969,20 @@ impl App {
             self.mark_dirty();
         }
         y += 42.0;
+        // qué bajar: lo justo o toda la biblioteca
+        let all = self.store.offline_all;
+        for (k, lab) in [i18n::tr("OPTIMIZADO"), i18n::tr("TODA LA BIBLIOTECA")].into_iter().enumerate() {
+            let b = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * 200.0, y), Vec2::new(190.0, 32.0));
+            let on = all == (k == 1);
+            if skew_button(ui, b, lab, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("off_all", k))).clicked() && !on {
+                self.store.offline_all = k == 1;
+                self.offline_sent = -100.0;
+                self.mark_dirty();
+            }
+        }
+        y += 44.0;
         let g = p.layout(
-            i18n::tr("Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ⤓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.").to_string(),
+            if all { i18n::tr("Toda la biblioteca: baja todos los capítulos de todos tus mangas (primero los de LEYENDO) y no borra nada. Ocupa mucho: subí el límite.") } else { i18n::tr("Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ⤓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.") }.to_string(),
             body(12.0),
             INK,
             inner.width(),

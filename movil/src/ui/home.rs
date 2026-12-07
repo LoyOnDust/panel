@@ -17,7 +17,7 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
     // un mismo gesto mueve una sola cosa: hacia los costados la fila, hacia arriba o abajo la pantalla
     let axis = gesture_axis(ui);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+    let off = ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: if axis == Axis::Side { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::OnTouch }, ..Default::default() }).show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), total_h), egui::Sense::hover());
             hero(app, ui, Rect::from_min_size(area.min, Vec2::new(area.width(), HERO_H)), t);
@@ -30,15 +30,29 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 source_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)), k);
                 y += ROW;
             }
-        });
+        })
+        .state
+        .offset()
+        .y
     });
+    // al bajar, una franja detrás de la barra del sistema (la hora y los íconos no pisan los títulos)
+    let k = ((off.inner - HERO_H * 0.6) / 60.0).clamp(0.0, 1.0);
+    if k > 0.0 {
+        let strip = Rect::from_min_size(r.min, Vec2::new(r.width(), STATUS_H));
+        ui.painter().rect_filled(strip, 0.0, alpha(BG, k));
+        ui.painter().line_segment([strip.left_bottom(), strip.right_bottom()], Stroke::new(3.0, alpha(ORANGE, k)));
+    }
 }
+
+/// Alto de la barra del sistema (hora, batería) que queda arriba de todo.
+const STATUS_H: f32 = 38.0;
 
 /// Una fila de la fuente principal (RECIÉN SALIDOS, NUEVOS…).
 fn source_row(app: &mut App, ui: &mut egui::Ui, r: Rect, k: usize) {
     let p = ui.painter_at(r);
     let name = app.home_rows[k].name.clone();
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), crate::i18n::tr(&name), k % 2 == 1);
+    let (label, sub) = crate::sources::row_label(&name);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), crate::i18n::tr(label), crate::i18n::tr(sub), k % 2 == 1, r.right() - 18.0);
     let items: Vec<(Item, Option<String>)> = match &app.home_rows[k].items {
         Some(Ok(v)) => v.iter().take(30).map(|it| (it.clone(), if app.store.find(&it.url).is_some() { None } else { Some("+".to_string()) })).collect(),
         Some(Err(e)) => {
@@ -242,7 +256,7 @@ fn cover_row(app: &mut App, ui: &mut egui::Ui, r: Rect, id: &str, items: &[(Item
 
 fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("CAPÍTULOS NUEVOS"), false);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("SIN LEER"), i18n::tr("lo que te falta de tus mangas"), false, r.right() - 18.0);
     // como en la compu: de lo que ya empezaste, los capítulos que te faltan leer
     let mut list: Vec<(usize, usize)> = (0..app.store.series.len())
         .filter(|&i| !matches!(app.store.ani_of(i).map(|a| a.status.as_str()), Some("DROPPED" | "COMPLETED")))
@@ -258,7 +272,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
         })
         .collect();
     if items.is_empty() {
-        let msg = if app.store.series.is_empty() { i18n::tr("Cuando agregues mangas, acá aparecen los capítulos nuevos.") } else { i18n::tr("Nada nuevo por ahora.") };
+        let msg = if app.store.series.is_empty() { i18n::tr("Cuando agregues mangas, acá aparecen los capítulos que te faltan leer.") } else { i18n::tr("Estás al día con todo.") };
         paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);
         return;
     }
@@ -269,8 +283,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
 
 fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("POPULARES"), true);
-    p.text(Pos2::new(r.right() - 18.0, r.top() + 14.0), Align2::RIGHT_CENTER, crate::sources::main_name(), body(11.0), INK);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("POPULARES"), &tf!("lo más leído en {}", "most read on {}", crate::sources::main_name()), true, r.right() - 18.0);
     let items: Vec<(Item, Option<String>)> = match &app.popular {
         Some(Ok((v, _))) => v
             .iter()

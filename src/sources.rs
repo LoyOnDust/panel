@@ -1333,6 +1333,17 @@ pub fn group_options(spec: &Spec, which: &str) -> Vec<(String, String)> {
 }
 
 /// Nombre en castellano de un género (los sitios los dan en inglés).
+/// Nombre claro para una fila de la fuente (las fuentes dicen "RECIÉN SALIDOS" o "NUEVOS", que se confunden
+/// con los capítulos nuevos de tu biblioteca) y una línea que explica qué hay.
+pub fn row_label(name: &str) -> (&str, &str) {
+    match name {
+        "RECIÉN SALIDOS" => ("ÚLTIMOS CAPÍTULOS", "recién actualizados"),
+        "NUEVOS" => ("SERIES NUEVAS", "recién llegadas"),
+        "PARA VOS" => ("PARA VOS", "según tus géneros favoritos"),
+        _ => (name, ""),
+    }
+}
+
 pub fn genero_es(g: &str) -> &str {
     if crate::i18n::en() {
         return g;

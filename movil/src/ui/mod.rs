@@ -206,6 +206,18 @@ pub fn section(p: &egui::Painter, pos: Pos2, label: &str, dark: bool) -> Rect {
     r
 }
 
+/// Título de una fila con una línea chiquita a la derecha que explica qué hay (si entra).
+pub fn section_sub(p: &egui::Painter, pos: Pos2, label: &str, sub: &str, dark: bool, right: f32) -> Rect {
+    let r = section(p, pos, label, dark);
+    if !sub.is_empty() {
+        let g = p.layout_no_wrap(sub.to_string(), body(11.0), alpha(INK, 0.75));
+        if r.right() + 14.0 + g.size().x < right {
+            p.galley(Pos2::new(right - g.size().x, r.center().y - g.size().y / 2.0), g, INK);
+        }
+    }
+    r
+}
+
 /// Botón cuadrado con ícono (volver, buscar…).
 pub fn icon_button(ui: &mut egui::Ui, r: Rect, ic: &str, fill: Color32, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, egui::Sense::click());
