@@ -5,6 +5,7 @@
 //!   (JPEG, achicadas al tamaño de lectura y en grises si la página es blanco y negro).
 //!   Esa carpeta es solo de Panel: nunca se tocan otros archivos.
 //! - Música: `G:\Musica\<id>.m4a`. Solo se borran los temas que bajó Panel (anotados en `.panel-musica.txt`).
+use crate::i18n::{self, tf};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -91,7 +92,7 @@ pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Baja un capítulo entero de WeebCentral y lo guarda comprimido. Devuelve lo que ocupa.
 fn download_chapter(url: &str, status: &Arc<Mutex<Status>>) -> Result<u64, String> {
-    let dest = file_for(url).ok_or("sin carpeta de biblioteca")?;
+    let dest = file_for(url).ok_or(i18n::tr("sin carpeta de biblioteca"))?;
     let dir = dest.parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     hide_dir(&dir);
@@ -325,7 +326,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
         // ---- un tema de la cola por vuelta
         let tracks = want.clone().unwrap_or_default();
         if let Some(id) = tracks.iter().find(|id| !has_track(id) && !failed.contains(*id)).cloned() {
-            st.lock().unwrap_or_else(|e| e.into_inner()).busy = "música de tus playlists".into();
+            st.lock().unwrap_or_else(|e| e.into_inner()).busy = i18n::tr("música de tus playlists").into();
             ctx.request_repaint();
             match crate::music::download_audio_pub(&id, &plan.browser) {
                 Ok(_) => {
@@ -334,7 +335,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
                 }
                 Err(e) => {
                     failed.insert(id.clone());
-                    st.lock().unwrap_or_else(|e| e.into_inner()).last_error = format!("tema {id}: {e}");
+                    st.lock().unwrap_or_else(|e| e.into_inner()).last_error = tf!("tema {id}: {e}", "track {id}: {e}");
                 }
             }
         }

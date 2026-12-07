@@ -1,4 +1,5 @@
 //! Todo lo que tarda (internet, imágenes) va en hilos aparte; la pantalla nunca espera.
+use crate::i18n::{self, tf};
 use crate::net;
 use crate::sources::{self, ChapterRef, Item, Query};
 use eframe::egui;
@@ -130,7 +131,7 @@ fn run(job: Job) -> Done {
         }
         Job::RepoFetch { loc } => Done::Repo { result: sources::fetch_repo(&loc), loc },
         Job::Install { loc, entry } => Done::Installed(sources::install(&loc, &entry)),
-        Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| "ese código no anduvo: copialo entero y probá de nuevo".to_string())),
+        Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| i18n::tr("ese código no anduvo: copialo entero y probá de nuevo").to_string())),
         Job::Row { token, sort } => Done::Row { token, result: sources::browse(&Query { sort, ..Default::default() }, 0) },
         Job::AniImport { .. } => unreachable!("se maneja aparte"),
         Job::AniSet { token, url, title, ani, status, progress, score } => {
@@ -138,9 +139,9 @@ fn run(job: Job) -> Done {
             match id {
                 Some(id) => match net::ani_save(&token, id, status.as_deref(), progress, score) {
                     Ok(()) => Done::AniLinked { url, id: Some(id) },
-                    Err(e) => Done::Msg(format!("AniList: {e}")),
+                    Err(e) => Done::Msg(tf!("AniList: {e}", "AniList: {e}")),
                 },
-                None => Done::Msg(format!("AniList: no encontré «{title}»")),
+                None => Done::Msg(tf!("AniList: no encontré «{title}»", "AniList: couldn't find «{title}»")),
             }
         }
         Job::AniGenres { ids } => Done::AniGenres(ids.chunks(50).filter_map(|c| net::ani_genres(c).ok()).flatten().collect()),
@@ -155,7 +156,7 @@ fn run(job: Job) -> Done {
             }
             let include: Vec<String> = genres.iter().filter_map(|t| known.iter().find(|(n, v)| n.eq_ignore_ascii_case(t) || v.eq_ignore_ascii_case(t) || (t == "Sci-Fi" && n.eq_ignore_ascii_case("sci-fi"))).map(|(_, v)| v.clone())).collect();
             if include.is_empty() {
-                Done::Row { token, result: Err("todavía no hay géneros para elegir".into()) }
+                Done::Row { token, result: Err(i18n::tr("todavía no hay géneros para elegir").into()) }
             } else {
                 Done::Row { token, result: sources::browse(&Query { include, ..Default::default() }, 0) }
             }
@@ -166,7 +167,7 @@ fn run(job: Job) -> Done {
             match id {
                 Some(id) => match net::ani_save(&token, id, Some("CURRENT"), Some(progress), None) {
                     Ok(()) => Done::AniLinked { url, id: Some(id) },
-                    Err(e) => Done::Msg(format!("AniList: {e}")),
+                    Err(e) => Done::Msg(tf!("AniList: {e}", "AniList: {e}")),
                 },
                 None => Done::AniLinked { url, id: None },
             }
@@ -206,7 +207,7 @@ fn ani_import(token: &str, have: &[i64], done: &Sender<Done>, ctx: &egui::Contex
     let list = match list {
         Ok(l) => l,
         Err(e) => {
-            send(Done::Msg(format!("AniList: {e}")));
+            send(Done::Msg(tf!("AniList: {e}", "AniList: {e}")));
             return;
         }
     };

@@ -77,6 +77,9 @@ pub struct Store {
     pub src_opts: BTreeMap<String, BTreeMap<String, usize>>,
     #[serde(default)]
     pub guide_seen: bool,
+    /// Idioma de la interfaz ("es" o "en"; vacío = todavía no se eligió, queda en español).
+    #[serde(default)]
+    pub lang: String,
     /// Capítulos terminados seguidos (se corta si pasan 20 min).
     #[serde(default)]
     pub combo: u32,

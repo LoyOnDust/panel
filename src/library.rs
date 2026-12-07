@@ -1,4 +1,5 @@
 //! Escaneo de la carpeta de mangas y lectura de páginas (.cbz/.zip y carpetas de imágenes).
+use crate::i18n::{self, tf};
 use std::cmp::Ordering;
 use std::fs;
 use std::io::Read;
@@ -248,11 +249,11 @@ pub fn list_pages(ch: &Chapter) -> Result<Vec<String>, String> {
             return crate::net::wc_pages(&url);
         }
         Kind::Pdf => (1..=crate::pdf::page_count(&ch.path)?).map(|k| format!("pagina-{k:04}")).collect(),
-        Kind::Pending(fmt) => return Err(format!("Los {fmt} llegan en la próxima versión")),
+        Kind::Pending(fmt) => return Err(tf!("Los {fmt} llegan en la próxima versión", "{fmt} files are coming in the next version")),
     };
     names.sort_by(|a, b| natural_cmp(a, b));
     if names.is_empty() {
-        return Err("Este capítulo no tiene imágenes".into());
+        return Err(i18n::tr("Este capítulo no tiene imágenes").into());
     }
     Ok(names)
 }
@@ -277,11 +278,11 @@ pub fn read_page(ch: &Chapter, name: &str) -> Result<Vec<u8>, String> {
                 }
                 arc = h.skip().map_err(|e| e.to_string())?;
             }
-            Err("no encontré la página en el .cbr".into())
+            Err(i18n::tr("no encontré la página en el .cbr").into())
         }
         Kind::Web => match name.strip_prefix("offline:") {
             Some(entry) => {
-                let local = crate::offline::local(&ch.path.to_string_lossy()).ok_or("el capítulo bajado ya no está")?;
+                let local = crate::offline::local(&ch.path.to_string_lossy()).ok_or(i18n::tr("el capítulo bajado ya no está"))?;
                 let f = fs::File::open(&local).map_err(|e| e.to_string())?;
                 let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 let mut e = z.by_name(entry).map_err(|e| e.to_string())?;
@@ -292,10 +293,10 @@ pub fn read_page(ch: &Chapter, name: &str) -> Result<Vec<u8>, String> {
             None => crate::net::get_bytes(name),
         },
         Kind::Pdf => {
-            let k: usize = name.trim_start_matches("pagina-").parse().map_err(|_| "página rara")?;
+            let k: usize = name.trim_start_matches("pagina-").parse().map_err(|_| i18n::tr("página rara"))?;
             crate::pdf::page_image(&ch.path, k.saturating_sub(1))
         }
-        Kind::Pending(fmt) => Err(format!("{fmt} todavía no")),
+        Kind::Pending(fmt) => Err(tf!("{fmt} todavía no", "{fmt} not yet")),
     }
 }
 

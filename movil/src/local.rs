@@ -4,6 +4,7 @@
 //! - serie: `local:/ruta/de/la/carpeta` (o del archivo suelto)
 //! - capítulo: `local:/ruta/del/archivo.cbz` (o de la carpeta con imágenes)
 //! - página: `zip:/ruta.cbz!entrada.jpg`, `pdf:/ruta.pdf!3`, `img:/ruta/imagen.jpg`
+use crate::i18n::{self, tf};
 use crate::sources::ChapterRef;
 use std::cmp::Ordering;
 use std::fs;
@@ -178,12 +179,12 @@ pub fn pages(chapter_url: &str) -> Result<Vec<String>, String> {
                 names.into_iter().map(|n| format!("zip:{}!{n}", path.to_string_lossy())).collect()
             }
             "pdf" => (0..crate::pdf::page_count(&path)?).map(|k| format!("pdf:{}!{k}", path.to_string_lossy())).collect(),
-            other => return Err(format!("los .{other} todavía no se leen en el teléfono")),
+            other => return Err(tf!("los .{other} todavía no se leen en el teléfono", ".{other} files can't be read on the phone yet")),
         }
     };
     v.dedup();
     if v.is_empty() {
-        return Err("Este capítulo no tiene imágenes".into());
+        return Err(i18n::tr("Este capítulo no tiene imágenes").into());
     }
     Ok(v)
 }
@@ -194,7 +195,7 @@ pub fn read(id: &str) -> Result<Vec<u8>, String> {
         return fs::read(p).map_err(|e| e.to_string());
     }
     if let Some(rest) = id.strip_prefix("zip:") {
-        let (path, entry) = rest.rsplit_once('!').ok_or("página rara")?;
+        let (path, entry) = rest.rsplit_once('!').ok_or(i18n::tr("página rara"))?;
         let f = fs::File::open(path).map_err(|e| e.to_string())?;
         let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
         let mut e = z.by_name(entry).map_err(|e| e.to_string())?;
@@ -203,10 +204,10 @@ pub fn read(id: &str) -> Result<Vec<u8>, String> {
         return Ok(buf);
     }
     if let Some(rest) = id.strip_prefix("pdf:") {
-        let (path, k) = rest.rsplit_once('!').ok_or("página rara")?;
-        return crate::pdf::page_image(Path::new(path), k.parse().map_err(|_| "página rara")?);
+        let (path, k) = rest.rsplit_once('!').ok_or(i18n::tr("página rara"))?;
+        return crate::pdf::page_image(Path::new(path), k.parse().map_err(|_| i18n::tr("página rara"))?);
     }
-    Err("no es un archivo de tu teléfono".into())
+    Err(i18n::tr("no es un archivo de tu teléfono").into())
 }
 
 /// Las subcarpetas de una carpeta (para el explorador) y cuántos archivos para leer tiene.

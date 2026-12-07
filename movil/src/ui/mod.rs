@@ -1,4 +1,5 @@
 //! Pantallas del teléfono y las piezas que comparten (barra de abajo, números que se llenan, portadas).
+use crate::i18n;
 use crate::app::{App, Screen};
 use crate::theme::*;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Vec2};
@@ -68,7 +69,7 @@ fn nav_bar(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0.0, WHITE);
     p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 4.0)), 0.0, INK);
-    let items = [(Screen::Home, "lib", "BIBLIOTECA"), (Screen::Explore, "exp", "EXPLORAR"), (Screen::Search, "search", "BUSCAR"), (Screen::Settings, "gear", "AJUSTES")];
+    let items = [(Screen::Home, "lib", i18n::tr("BIBLIOTECA")), (Screen::Explore, "exp", i18n::tr("EXPLORAR")), (Screen::Search, "search", i18n::tr("BUSCAR")), (Screen::Settings, "gear", i18n::tr("AJUSTES"))];
     let w = r.width() / items.len() as f32;
     for (k, (s, ic, lab)) in items.iter().enumerate() {
         let cell = Rect::from_min_size(Pos2::new(r.left() + k as f32 * w, r.top() + 4.0), Vec2::new(w, r.height() - 4.0));

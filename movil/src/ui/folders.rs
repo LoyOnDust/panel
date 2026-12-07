@@ -1,5 +1,6 @@
 //! Elegir una carpeta del teléfono con tus mangas (PDF, CBZ, imágenes). Si falta el permiso de
 //! archivos, primero se pide.
+use crate::i18n::{self, tf};
 use super::*;
 use crate::app::App;
 use crate::local;
@@ -11,7 +12,7 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let band = Rect::from_min_size(Pos2::new(r.left() - 10.0, r.top() + 34.0), Vec2::new(w * 0.86, 54.0));
     skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
     skew_box(&p, band, 14.0, INK, Stroke::NONE);
-    p.text(Pos2::new(r.left() + 76.0, band.center().y), Align2::LEFT_CENTER, "TUS ARCHIVOS", dela(22.0), WHITE);
+    p.text(Pos2::new(r.left() + 76.0, band.center().y), Align2::LEFT_CENTER, i18n::tr("TUS ARCHIVOS"), dela(22.0), WHITE);
     let bb = Rect::from_min_size(Pos2::new(r.left() + 14.0, band.top() + 6.0), Vec2::splat(42.0));
     if icon_button(ui, bb, "back", WHITE, Id::new("fd_back")).clicked() {
         app.back();
@@ -23,23 +24,23 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 
     // sin permiso: se explica y se pide
     if !app.files_allowed(t) {
-        let (h, _) = paragraph(&p, Pos2::new(x0, y), "Para leer los mangas que bajaste (PDF, CBZ o carpetas de imágenes), Android pide darle a Panel el permiso «acceso a todos los archivos». Se da una sola vez: tocá el botón, activá Panel y volvé.", 14.0, cw, 160.0);
+        let (h, _) = paragraph(&p, Pos2::new(x0, y), i18n::tr("Para leer los mangas que bajaste (PDF, CBZ o carpetas de imágenes), Android pide darle a Panel el permiso «acceso a todos los archivos». Se da una sola vez: tocá el botón, activá Panel y volvé."), 14.0, cw, 160.0);
         y += h + 20.0;
         let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 52.0));
-        if skew_button(ui, b, "DAR PERMISO", ORANGE, INK, dela(16.0), Id::new("fd_perm")).clicked() {
+        if skew_button(ui, b, i18n::tr("DAR PERMISO"), ORANGE, INK, dela(16.0), Id::new("fd_perm")).clicked() {
             if let Err(e) = crate::platform::ask_files_permission() {
-                app.toast(format!("No se pudo abrir Ajustes: {e}"), t);
+                app.toast(tf!("No se pudo abrir Ajustes: {e}", "Couldn't open Settings: {e}"), t);
             }
             app.files_ok.0 = -10.0;
         }
-        p.text(Pos2::new(x0, b.bottom() + 14.0), Align2::LEFT_TOP, "Panel solo lee: no borra ni cambia nada.", body(12.0), INK);
+        p.text(Pos2::new(x0, b.bottom() + 14.0), Align2::LEFT_TOP, i18n::tr("Panel solo lee: no borra ni cambia nada."), body(12.0), INK);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(800));
         return;
     }
 
     // dónde estamos
     let here = app.folder.clone();
-    let shown = here.to_string_lossy().replace("/storage/emulated/0", "Teléfono");
+    let shown = here.to_string_lossy().replace("/storage/emulated/0", i18n::tr("Teléfono"));
     let (h, _) = paragraph(&p, Pos2::new(x0, y), &shown, 13.0, cw, 40.0);
     y += h + 8.0;
     // se lee la carpeta una vez (y de nuevo cada tanto por si bajaste algo), no en cada cuadro
@@ -49,7 +50,7 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         app.folder_list = Some((here.clone(), d, b, t));
     }
     let (dirs, books) = app.folder_list.as_ref().map(|(_, d, b, _)| (d.clone(), *b)).unwrap_or_default();
-    let info = if books > 0 { format!("{books} archivos para leer acá") } else { "Elegí la carpeta que tiene una carpeta por manga (o los archivos sueltos).".to_string() };
+    let info = if books > 0 { tf!("{books} archivos para leer acá", "{books} files to read here") } else { i18n::tr("Elegí la carpeta que tiene una carpeta por manga (o los archivos sueltos).").to_string() };
     let (h, _) = paragraph(&p, Pos2::new(x0, y), &info, 12.0, cw, 40.0);
     y += h + 12.0;
     // usar esta
@@ -57,12 +58,12 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let ub = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 50.0));
     if already {
         skew_box(&p, ub, 10.0, INK, Stroke::NONE);
-        p.text(ub.center(), Align2::CENTER_CENTER, "✓ YA ESTÁ EN TU BIBLIOTECA", dela(13.0), WHITE);
-    } else if skew_button(ui, ub, "USAR ESTA CARPETA", ORANGE, INK, dela(15.0), Id::new("fd_use")).clicked() {
+        p.text(ub.center(), Align2::CENTER_CENTER, i18n::tr("✓ YA ESTÁ EN TU BIBLIOTECA"), dela(13.0), WHITE);
+    } else if skew_button(ui, ub, i18n::tr("USAR ESTA CARPETA"), ORANGE, INK, dela(15.0), Id::new("fd_use")).clicked() {
         app.store.local_dirs.push(here.to_string_lossy().to_string());
         app.dirty = true;
         app.scan_local();
-        app.toast("Buscando tus mangas…", t);
+        app.toast(i18n::tr("Buscando tus mangas…"), t);
         app.back();
         return;
     }
@@ -95,14 +96,14 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 }
             };
             if let Some(u) = &up {
-                row(ui, "Subir".to_string(), u.clone(), true);
+                row(ui, i18n::tr("Subir").to_string(), u.clone(), true);
             }
             for d in &dirs {
                 let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 row(ui, name, d.clone(), false);
             }
             if dirs.is_empty() {
-                p.text(Pos2::new(area.left() + 20.0, area.top() + k as f32 * 54.0 + 8.0), Align2::LEFT_TOP, "No hay más carpetas adentro.", body(13.0), INK);
+                p.text(Pos2::new(area.left() + 20.0, area.top() + k as f32 * 54.0 + 8.0), Align2::LEFT_TOP, i18n::tr("No hay más carpetas adentro."), body(13.0), INK);
             }
         });
     });

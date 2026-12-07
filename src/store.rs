@@ -106,6 +106,9 @@ pub struct Store {
     /// Ya vio (o salteó) los primeros pasos.
     #[serde(default)]
     pub guide_seen: bool,
+    /// Idioma de la interfaz ("es" o "en"; vacío = todavía no se eligió, queda en español).
+    #[serde(default)]
+    pub lang: String,
     /// Estadísticas de lectura por día ("2026-12-06" → minutos, páginas, capítulos).
     #[serde(default)]
     pub stats: HashMap<String, DayStats>,
@@ -182,6 +185,7 @@ impl Default for Store {
             src_repos: vec![],
             src_main: String::new(),
             guide_seen: false,
+            lang: String::new(),
             spotify_client_id: String::new(),
             spotify_refresh: String::new(),
             music_local_dirs: vec![],

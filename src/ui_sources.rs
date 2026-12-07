@@ -1,4 +1,5 @@
 //! Explorar una fuente instalada (buscar, catálogo con filtros, agregar a la biblioteca).
+use crate::i18n::{self, tf};
 use crate::loader::Job;
 use crate::net::{WcItem, WcQuery};
 use crate::store::WebSeries;
@@ -52,12 +53,12 @@ impl App {
     }
 
     pub fn src_name(&self) -> String {
-        self.src_spec().map(|s| s.name).unwrap_or_else(|| "tus fuentes".into())
+        self.src_spec().map(|s| s.name).unwrap_or_else(|| i18n::tr("tus fuentes").into())
     }
 
     pub fn wc_search(&mut self) {
         let Some(spec) = self.src_spec() else {
-            self.src.results = Some(Err("no hay fuentes instaladas".into()));
+            self.src.results = Some(Err(i18n::tr("no hay fuentes instaladas").into()));
             self.src.loading = false;
             return;
         };
@@ -92,18 +93,18 @@ impl App {
         let tags: Vec<(String, String)> = spec.as_ref().map(|s| crate::sources::group_options(s, "tags")).unwrap_or_default().into_iter().map(|(n, v)| (crate::ui_library::genero_es(&n).to_string(), v)).collect();
         let can_exclude = spec.as_ref().and_then(|s| s.filters.tags.as_ref()).is_some_and(|g| !g.exclude_param.is_empty());
         if types.is_empty() && tags.is_empty() && spec.as_ref().is_some_and(|s| s.filters.tags.as_ref().is_some_and(|g| g.options_from.is_some())) {
-            let g = p.layout("Trayendo los géneros…".to_string(), body(14.0), INK, r.width());
+            let g = p.layout(i18n::tr("Trayendo los géneros…").to_string(), body(14.0), INK, r.width());
             p.galley(r.left_top() + Vec2::new(4.0, 4.0), g, INK);
             return;
         }
         if types.is_empty() && tags.is_empty() {
-            let g = p.layout(format!("{} no tiene filtros: usá el buscador.", self.src_name()), body(14.0), INK, r.width());
+            let g = p.layout(tf!("{} no tiene filtros: usá el buscador.", "{} has no filters: use search.", self.src_name()), body(14.0), INK, r.width());
             p.galley(r.left_top() + Vec2::new(4.0, 4.0), g, INK);
             return;
         }
         let gy = if types.is_empty() { r.top() } else { r.top() + 72.0 };
         if !types.is_empty() {
-            p.text(Pos2::new(r.left() + 4.0, r.top()), Align2::LEFT_TOP, "TIPO", dela(15.0), INK);
+            p.text(Pos2::new(r.left() + 4.0, r.top()), Align2::LEFT_TOP, i18n::tr("TIPO"), dela(15.0), INK);
         }
         let mut x = r.left();
         for (k, (n, v)) in types.iter().enumerate() {
@@ -124,7 +125,7 @@ impl App {
             }
             return;
         }
-        p.text(Pos2::new(r.left() + 4.0, gy), Align2::LEFT_TOP, "GÉNEROS", dela(15.0), INK);
+        p.text(Pos2::new(r.left() + 4.0, gy), Align2::LEFT_TOP, i18n::tr("GÉNEROS"), dela(15.0), INK);
         if self.filters_active() > 0 {
             let cr = Rect::from_min_size(Pos2::new(r.right() - 60.0, gy), Vec2::new(60.0, 20.0));
             p.text(cr.right_center(), Align2::RIGHT_CENTER, "limpiar", body(12.0), INK);
@@ -199,7 +200,7 @@ impl App {
         self.loader.send(Job::WcAniId { url: it.url.clone() });
         self.save_now();
         self.rescan();
-        self.toast(format!("{} agregado · buscando capítulos…", it.title));
+        self.toast(tf!("{} agregado · buscando capítulos…", "{} added · looking for chapters…", it.title));
     }
 
     pub fn remove_web(&mut self, url: &str) {
@@ -216,7 +217,7 @@ impl App {
         let p = ui.painter_at(main);
         animated_bg(&p, main, t as f32, ORANGE);
         // pestañas grandes
-        let tabs = ["G:\\MANGAS", "FUENTES"];
+        let tabs = ["G:\\MANGAS", i18n::tr("FUENTES")];
         let mut x = main.left() + 36.0;
         for (k, name) in tabs.iter().enumerate() {
             let on = self.src.tab == k;
@@ -239,16 +240,16 @@ impl App {
         if self.src.tab == 0 {
             let dirs: Vec<String> = self.store.library_dirs.iter().map(|d| d.display().to_string()).collect();
             let local = self.series.iter().filter(|s| !s.path.as_os_str().is_empty()).count();
-            text(&p, Pos2::new(main.left() + 36.0, top + 20.0), Align2::LEFT_TOP, &format!("{} · {} series", dirs.join(", "), local), dela(24.0), INK);
-            text(&p, Pos2::new(main.left() + 36.0, top + 60.0), Align2::LEFT_TOP, "Formatos: .cbz · .zip · .cbr · .pdf · carpetas de imágenes", body(15.0), INK);
+            text(&p, Pos2::new(main.left() + 36.0, top + 20.0), Align2::LEFT_TOP, &tf!("{} · {} series", "{} · {} series", dirs.join(", "), local), dela(24.0), INK);
+            text(&p, Pos2::new(main.left() + 36.0, top + 60.0), Align2::LEFT_TOP, i18n::tr("Formatos: .cbz · .zip · .cbr · .pdf · carpetas de imágenes"), body(15.0), INK);
             let b = Rect::from_min_size(Pos2::new(main.left() + 36.0, top + 100.0), Vec2::new(230.0, 46.0));
-            if skew_button(ui, b, "CAMBIAR CARPETA", ORANGE, INK, dela(16.0), Id::new("chg_dir")).clicked() {
+            if skew_button(ui, b, i18n::tr("CAMBIAR CARPETA"), ORANGE, INK, dela(16.0), Id::new("chg_dir")).clicked() {
                 self.pick_folder();
             }
             let b2 = Rect::from_min_size(Pos2::new(main.left() + 286.0, top + 100.0), Vec2::new(200.0, 46.0));
-            if skew_button(ui, b2, "VOLVER A LEER", WHITE, INK, dela(16.0), Id::new("rescan")).clicked() {
+            if skew_button(ui, b2, i18n::tr("VOLVER A LEER"), WHITE, INK, dela(16.0), Id::new("rescan")).clicked() {
                 self.rescan();
-                self.toast(format!("{} series", self.series.len()));
+                self.toast(tf!("{} series", "{} series", self.series.len()));
             }
         } else {
             self.wc_tab(ui, main, top, t);
@@ -271,7 +272,7 @@ impl App {
         if inl {
             let tag = Rect::from_min_size(Pos2::new(cr.left() + 34.0, cr.top() - 9.0), Vec2::new(92.0, 18.0));
             pp.rect_filled(tag, 0.0, INK);
-            pp.text(tag.center(), Align2::CENTER_CENTER, "EN BIBLIOTECA", body(10.0), WHITE);
+            pp.text(tag.center(), Align2::CENTER_CENTER, i18n::tr("EN BIBLIOTECA"), body(10.0), WHITE);
         }
         if self.ficha.as_ref().is_some_and(|f| f.key == it.url) {
             pp.add(Shape::closed_line(skew_points(cr.expand(6.0), 18.0), Stroke::new(4.0, ORANGE)));
@@ -295,18 +296,18 @@ impl App {
         // pestañas de estado de la serie
         let Some(spec) = self.src_spec() else {
             let p = ui.painter_at(main);
-            text(&p, Pos2::new(main.left() + 30.0, top + 20.0), Align2::LEFT_TOP, "Todavía no tenés fuentes", dela(30.0), INK);
-            let g = p.layout("Panel no trae sitios adentro: agregá un repositorio de fuentes en F3 › Fuentes e instalá las que quieras.".to_string(), body(15.0), INK, (main.width() - 60.0).min(620.0));
+            text(&p, Pos2::new(main.left() + 30.0, top + 20.0), Align2::LEFT_TOP, i18n::tr("Todavía no tenés fuentes"), dela(30.0), INK);
+            let g = p.layout(i18n::tr("Panel no trae sitios adentro: agregá un repositorio de fuentes en F3 › Fuentes e instalá las que quieras.").to_string(), body(15.0), INK, (main.width() - 60.0).min(620.0));
             p.galley(Pos2::new(main.left() + 30.0, top + 66.0), g, INK);
             let b = Rect::from_min_size(Pos2::new(main.left() + 30.0, top + 120.0), Vec2::new(230.0, 44.0));
-            if skew_button(ui, b, "AGREGAR FUENTES", ORANGE, INK, dela(16.0), Id::new("src_empty_add")).clicked() {
+            if skew_button(ui, b, i18n::tr("AGREGAR FUENTES"), ORANGE, INK, dela(16.0), Id::new("src_empty_add")).clicked() {
                 self.open_settings_tab(5);
             }
             return;
         };
         let cur = self.src.q.status.first().cloned().unwrap_or_default();
         let st_cols = [ORANGE, egui::Color32::from_rgb(0x1f, 0xb8, 0x5a), YELLOW, egui::Color32::from_rgb(0x9a, 0xa0, 0xa8), egui::Color32::from_rgb(0x4d, 0x7c, 0xff)];
-        let tabs: Vec<(String, String, egui::Color32)> = std::iter::once(("TODOS".to_string(), String::new(), WHITE))
+        let tabs: Vec<(String, String, egui::Color32)> = std::iter::once((i18n::tr("TODOS").to_string(), String::new(), WHITE))
             .chain(crate::sources::group_options(&spec, "status").into_iter().enumerate().map(|(k, (n, v))| (n.to_uppercase(), v, st_cols[k % st_cols.len()])))
             .collect();
         let tabs = if tabs.len() == 1 { vec![] } else { tabs };
@@ -330,10 +331,10 @@ impl App {
         let failed = matches!(self.src.results, Some(Err(_)));
         let dot = if self.src.loading { ORANGE } else if failed { egui::Color32::from_rgb(0xe2, 0x3e, 0x57) } else { egui::Color32::from_rgb(0x1f, 0xb8, 0x5a) };
         p.circle_filled(Pos2::new(r.right() - 140.0, top + 30.0), 6.0, dot);
-        p.text(Pos2::new(r.right() - 128.0, top + 30.0), Align2::LEFT_CENTER, if self.src.loading { "cargando…".to_string() } else if failed { "sin conexión".to_string() } else { spec.name.clone() }, body(13.0), INK);
+        p.text(Pos2::new(r.right() - 128.0, top + 30.0), Align2::LEFT_CENTER, if self.src.loading { i18n::tr("cargando…").to_string() } else if failed { i18n::tr("sin conexión").to_string() } else { spec.name.clone() }, body(13.0), INK);
         // orden + resumen
         let oy = top + 66.0;
-        text(&p, Pos2::new(r.left() + 30.0, oy + 15.0), Align2::LEFT_CENTER, "Ordenar:", body(14.0), INK);
+        text(&p, Pos2::new(r.left() + 30.0, oy + 15.0), Align2::LEFT_CENTER, i18n::tr("Ordenar:"), body(14.0), INK);
         let mut ox = r.left() + 104.0;
         let text_on = !self.src.query.trim().is_empty();
         for (k, (name, _)) in names(&spec.filters.sorts).iter().enumerate() {
@@ -353,14 +354,14 @@ impl App {
             Some(Ok(v)) => v.len(),
             _ => 0,
         };
-        let mut parts = vec![format!("{n} mangas{}", if self.src.has_more { "+" } else { "" })];
+        let mut parts = vec![tf!("{n} mangas{}", "{n} manga{}", if self.src.has_more { "+" } else { "" })];
         if text_on {
             parts.push(format!("“{}”", self.src.query.trim()));
         }
         let tag_list: Vec<(String, String)> = crate::sources::group_options(&spec, "tags").into_iter().map(|(n, v)| (crate::ui_library::genero_es(&n).to_string(), v)).collect();
         let tagname = |v: &str| tag_list.iter().find(|(_, x)| x == v).map(|(n, _)| n.clone()).unwrap_or_else(|| v.to_string());
         parts.extend(self.src.q.include.iter().map(|g| tagname(g)));
-        parts.extend(self.src.q.exclude.iter().map(|g| format!("sin {}", tagname(g))));
+        parts.extend(self.src.q.exclude.iter().map(|g| tf!("sin {}", "no {}", tagname(g))));
         parts.extend(self.src.q.types.iter().cloned());
         let summary = parts.join(" · ");
         let sr = text(&p, Pos2::new(r.right() - 30.0, oy + 15.0), Align2::RIGHT_CENTER, &summary, body(14.0), INK);
@@ -378,14 +379,14 @@ impl App {
         let items = match &self.src.results {
             Some(Ok(v)) => v.clone(),
             Some(Err(e)) => {
-                text(&p, grid.left_top() + Vec2::new(0.0, 20.0), Align2::LEFT_TOP, &format!("{} no respondió · tocá una pestaña para reintentar", spec.name), dela(24.0), INK);
+                text(&p, grid.left_top() + Vec2::new(0.0, 20.0), Align2::LEFT_TOP, &tf!("{} no respondió · tocá una pestaña para reintentar", "{} didn't respond · tap a tab to retry", spec.name), dela(24.0), INK);
                 text(&p, grid.left_top() + Vec2::new(0.0, 60.0), Align2::LEFT_TOP, e, body(14.0), INK);
                 return;
             }
             None => return,
         };
         if items.is_empty() {
-            let msg = if text_on { format!("Nada con “{}” en {}.", self.src.query.trim(), spec.name) } else { format!("Nada con esos filtros en {}.", spec.name) };
+            let msg = if text_on { tf!("Nada con “{}” en {}.", "Nothing with “{}” in {}.", self.src.query.trim(), spec.name) } else { tf!("Nada con esos filtros en {}.", "Nothing with those filters in {}.", spec.name) };
             text(&p, grid.left_top() + Vec2::new(0.0, 20.0), Align2::LEFT_TOP, &msg, dela(24.0), INK);
             return;
         }
@@ -412,7 +413,7 @@ impl App {
                 }
                 let pp = ui.painter_at(clip);
                 if has_more {
-                    pp.text(Pos2::new(rect.center().x, rect.bottom() - 40.0), Align2::CENTER_CENTER, if loading { "cargando más mangas…" } else { "…" }, dela(16.0), INK);
+                    pp.text(Pos2::new(rect.center().x, rect.bottom() - 40.0), Align2::CENTER_CENTER, if loading { i18n::tr("cargando más mangas…") } else { "…" }, dela(16.0), INK);
                 }
                 let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|q| clip.contains(*q));
                 let mut grown: Vec<(f32, usize, Rect)> = vec![];
@@ -440,7 +441,7 @@ impl App {
                         self.wc_card(&pp, cr, it, inl);
                     }
                     let br = Rect::from_min_size(Pos2::new(cr.left(), cr.bottom() + 12.0), Vec2::new(cw - 6.0, 28.0));
-                    let label = if inl { "✓ LEER" } else { "+ BIBLIOTECA" };
+                    let label = if inl { i18n::tr("✓ LEER") } else { i18n::tr("+ BIBLIOTECA") };
                     if skew_button(ui, br, label, if inl { INK } else { ORANGE }, if inl { WHITE } else { INK }, body(12.0), Id::new(("wcadd", k))).clicked() {
                         if inl {
                             open = Some(it.url.clone());
@@ -490,7 +491,7 @@ impl App {
         }
         if let Some(u) = remove {
             self.remove_web(&u);
-            self.toast("Quitado de la biblioteca");
+            self.toast(i18n::tr("Quitado de la biblioteca"));
         }
         if let Some(u) = open {
             if let Some(i) = self.series.iter().position(|s| s.key == u) {

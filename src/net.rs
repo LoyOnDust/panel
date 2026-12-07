@@ -1,4 +1,5 @@
 //! Red: HTTP con pausa entre pedidos a WeebCentral, lectura de WeebCentral y AniList.
+use crate::i18n::{self, tf};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -177,7 +178,7 @@ pub fn open_browser(url: &str) {
 /// Espera a que AniList vuelva a http://localhost:8765/callback con el token
 /// (viene después del #, así que una página chiquita lo reenvía).
 pub fn ani_wait_token() -> Result<String, String> {
-    let listener = TcpListener::bind("127.0.0.1:8765").map_err(|e| format!("no pude abrir el puerto 8765: {e}"))?;
+    let listener = TcpListener::bind("127.0.0.1:8765").map_err(|e| tf!("no pude abrir el puerto 8765: {e}", "couldn't open port 8765: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(300) {
@@ -197,22 +198,22 @@ pub fn ani_wait_token() -> Result<String, String> {
                         .map(|t| t.to_string());
                     match token {
                         Some(t) if !t.is_empty() => {
-                            let _ = s.write_all(page("<h1>Listo. Ya podés volver al Panel.</h1>").as_bytes());
+                            let _ = s.write_all(page(i18n::tr("<h1>Listo. Ya podés volver al Panel.</h1>")).as_bytes());
                             return Ok(t);
                         }
                         _ => {
-                            let _ = s.write_all(page("<h1>AniList no devolvió el permiso. Probá de nuevo.</h1>").as_bytes());
+                            let _ = s.write_all(page(i18n::tr("<h1>AniList no devolvió el permiso. Probá de nuevo.</h1>")).as_bytes());
                         }
                     }
                 } else {
-                    let _ = s.write_all(page("<p>Conectando…</p><script>location.replace('/token?'+location.hash.substring(1));</script>").as_bytes());
+                    let _ = s.write_all(page(i18n::tr("<p>Conectando…</p><script>location.replace('/token?'+location.hash.substring(1));</script>")).as_bytes());
                 }
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(150)),
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("pasaron 5 minutos sin autorizar".into())
+    Err(i18n::tr("pasaron 5 minutos sin autorizar").into())
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -284,11 +285,11 @@ fn strip_html(s: &str) -> String {
 
 pub fn estado_es(s: &str) -> String {
     match s {
-        "RELEASING" | "Ongoing" => "en emisión",
+        "RELEASING" | "Ongoing" => i18n::tr("en emisión"),
         "FINISHED" | "Complete" => "terminado",
-        "HIATUS" | "Hiatus" => "en pausa",
+        "HIATUS" | "Hiatus" => i18n::tr("en pausa"),
         "CANCELLED" | "Canceled" => "cancelado",
-        "NOT_YET_RELEASED" => "por salir",
+        "NOT_YET_RELEASED" => i18n::tr("por salir"),
         _ => "",
     }
     .to_string()
@@ -341,7 +342,7 @@ pub fn details_for(ani: Option<i64>, url: Option<&str>, title: &str) -> Result<D
     }
     match ani_search(title)? {
         Some(id) => ani_details(id),
-        None => Err("no encontré la ficha de este manga".into()),
+        None => Err(i18n::tr("no encontré la ficha de este manga").into()),
     }
 }
 
@@ -402,11 +403,11 @@ pub fn popular() -> Result<(Vec<Trend>, String), String> {
     if let Some(spec) = crate::sources::main() {
         if let Ok(v) = crate::sources::browse_with(&spec, &WcQuery::default(), 0) {
             if !v.is_empty() {
-                return Ok((v.into_iter().map(|i| Trend { title: i.title, cover: i.cover, score: 0, url: i.url }).collect(), format!("{} · los más leídos", spec.name)));
+                return Ok((v.into_iter().map(|i| Trend { title: i.title, cover: i.cover, score: 0, url: i.url }).collect(), tf!("{} · los más leídos", "{} · most read", spec.name)));
             }
         }
     }
-    ani_trending().map(|v| (v, "AniList · esta semana".to_string()))
+    ani_trending().map(|v| (v, i18n::tr("AniList · esta semana").to_string()))
 }
 
 pub fn ani_trending() -> Result<Vec<Trend>, String> {

@@ -1,5 +1,6 @@
 //! El lector: solo la hoja. Se arrastra con el dedo (con inercia), se pellizca o se toca dos veces
 //! para hacer zoom, y un toque muestra/oculta dos barras finitas. Al final, la tarjeta del combo.
+use crate::i18n::{self, tf};
 use super::*;
 use crate::app::{App, Tex};
 use crate::store;
@@ -20,16 +21,16 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let pages = match &rd_pages {
         None => {
             let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
-            p.text(r.center(), Align2::CENTER_CENTER, format!("trayendo las páginas{dots}"), body(15.0), WHITE);
+            p.text(r.center(), Align2::CENTER_CENTER, tf!("trayendo las páginas{dots}", "getting the pages{dots}"), body(15.0), WHITE);
             p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · EP.{num}", s.title), body(12.0), alpha(WHITE, 0.6));
             ui.ctx().request_repaint();
             top_bar(app, ui, r, &s.title, &num, true, 0);
             return;
         }
         Some(Err(e)) => {
-            paragraph(&p, Pos2::new(r.left() + 24.0, r.center().y - 60.0), &format!("No se pudieron traer las páginas: {e}"), 14.0, r.width() - 48.0, 100.0);
+            paragraph(&p, Pos2::new(r.left() + 24.0, r.center().y - 60.0), &tf!("No se pudieron traer las páginas: {e}", "Couldn't get the pages: {e}"), 14.0, r.width() - 48.0, 100.0);
             let b = Rect::from_center_size(r.center() + Vec2::new(0.0, 40.0), Vec2::new(170.0, 46.0));
-            if skew_button(ui, b, "REINTENTAR", ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
+            if skew_button(ui, b, i18n::tr("REINTENTAR"), ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
                 app.open_reader_again();
             }
             top_bar(app, ui, r, &s.title, &num, true, 0);
@@ -193,7 +194,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 let failed = matches!(app.tex.get(&key), Some(Tex::Failed));
                 let c = Pos2::new(r.center().x, pr.center().y.clamp(r.top() + 40.0, r.bottom() - 40.0));
                 p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
-                p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { "no cargó · tocá dos veces acá para reintentar" } else { "cargando…" }, body(12.0), alpha(WHITE, 0.5));
+                p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { i18n::tr("no cargó · tocá dos veces acá para reintentar") } else { i18n::tr("cargando…") }, body(12.0), alpha(WHITE, 0.5));
                 if double_at.is_some_and(|c| failed && pr.contains(c)) {
                     app.tex.remove(&key);
                 }
@@ -237,7 +238,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         let br = Rect::from_min_size(Pos2::new(r.left() + 30.0, r.bottom() - 64.0), Vec2::new(r.width() - 60.0, 34.0));
         skew_box(&p, br, 8.0, INK, Stroke::new(2.0, WHITE));
         skew_box(&p, Rect::from_min_size(br.min, Vec2::new(br.width() * k, br.height())), 8.0, ORANGE, Stroke::NONE);
-        let lab = if ch + 1 >= s.chapters.len() { "es el último capítulo" } else if k >= 1.0 { "soltá: siguiente capítulo" } else { "seguí tirando…" };
+        let lab = if ch + 1 >= s.chapters.len() { i18n::tr("es el último capítulo") } else if k >= 1.0 { i18n::tr("soltá: siguiente capítulo") } else { i18n::tr("seguí tirando…") };
         p.text(br.center(), Align2::CENTER_CENTER, lab, dela(13.0), WHITE);
     }
 
@@ -317,7 +318,7 @@ pub(super) fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, nu
             rd.vel = 0.0;
             rd.dir_sheet = ask;
         }
-        app.toast(if paged { "Modo vertical" } else { "Modo páginas" }, app.last_frame);
+        app.toast(if paged { i18n::tr("Modo vertical") } else { i18n::tr("Modo páginas") }, app.last_frame);
     }
     let cb = Rect::from_min_size(Pos2::new(r.right() - 56.0, bb.top()), Vec2::splat(42.0));
     if icon_button(ui, cb, "caps", WHITE, Id::new("rd_caps")).clicked() {
@@ -355,7 +356,7 @@ pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usiz
     let p = ui.painter_at(sh);
     p.rect_filled(sh, 0.0, BG);
     p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, INK));
-    section(&p, sh.min + Vec2::new(16.0, 14.0), "CAPÍTULOS", false);
+    section(&p, sh.min + Vec2::new(16.0, 14.0), i18n::tr("CAPÍTULOS"), false);
     let chapters = app.store.series[si].chapters.clone();
     let done = app.store.series[si].done;
     let list = Rect::from_min_max(sh.min + Vec2::new(0.0, 54.0), sh.max);
@@ -419,20 +420,20 @@ pub(super) fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch:
     let band = Rect::from_min_size(Pos2::new(r.left() - 10.0, y), Vec2::new(r.width() * 0.78, 54.0));
     skew_box(&p, band.translate(Vec2::new(0.0, 6.0)), 14.0, ORANGE, Stroke::NONE);
     skew_box(&p, band, 14.0, INK, Stroke::NONE);
-    p.text(Pos2::new(x0 + 4.0, band.center().y), Align2::LEFT_CENTER, format!("FIN DEL EP.{num}"), dela(22.0), WHITE);
+    p.text(Pos2::new(x0 + 4.0, band.center().y), Align2::LEFT_CENTER, tf!("FIN DEL EP.{num}", "END OF EP.{num}"), dela(22.0), WHITE);
     y = band.bottom() + 30.0;
     // ×N COMBO
     let combo = app.store.combo.max(1);
     let size = 76.0 * (0.6 + 0.4 * pop);
     let cr = outlined(&p, Pos2::new(x0, y), Align2::LEFT_TOP, &format!("×{combo}"), sfx(size), ORANGE, INK, 3.0);
     p.text(Pos2::new(cr.right() + 12.0, cr.center().y - 6.0), Align2::LEFT_CENTER, "COMBO", dela(22.0), INK);
-    let sub = if combo > 1 { "capítulos seguidos sin cortar" } else { "terminá otro en 20 minutos para sumar" };
+    let sub = if combo > 1 { i18n::tr("capítulos seguidos sin cortar") } else { i18n::tr("terminá otro en 20 minutos para sumar") };
     p.text(Pos2::new(cr.right() + 12.0, cr.center().y + 18.0), Align2::LEFT_CENTER, sub, body(11.0), INK);
     y = cr.bottom() + 26.0;
     // hoy
     let day = app.store.stats.get(&store::today()).cloned().unwrap_or_default();
     let streak = app.store.streak();
-    let cells = [(day.chapters.to_string(), "CAPS HOY"), (day.pages.to_string(), "PÁGINAS"), (format!("{}'", (day.secs / 60.0) as u32), "MINUTOS"), (streak.to_string(), "RACHA (DÍAS)")];
+    let cells = [(day.chapters.to_string(), i18n::tr("CAPS HOY")), (day.pages.to_string(), i18n::tr("PÁGINAS")), (format!("{}'", (day.secs / 60.0) as u32), i18n::tr("MINUTOS")), (streak.to_string(), i18n::tr("RACHA (DÍAS)"))];
     let cw = (r.width() - 44.0 - 3.0 * 8.0) / 4.0;
     for (k, (v, lab)) in cells.iter().enumerate() {
         let c = Rect::from_min_size(Pos2::new(x0 + k as f32 * (cw + 8.0), y), Vec2::new(cw, 70.0));
@@ -447,17 +448,17 @@ pub(super) fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch:
     let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(r.width() - 44.0, 58.0));
     if has_next {
         let next_num = store::chapter_number(&s.chapters[ch + 1], ch + 1);
-        if skew_button(ui, b, &format!("SIGUIENTE · EP.{next_num} ▶"), ORANGE, INK, dela(17.0), Id::new("rd_next")).clicked() {
+        if skew_button(ui, b, &tf!("SIGUIENTE · EP.{next_num} ▶", "NEXT · EP.{next_num} ▶"), ORANGE, INK, dela(17.0), Id::new("rd_next")).clicked() {
             app.open_reader(si, ch + 1);
             return;
         }
-        let hint = if app.store.paged { "o seguí pasando la hoja" } else { "o seguí tirando para arriba" };
+        let hint = if app.store.paged { i18n::tr("o seguí pasando la hoja") } else { i18n::tr("o seguí tirando para arriba") };
         p.text(Pos2::new(r.center().x, b.bottom() + 20.0), Align2::CENTER_TOP, hint, body(11.0), alpha(INK, 0.7));
     } else {
         skew_box(&p, b, 12.0, INK, Stroke::NONE);
-        p.text(b.center(), Align2::CENTER_CENTER, "ESTÁS AL DÍA ✓", dela(17.0), WHITE);
+        p.text(b.center(), Align2::CENTER_CENTER, i18n::tr("ESTÁS AL DÍA ✓"), dela(17.0), WHITE);
         let b2 = Rect::from_min_size(Pos2::new(x0, b.bottom() + 14.0), Vec2::new(r.width() - 44.0, 46.0));
-        if skew_button(ui, b2, "VOLVER A LA BIBLIOTECA", WHITE, INK, dela(13.0), Id::new("rd_home")).clicked() {
+        if skew_button(ui, b2, i18n::tr("VOLVER A LA BIBLIOTECA"), WHITE, INK, dela(13.0), Id::new("rd_home")).clicked() {
             app.go_tab(Screen::Home);
         }
     }

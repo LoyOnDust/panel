@@ -1,4 +1,5 @@
 //! F3 · Ajustes (con vista previa del bloqueo) y el bloqueo de pantalla.
+use crate::i18n::{self, tf};
 use crate::loader::Job;
 use crate::theme::*;
 use crate::App;
@@ -44,7 +45,7 @@ impl App {
     fn draw_lock_covers(&mut self, p: &egui::Painter, r: Rect, t: f64, scale: f32) {
         let pool = self.lock_pool();
         if pool.is_empty() {
-            text(p, r.center(), Align2::CENTER_CENTER, "todavía no hay portadas", dela(26.0 * scale), alpha(INK, 0.5));
+            text(p, r.center(), Align2::CENTER_CENTER, i18n::tr("todavía no hay portadas"), dela(26.0 * scale), alpha(INK, 0.5));
             return;
         }
         let every = self.store.lock_every.max(1.0) as f64;
@@ -95,7 +96,7 @@ impl App {
         p.rect_filled(r, 0.0, alpha(Color32::from_rgb(0xec, 0xec, 0xec), self.store.lock_dim));
         let now = chrono::Local::now();
         text(&p, r.right_bottom() - Vec2::new(44.0, 60.0), Align2::RIGHT_BOTTOM, &now.format("%H:%M").to_string(), dela(58.0), INK);
-        text(&p, r.right_bottom() - Vec2::new(44.0, 34.0), Align2::RIGHT_BOTTOM, "mové el mouse para volver", body(14.0), INK);
+        text(&p, r.right_bottom() - Vec2::new(44.0, 34.0), Align2::RIGHT_BOTTOM, i18n::tr("mové el mouse para volver"), body(14.0), INK);
     }
 
     pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
@@ -111,9 +112,9 @@ impl App {
         // título
         let tr = Rect::from_min_size(left.min + Vec2::new(40.0, 36.0), Vec2::new(330.0, 64.0));
         skew_box(&p, tr, 20.0, INK, Stroke::NONE);
-        text(&p, tr.center(), Align2::CENTER_CENTER, "F3 · AJUSTES", dela(38.0), WHITE);
+        text(&p, tr.center(), Align2::CENTER_CENTER, i18n::tr("F3 · AJUSTES"), dela(38.0), WHITE);
         // primeros pasos (si viniste desde ahí, el botón te devuelve)
-        let gl = if self.guide_back { "← VOLVER A PRIMEROS PASOS" } else { "? PRIMEROS PASOS" };
+        let gl = if self.guide_back { i18n::tr("← VOLVER A PRIMEROS PASOS") } else { i18n::tr("? PRIMEROS PASOS") };
         let gb = Rect::from_min_size(Pos2::new(tr.right() + 24.0, tr.center().y - 20.0), Vec2::new(gl.chars().count() as f32 * 9.0 + 40.0, 40.0));
         if gb.right() < left.right() - 20.0 && skew_button(ui, gb, gl, if self.guide_back { ORANGE } else { WHITE }, INK, body(14.0), Id::new("to_guide")).clicked() {
             self.guide_back = false;
@@ -131,7 +132,7 @@ impl App {
         pp.text(prev.right_bottom() - Vec2::new(24.0, 20.0), Align2::RIGHT_BOTTOM, chrono::Local::now().format("%H:%M").to_string(), dela(40.0), INK);
         let badge = Rect::from_min_size(prev.min + Vec2::new(18.0, 14.0), Vec2::new(340.0, 26.0));
         skew_box(&pp, badge, 10.0, ORANGE, Stroke::NONE);
-        let bl = if self.store.lock_enabled { format!("BLOQUEO · se activa a los {} min sin uso", self.store.lock_minutes) } else { "BLOQUEO · apagado".into() };
+        let bl = if self.store.lock_enabled { tf!("BLOQUEO · se activa a los {} min sin uso", "LOCK · turns on after {} min idle", self.store.lock_minutes) } else { i18n::tr("BLOQUEO · apagado").into() };
         pp.text(badge.center(), Align2::CENTER_CENTER, bl, body(12.0), INK);
         p.rect_stroke(prev, 0.0, Stroke::new(4.0, INK), egui::StrokeKind::Outside);
 
@@ -150,7 +151,7 @@ impl App {
         };
         sp.add(Shape::convex_polygon(band(8.0), ORANGE, Stroke::NONE));
         sp.add(Shape::convex_polygon(band(0.0), INK, Stroke::NONE));
-        let title = TABS[self.settings_tab];
+        let title = i18n::tr(TABS[self.settings_tab]);
         let g = sp.layout_no_wrap(title.to_string(), dela(if compact { 26.0 } else { 34.0 }), WHITE);
         let tl = c0 - u * (side.width() * 0.5 - 34.0) - v * (g.size().y / 2.0);
         sp.add(egui::epaint::TextShape::new(tl, g, WHITE).with_angle(ang));
@@ -158,7 +159,7 @@ impl App {
         let mut y = side.top() + if compact { 98.0 } else { 150.0 };
         let tsz: f32 = (if compact { 44.0f32 } else { 52.0 }).min((inner.width() - 6.0 * 10.0) / 7.0);
         let icons = ["lock", "book", "user", "music", "shelf", "globe", "key"];
-        for (k, name) in TABS.iter().enumerate() {
+        for (k, name) in TABS.iter().map(|n| i18n::tr(n)).enumerate() {
             let r = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (tsz + 10.0), y), Vec2::splat(tsz));
             let on = self.settings_tab == k;
             let resp = ui.interact(r, Id::new(("stab", k)), egui::Sense::click());
@@ -169,7 +170,7 @@ impl App {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 let tip = Rect::from_min_size(Pos2::new(r.left(), r.bottom() + 8.0), Vec2::new(name.chars().count() as f32 * 9.0 + 16.0, 20.0));
                 p.rect_filled(tip, 0.0, INK);
-                p.text(tip.center(), Align2::CENTER_CENTER, *name, body(11.0), WHITE);
+                p.text(tip.center(), Align2::CENTER_CENTER, name, body(11.0), WHITE);
             }
             if resp.clicked() {
                 self.settings_tab = k;
@@ -179,12 +180,12 @@ impl App {
         let row = |y: f32| Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 36.0));
         match self.settings_tab {
             0 => {
-                if self.toggle_row(ui, &p, row(y), "Bloqueo activado", self.store.lock_enabled, "lk_on") {
+                if self.toggle_row(ui, &p, row(y), i18n::tr("Bloqueo activado"), self.store.lock_enabled, "lk_on") {
                     self.store.lock_enabled = !self.store.lock_enabled;
                     self.mark_dirty();
                 }
                 y += 50.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Activar después de", body(16.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Activar después de"), body(16.0), INK);
                 let minus = Rect::from_min_size(Pos2::new(inner.right() - 170.0, y), Vec2::splat(34.0));
                 let plus = Rect::from_min_size(Pos2::new(inner.right() - 34.0, y), Vec2::splat(34.0));
                 if skew_button(ui, minus, "−", WHITE, INK, dela(18.0), Id::new("lk_m")).clicked() {
@@ -197,7 +198,7 @@ impl App {
                 }
                 p.text(Pos2::new(inner.right() - 85.0, y + 17.0), Align2::CENTER_CENTER, format!("{} min", self.store.lock_minutes), dela(20.0), INK);
                 y += 56.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, format!("Atenuado · {}%", (self.store.lock_dim * 100.0).round()), body(16.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, tf!("Atenuado · {}%", "Dimmed · {}%", (self.store.lock_dim * 100.0).round()), body(16.0), INK);
                 y += 26.0;
                 let srect = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 24.0));
                 let dim = &mut self.store.lock_dim;
@@ -211,7 +212,7 @@ impl App {
                     self.mark_dirty();
                 }
                 y += 46.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Cambiar cada", body(16.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Cambiar cada"), body(16.0), INK);
                 for (k, v) in [3.0f32, 6.0, 12.0].iter().enumerate() {
                     let r = Rect::from_min_size(Pos2::new(inner.right() - 210.0 + k as f32 * 72.0, y), Vec2::new(62.0, 32.0));
                     let on = (self.store.lock_every - v).abs() < 0.1;
@@ -221,14 +222,14 @@ impl App {
                     }
                 }
                 y += 56.0;
-                p.text(row(y).left_top(), Align2::LEFT_TOP, "Qué mostrar: portadas de tu biblioteca", body(16.0), INK);
+                p.text(row(y).left_top(), Align2::LEFT_TOP, i18n::tr("Qué mostrar: portadas de tu biblioteca"), body(16.0), INK);
                 y += 26.0;
-                let dir = self.store.lock_images_dir.as_ref().map(|d| format!("+ tus imágenes: {}", d.display())).unwrap_or_else(|| "+ una carpeta con tus imágenes (opcional)".into());
+                let dir = self.store.lock_images_dir.as_ref().map(|d| tf!("+ tus imágenes: {}", "+ your images: {}", d.display())).unwrap_or_else(|| i18n::tr("+ una carpeta con tus imágenes (opcional)").into());
                 p.text(row(y).left_top(), Align2::LEFT_TOP, dir, body(13.0), INK);
                 y += 30.0;
                 let b = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(200.0, 38.0));
-                if skew_button(ui, b, "ELEGIR CARPETA", ORANGE, INK, body(14.0), Id::new("lk_dir")).clicked() {
-                    if let Some(d) = rfd::FileDialog::new().set_title("Imágenes para el bloqueo").pick_folder() {
+                if skew_button(ui, b, i18n::tr("ELEGIR CARPETA"), ORANGE, INK, body(14.0), Id::new("lk_dir")).clicked() {
+                    if let Some(d) = rfd::FileDialog::new().set_title(i18n::tr("Imágenes para el bloqueo")).pick_folder() {
                         self.store.lock_images_dir = Some(d);
                         self.scan_lock_dir();
                         self.save_now();
@@ -236,7 +237,7 @@ impl App {
                 }
                 if self.store.lock_images_dir.is_some() {
                     let b2 = Rect::from_min_size(Pos2::new(inner.left() + 216.0, y), Vec2::new(120.0, 38.0));
-                    if skew_button(ui, b2, "QUITAR", WHITE, INK, body(14.0), Id::new("lk_dir_x")).clicked() {
+                    if skew_button(ui, b2, i18n::tr("QUITAR"), WHITE, INK, body(14.0), Id::new("lk_dir_x")).clicked() {
                         self.store.lock_images_dir = None;
                         self.scan_lock_dir();
                         self.save_now();
@@ -244,39 +245,52 @@ impl App {
                 }
                 y += 60.0;
                 let b3 = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(220.0, 38.0));
-                if skew_button(ui, b3, "PROBAR BLOQUEO", INK, WHITE, body(14.0), Id::new("lk_try")).clicked() {
+                if skew_button(ui, b3, i18n::tr("PROBAR BLOQUEO"), INK, WHITE, body(14.0), Id::new("lk_try")).clicked() {
                     self.settings_open = false;
                     self.locked = true;
                     self.lock_time = t;
                 }
             }
             1 => {
-                if self.toggle_row(ui, &p, row(y), "Doble página por defecto", self.store.double_page, "rd_dbl") {
+                // idioma de toda la interfaz
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Idioma · Language", body(16.0), INK);
+                for (k, (code, name)) in i18n::LANGS.iter().enumerate() {
+                    let on = self.store.lang == *code || (self.store.lang.is_empty() && k == 0);
+                    let br = Rect::from_min_size(Pos2::new(inner.right() - 2.0 * 130.0 - 10.0 + k as f32 * 140.0, row(y).top() + 4.0), Vec2::new(130.0, 32.0));
+                    if skew_button(ui, br, name, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("lang", k))).clicked() && !on {
+                        self.store.lang = code.to_string();
+                        i18n::set(code);
+                        self.mark_dirty();
+                    }
+                }
+                y += 52.0;
+                if self.toggle_row(ui, &p, row(y), i18n::tr("Doble página por defecto"), self.store.double_page, "rd_dbl") {
                     self.store.double_page = !self.store.double_page;
                     self.mark_dirty();
                 }
                 y += 48.0;
-                if self.toggle_row(ui, &p, row(y), "Placa de título al abrir", self.store.title_card, "rd_card") {
+                if self.toggle_row(ui, &p, row(y), i18n::tr("Placa de título al abrir"), self.store.title_card, "rd_card") {
                     self.store.title_card = !self.store.title_card;
                     self.mark_dirty();
                 }
                 y += 48.0;
-                if self.toggle_row(ui, &p, row(y), "Interfaz flotante (aparece al acercar el mouse)", self.store.ui_float, "rd_float") {
+                if self.toggle_row(ui, &p, row(y), i18n::tr("Interfaz flotante (aparece al acercar el mouse)"), self.store.ui_float, "rd_float") {
                     self.store.ui_float = !self.store.ui_float;
                     self.mark_dirty();
                 }
                 y += 48.0;
-                if self.toggle_row(ui, &p, row(y), "Esconderla sola al leer", self.store.auto_hide, "rd_autohide") {
+                if self.toggle_row(ui, &p, row(y), i18n::tr("Esconderla sola al leer"), self.store.auto_hide, "rd_autohide") {
                     self.store.auto_hide = !self.store.auto_hide;
                     self.mark_dirty();
                 }
                 y += 48.0;
                 // el texto arriba y los botones abajo, repartidos en todo el ancho (el panel puede ser angosto)
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Al pasar de página", body(16.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Al pasar de página"), body(16.0), INK);
                 y += 34.0;
                 let nb = ANIM_NAMES.len() as f32;
                 let bw = ((inner.width() - 10.0 * (nb - 1.0)) / nb).min(150.0);
                 for (k, name) in ANIM_NAMES.iter().enumerate() {
+                    let name = crate::i18n::tr(name);
                     let on = self.store.page_anim as usize == k;
                     let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 10.0), y), Vec2::new(bw, 34.0));
                     if skew_button(ui, br, name, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("rd_anim", k))).clicked() && !on {
@@ -285,9 +299,9 @@ impl App {
                     }
                 }
                 y += 52.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Sentido: derecha → izquierda (manga)", body(16.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Sentido: derecha → izquierda (manga)"), body(16.0), INK);
                 y += 40.0;
-                let g = p.layout("H: esconder/mostrar toda la interfaz · A: lectura automática · Ctrl + rueda: zoom (Ctrl+0 vuelve) · arrastrá la barrita de la izquierda para saltar".to_string(), body(13.0), INK, inner.width());
+                let g = p.layout(i18n::tr("H: esconder/mostrar toda la interfaz · A: lectura automática · Ctrl + rueda: zoom (Ctrl+0 vuelve) · arrastrá la barrita de la izquierda para saltar").to_string(), body(13.0), INK, inner.width());
                 p.galley(Pos2::new(inner.left(), y), g, INK);
             }
             2 => {
@@ -297,33 +311,33 @@ impl App {
                 p.text(card.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, "AniList", dela(22.0), INK);
                 let logged = !self.store.anilist_token.is_empty();
                 let st = if logged {
-                    format!("● conectado como {} · {} mangas en tu lista", self.store.anilist_user, self.store.anilist.len())
+                    tf!("● conectado como {} · {} mangas en tu lista", "● connected as {} · {} manga on your list", self.store.anilist_user, self.store.anilist.len())
                 } else if self.ani_busy {
-                    "esperando que autorices en el navegador…".into()
+                    i18n::tr("esperando que autorices en el navegador…").into()
                 } else {
-                    "sin conectar".into()
+                    i18n::tr("sin conectar").into()
                 };
                 p.text(card.left_top() + Vec2::new(16.0, 52.0), Align2::LEFT_TOP, st, body(14.0), INK);
-                p.text(card.left_top() + Vec2::new(16.0, 74.0), Align2::LEFT_TOP, "es la lista oficial: estado, nota, progreso y favoritos", body(12.0), INK);
+                p.text(card.left_top() + Vec2::new(16.0, 74.0), Align2::LEFT_TOP, i18n::tr("es la lista oficial: estado, nota, progreso y favoritos"), body(12.0), INK);
                 let b = Rect::from_min_size(card.left_top() + Vec2::new(16.0, 100.0), Vec2::new(if logged { 160.0 } else { 220.0 }, 36.0));
                 if logged {
-                    if skew_button(ui, b, "DESCONECTAR", WHITE, INK, body(14.0), Id::new("ani_out")).clicked() {
+                    if skew_button(ui, b, i18n::tr("DESCONECTAR"), WHITE, INK, body(14.0), Id::new("ani_out")).clicked() {
                         self.store.anilist_token.clear();
                         self.store.anilist_user.clear();
                         self.store.anilist.clear();
                         self.save_now();
                     }
                     let b2 = Rect::from_min_size(card.left_top() + Vec2::new(190.0, 100.0), Vec2::new(150.0, 36.0));
-                    if skew_button(ui, b2, "SINCRONIZAR", WHITE, INK, body(14.0), Id::new("ani_sync")).clicked() {
+                    if skew_button(ui, b2, i18n::tr("SINCRONIZAR"), WHITE, INK, body(14.0), Id::new("ani_sync")).clicked() {
                         self.loader.send(Job::AniSync { token: self.store.anilist_token.clone(), user: self.store.anilist_user_id });
                     }
                     let b3 = Rect::from_min_size(card.left_top() + Vec2::new(16.0, 146.0), Vec2::new(card.width() - 40.0, 36.0));
                     let busy = self.import_status.is_some();
-                    let label = if busy { "IMPORTANDO…" } else { "IMPORTAR MI LISTA A LA BIBLIOTECA" };
+                    let label = if busy { i18n::tr("IMPORTANDO…") } else { i18n::tr("IMPORTAR MI LISTA A LA BIBLIOTECA") };
                     if skew_button(ui, b3, label, ORANGE, INK, body(14.0), Id::new("ani_import")).clicked() && !busy {
                         self.start_import_anilist();
                     }
-                } else if !self.ani_busy && skew_button(ui, b, "CONECTAR CON ANILIST", ORANGE, INK, body(14.0), Id::new("ani_in")).clicked() {
+                } else if !self.ani_busy && skew_button(ui, b, i18n::tr("CONECTAR CON ANILIST"), ORANGE, INK, body(14.0), Id::new("ani_in")).clicked() {
                     self.ani_busy = true;
                     self.loader.send(Job::AniLogin { client_id: self.store.anilist_client_id.clone() });
                 }
@@ -331,12 +345,12 @@ impl App {
                 let card2 = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 150.0));
                 p.rect_filled(card2, 0.0, WHITE);
                 p.rect_stroke(card2, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
-                p.text(card2.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, "Página guardada", dela(22.0), INK);
-                p.text(card2.left_top() + Vec2::new(16.0, 50.0), Align2::LEFT_TOP, format!("{} series de tus fuentes en la biblioteca", self.store.web_series.len()), body(14.0), INK);
-                p.text(card2.left_top() + Vec2::new(16.0, 72.0), Align2::LEFT_TOP, "Una sola vez: guardá tu lista del sitio con Ctrl+S", body(12.0), INK);
-                p.text(card2.left_top() + Vec2::new(16.0, 88.0), Align2::LEFT_TOP, "y elegí ese archivo para sumar lo que AniList no trajo.", body(12.0), INK);
+                p.text(card2.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, i18n::tr("Página guardada"), dela(22.0), INK);
+                p.text(card2.left_top() + Vec2::new(16.0, 50.0), Align2::LEFT_TOP, tf!("{} series de tus fuentes en la biblioteca", "{} series from your sources in the library", self.store.web_series.len()), body(14.0), INK);
+                p.text(card2.left_top() + Vec2::new(16.0, 72.0), Align2::LEFT_TOP, i18n::tr("Una sola vez: guardá tu lista del sitio con Ctrl+S"), body(12.0), INK);
+                p.text(card2.left_top() + Vec2::new(16.0, 88.0), Align2::LEFT_TOP, i18n::tr("y elegí ese archivo para sumar lo que AniList no trajo."), body(12.0), INK);
                 let b4 = Rect::from_min_size(card2.left_top() + Vec2::new(16.0, 106.0), Vec2::new(card2.width() - 40.0, 34.0));
-                if skew_button(ui, b4, "IMPORTAR PÁGINA GUARDADA", WHITE, INK, body(14.0), Id::new("wc_import")).clicked() && self.import_status.is_none() {
+                if skew_button(ui, b4, i18n::tr("IMPORTAR PÁGINA GUARDADA"), WHITE, INK, body(14.0), Id::new("wc_import")).clicked() && self.import_status.is_none() {
                     self.start_import_saved();
                 }
                 y += 166.0;
@@ -347,14 +361,14 @@ impl App {
                     p.rect_filled(Rect::from_min_size(pr.min, Vec2::new(pr.width() * f, pr.height())), 0.0, ORANGE);
                     p.rect_stroke(pr, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
                     p.text(Pos2::new(inner.left(), y + 22.0), Align2::LEFT_TOP, format!("{}/{} · {}", d, tot, title), body(13.0), INK);
-                    p.text(Pos2::new(inner.left(), y + 42.0), Align2::LEFT_TOP, "va despacio a propósito (cada sitio pide su pausa entre pedidos)", body(11.0), INK);
+                    p.text(Pos2::new(inner.left(), y + 42.0), Align2::LEFT_TOP, i18n::tr("va despacio a propósito (cada sitio pide su pausa entre pedidos)"), body(11.0), INK);
                 } else if !self.import_missing.is_empty() {
-                    p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, format!("No encontré en {} ({}):", crate::sources::main_name(), self.import_missing.len()), body(13.0), INK);
+                    p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, tf!("No encontré en {} ({}):", "Not found in {} ({}):", crate::sources::main_name(), self.import_missing.len()), body(13.0), INK);
                     let list: String = self.import_missing.iter().take(6).cloned().collect::<Vec<_>>().join(" · ");
                     let more = if self.import_missing.len() > 6 { " …" } else { "" };
                     let g = p.layout(format!("{list}{more}"), body(12.0), INK, inner.width());
                     p.galley(Pos2::new(inner.left(), y + 20.0), g, INK);
-                    p.text(Pos2::new(inner.left(), y + 70.0), Align2::LEFT_TOP, "Buscalos a mano en Explorar.", body(12.0), INK);
+                    p.text(Pos2::new(inner.left(), y + 70.0), Align2::LEFT_TOP, i18n::tr("Buscalos a mano en Explorar."), body(12.0), INK);
                 }
             }
             3 => self.music_settings(ui, &p, inner, y),
@@ -368,34 +382,34 @@ impl App {
                     y += 44.0;
                 }
                 let local = self.series.iter().filter(|s| !s.path.as_os_str().is_empty()).count();
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, format!("{local} series locales · {} de tus fuentes", self.store.web_series.len()), body(14.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, tf!("{local} series locales · {} de tus fuentes", "{local} local series · {} from your sources", self.store.web_series.len()), body(14.0), INK);
                 y += 44.0;
                 let b = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(220.0, 38.0));
-                if skew_button(ui, b, "CAMBIAR CARPETA", ORANGE, INK, body(14.0), Id::new("lib_dir")).clicked() {
+                if skew_button(ui, b, i18n::tr("CAMBIAR CARPETA"), ORANGE, INK, body(14.0), Id::new("lib_dir")).clicked() {
                     self.pick_folder();
                 }
                 let b2 = Rect::from_min_size(Pos2::new(inner.left() + 236.0, y), Vec2::new(200.0, 38.0));
-                if skew_button(ui, b2, "VOLVER A LEER", WHITE, INK, body(14.0), Id::new("lib_rescan")).clicked() {
+                if skew_button(ui, b2, i18n::tr("VOLVER A LEER"), WHITE, INK, body(14.0), Id::new("lib_rescan")).clicked() {
                     self.rescan();
-                    self.toast(format!("{} series", self.series.len()));
+                    self.toast(tf!("{} series", "{} series", self.series.len()));
                 }
                 y += 56.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, "Formatos: .cbz · .zip · .cbr · .pdf · carpetas de imágenes", body(13.0), INK);
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Formatos: .cbz · .zip · .cbr · .pdf · carpetas de imágenes"), body(13.0), INK);
                 y += 40.0;
                 self.offline_settings(ui, &p, inner, y);
             }
             _ => {
                 let keys = [
-                    ("← / espacio", "página siguiente"),
-                    ("→", "página anterior"),
-                    ("A · espacio", "lectura automática"),
-                    ("H", "esconder / mostrar todo"),
-                    ("Ctrl + rueda", "zoom de a 10%"),
-                    ("F1", "música (en el lector)"),
-                    ("M · N", "pausa · siguiente tema"),
-                    ("V · F", "simple / doble · favorito"),
+                    (i18n::tr("← / espacio"), i18n::tr("página siguiente")),
+                    ("→", i18n::tr("página anterior")),
+                    (i18n::tr("A · espacio"), i18n::tr("lectura automática")),
+                    ("H", i18n::tr("esconder / mostrar todo")),
+                    (i18n::tr("Ctrl + rueda"), i18n::tr("zoom de a 10%")),
+                    ("F1", i18n::tr("música (en el lector)")),
+                    ("M · N", i18n::tr("pausa · siguiente tema")),
+                    ("V · F", i18n::tr("simple / doble · favorito")),
                     ("Ctrl+F", "buscar"),
-                    ("Ctrl+R", "estirar los señaladores"),
+                    ("Ctrl+R", i18n::tr("estirar los señaladores")),
                     ("F3", "ajustes"),
                     ("F11", "maximizar"),
                     ("Esc Esc · Ctrl+W", "cerrar"),
@@ -409,12 +423,12 @@ impl App {
                 }
             }
         }
-        p.text(Pos2::new(inner.left(), inner.bottom()), Align2::LEFT_BOTTOM, "Se guarda solo · F3 o Esc para volver", body(12.0), INK);
+        p.text(Pos2::new(inner.left(), inner.bottom()), Align2::LEFT_BOTTOM, i18n::tr("Se guarda solo · F3 o Esc para volver"), body(12.0), INK);
     }
 
     fn music_settings(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
         // sub-pestañas: una por fuente de música
-        let subs = ["YOUTUBE", "TU MÚSICA", "SPOTIFY"];
+        let subs = ["YOUTUBE", i18n::tr("TU MÚSICA"), "SPOTIFY"];
         let sw = (inner.width() - 8.0 * (subs.len() as f32 - 1.0)) / subs.len() as f32;
         for (k, n) in subs.iter().enumerate() {
             let on = self.music_set_tab == k;
@@ -432,24 +446,24 @@ impl App {
         }
         if self.music.ytdlp_status.is_none() && !self.music.busy_dl {
             self.music.check_ytdlp();
-            self.music.ytdlp_status = Some(Err("revisando…".into()));
+            self.music.ytdlp_status = Some(Err(i18n::tr("revisando…").into()));
         }
         let card = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 150.0));
         p.rect_filled(card, 0.0, WHITE);
         p.rect_stroke(card, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
         p.text(card.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, "YouTube Music", dela(22.0), INK);
         let (ok, st) = match &self.music.ytdlp_status {
-            Some(Ok(v)) => (true, format!("● listo · yt-dlp {v}")),
-            Some(Err(e)) if self.music.busy_dl => (false, format!("descargando yt-dlp… {e}")),
-            Some(Err(e)) => (false, format!("falta yt-dlp ({e})")),
+            Some(Ok(v)) => (true, tf!("● listo · yt-dlp {v}", "● ready · yt-dlp {v}")),
+            Some(Err(e)) if self.music.busy_dl => (false, tf!("descargando yt-dlp… {e}", "downloading yt-dlp… {e}")),
+            Some(Err(e)) => (false, tf!("falta yt-dlp ({e})", "yt-dlp missing ({e})")),
             None => (false, "…".into()),
         };
-        let st = if self.music.busy_dl { "descargando yt-dlp y Deno (≈ 60 MB)…".to_string() } else { st };
+        let st = if self.music.busy_dl { i18n::tr("descargando yt-dlp y Deno (≈ 60 MB)…").to_string() } else { st };
         p.text(card.left_top() + Vec2::new(16.0, 52.0), Align2::LEFT_TOP, st, body(14.0), INK);
-        let g = p.layout("Panel usa yt-dlp (programa libre) para buscar y bajar el audio.".to_string(), body(12.0), INK, card.width() - 32.0);
+        let g = p.layout(i18n::tr("Panel usa yt-dlp (programa libre) para buscar y bajar el audio.").to_string(), body(12.0), INK, card.width() - 32.0);
         p.galley(card.left_top() + Vec2::new(16.0, 74.0), g, INK);
         let b = Rect::from_min_size(card.left_top() + Vec2::new(16.0, 100.0), Vec2::new(260.0, 36.0));
-        let label = if self.music.busy_dl { "DESCARGANDO…" } else if ok { "ACTUALIZAR yt-dlp" } else { "DESCARGAR yt-dlp" };
+        let label = if self.music.busy_dl { i18n::tr("DESCARGANDO…") } else if ok { i18n::tr("ACTUALIZAR yt-dlp") } else { i18n::tr("DESCARGAR yt-dlp") };
         if skew_button(ui, b, label, if ok { WHITE } else { ORANGE }, INK, body(14.0), Id::new("ytdlp_dl")).clicked() && !self.music.busy_dl {
             self.music.download_ytdlp();
         }
@@ -457,10 +471,10 @@ impl App {
         let card2 = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 150.0));
         p.rect_filled(card2, 0.0, WHITE);
         p.rect_stroke(card2, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
-        p.text(card2.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, "Tus playlists", dela(20.0), INK);
-        let g = p.layout("Para ver TUS playlists (también las privadas) Panel toma una sola vez la sesión de YouTube del navegador donde ya entraste y la guarda.".to_string(), body(12.0), INK, card2.width() - 32.0);
+        p.text(card2.left_top() + Vec2::new(16.0, 14.0), Align2::LEFT_TOP, i18n::tr("Tus playlists"), dela(20.0), INK);
+        let g = p.layout(i18n::tr("Para ver TUS playlists (también las privadas) Panel toma una sola vez la sesión de YouTube del navegador donde ya entraste y la guarda.").to_string(), body(12.0), INK, card2.width() - 32.0);
         p.galley(card2.left_top() + Vec2::new(16.0, 44.0), g, INK);
-        let opts = [("Ninguno", ""), ("Helium", "helium"), ("Firefox", "firefox"), ("Chrome", "chrome"), ("Edge", "edge"), ("Brave", "brave")];
+        let opts = [(i18n::tr("Ninguno"), ""), ("Helium", "helium"), ("Firefox", "firefox"), ("Chrome", "chrome"), ("Edge", "edge"), ("Brave", "brave")];
         let mut x = card2.left() + 16.0;
         for (k, (n, v)) in opts.iter().enumerate() {
             let on = self.store.yt_browser == *v;
@@ -476,11 +490,11 @@ impl App {
         y += 166.0;
         let saved = crate::music::cookies_path().exists();
         let st = if saved {
-            "● sesión de YouTube guardada en Panel"
+            i18n::tr("● sesión de YouTube guardada en Panel")
         } else if self.store.yt_browser.is_empty() {
-            "sin sesión: se puede buscar y escuchar igual, solo faltan tus playlists privadas"
+            i18n::tr("sin sesión: se puede buscar y escuchar igual, solo faltan tus playlists privadas")
         } else {
-            "la primera vez cerrá el navegador un momento y tocá ↻ en Playlists"
+            i18n::tr("la primera vez cerrá el navegador un momento y tocá ↻ en Playlists")
         };
         let g = p.layout(st.to_string(), body(13.0), INK, inner.width() - if saved { 160.0 } else { 0.0 });
         let gh = g.size().y;
@@ -488,7 +502,7 @@ impl App {
         y += (gh - 16.0).max(0.0);
         if saved {
             let rb = Rect::from_min_size(Pos2::new(inner.right() - 150.0, y - 6.0), Vec2::new(150.0, 30.0));
-            if skew_button(ui, rb, "OLVIDAR SESIÓN", WHITE, INK, body(12.0), Id::new("yt_forget")).clicked() {
+            if skew_button(ui, rb, i18n::tr("OLVIDAR SESIÓN"), WHITE, INK, body(12.0), Id::new("yt_forget")).clicked() {
                 let _ = std::fs::remove_file(crate::music::cookies_path());
                 self.music.my_lists.clear();
             }
@@ -500,8 +514,8 @@ impl App {
     /// Lo de abajo de F3 › Música (igual en todas las sub-pestañas).
     fn vinyl_and_help(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
         // vinilo de fondo de la biblioteca: qué tan visible
-        p.text(Pos2::new(inner.left(), y + 14.0), Align2::LEFT_CENTER, "Vinilo de fondo", body(16.0), INK);
-        for (k, (lab, v)) in [("suave", 0.15f32), ("medio", 0.24), ("fuerte", 0.4), ("sólido", 0.7)].iter().enumerate() {
+        p.text(Pos2::new(inner.left(), y + 14.0), Align2::LEFT_CENTER, i18n::tr("Vinilo de fondo"), body(16.0), INK);
+        for (k, (lab, v)) in [("suave", 0.15f32), ("medio", 0.24), ("fuerte", 0.4), (i18n::tr("sólido"), 0.7)].iter().enumerate() {
             let r = Rect::from_min_size(Pos2::new(inner.right() - 4.0 * 70.0 + k as f32 * 70.0, y), Vec2::new(62.0, 30.0));
             let on = (self.store.vinyl_alpha - v).abs() < 0.01;
             if skew_button(ui, r, lab, if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("vin_a", k))).clicked() {
@@ -511,7 +525,7 @@ impl App {
         }
         y += 44.0;
         // ayuda: solo si entra (en ventanas chicas no pisa el pie)
-        let g = p.layout("La música se abre con el señalador ♪ de la derecha; el vinilo de abajo muestra lo que suena, con sus botones.".to_string(), body(13.0), INK, inner.width());
+        let g = p.layout(i18n::tr("La música se abre con el señalador ♪ de la derecha; el vinilo de abajo muestra lo que suena, con sus botones.").to_string(), body(13.0), INK, inner.width());
         if y + g.size().y < inner.bottom() - 30.0 {
             p.galley(Pos2::new(inner.left(), y), g, INK);
         }
@@ -521,20 +535,20 @@ impl App {
     fn local_music_settings(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
         let n = self.music.local.len();
         let st = match self.music.local_scan {
-            Some(k) => format!("leyendo… {k} archivos"),
-            None if self.store.music_local_dirs.is_empty() => "sin carpetas todavía".to_string(),
-            None => format!("● {n} temas en {} carpeta(s)", self.store.music_local_dirs.len()),
+            Some(k) => tf!("leyendo… {k} archivos", "reading… {k} files"),
+            None if self.store.music_local_dirs.is_empty() => i18n::tr("sin carpetas todavía").to_string(),
+            None => tf!("● {n} temas en {} carpeta(s)", "● {n} tracks in {} folder(s)", self.store.music_local_dirs.len()),
         };
         if self.music.local_scan.is_some() {
             ui.ctx().request_repaint();
         }
-        p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, "Tu música", dela(22.0), INK);
+        p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, i18n::tr("Tu música"), dela(22.0), INK);
         p.text(Pos2::new(inner.left(), y + 32.0), Align2::LEFT_TOP, st, body(14.0), INK);
         y += 60.0;
         for (k, l) in [
-            "1. Tocá AGREGAR CARPETA y elegí dónde tenés tu música (mp3, flac, m4a, ogg o wav; también sirven subcarpetas).",
-            "2. Panel lee títulos, artistas, álbumes y tapas. La próxima vez arranca al toque.",
-            "3. En el panel de música (señalador ♪) tocá TU MÚSICA: tus álbumes y carpetas están en ÁLBUMES.",
+            i18n::tr("1. Tocá AGREGAR CARPETA y elegí dónde tenés tu música (mp3, flac, m4a, ogg o wav; también sirven subcarpetas)."),
+            i18n::tr("2. Panel lee títulos, artistas, álbumes y tapas. La próxima vez arranca al toque."),
+            i18n::tr("3. En el panel de música (señalador ♪) tocá TU MÚSICA: tus álbumes y carpetas están en ÁLBUMES."),
         ]
         .iter()
         .enumerate()
@@ -563,12 +577,12 @@ impl App {
             y += 36.0;
         }
         let b = Rect::from_min_size(Pos2::new(inner.left(), y + 4.0), Vec2::new(200.0, 36.0));
-        if skew_button(ui, b, "AGREGAR CARPETA", ORANGE, INK, body(14.0), Id::new("mdir_add")).clicked() {
+        if skew_button(ui, b, i18n::tr("AGREGAR CARPETA"), ORANGE, INK, body(14.0), Id::new("mdir_add")).clicked() {
             self.add_music_dir();
         }
         if !self.store.music_local_dirs.is_empty() {
             let b2 = Rect::from_min_size(Pos2::new(inner.left() + 214.0, y + 4.0), Vec2::new(130.0, 36.0));
-            if skew_button(ui, b2, "↻ RELEER", WHITE, INK, body(14.0), Id::new("mdir_scan")).clicked() {
+            if skew_button(ui, b2, i18n::tr("↻ RELEER"), WHITE, INK, body(14.0), Id::new("mdir_scan")).clicked() {
                 let d = self.store.music_local_dirs.clone();
                 self.music.scan_local(d);
             }
@@ -592,23 +606,23 @@ impl App {
         let st = self.music.sp.state();
         p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, "Spotify", dela(22.0), INK);
         let status = if st.connecting {
-            "esperando que autorices en el navegador…".to_string()
+            i18n::tr("esperando que autorices en el navegador…").to_string()
         } else if st.connected {
-            format!("● conectado{}", if st.user.is_empty() { String::new() } else { format!(" como {}", st.user) })
+            tf!("● conectado{}", "● connected{}", if st.user.is_empty() { String::new() } else { tf!(" como {}", " as {}", st.user) })
         } else {
-            "sin conectar · hace falta Spotify Premium".to_string()
+            i18n::tr("sin conectar · hace falta Spotify Premium").to_string()
         };
         p.text(Pos2::new(inner.left(), y + 32.0), Align2::LEFT_TOP, status, body(14.0), INK);
         y += 58.0;
-        let g = p.layout("Panel maneja tu app de Spotify (la de la compu o el celular): Spotify no deja que otro programa pase su sonido. Lo de abajo se hace una sola vez.".to_string(), body(12.0), INK, inner.width());
+        let g = p.layout(i18n::tr("Panel maneja tu app de Spotify (la de la compu o el celular): Spotify no deja que otro programa pase su sonido. Lo de abajo se hace una sola vez.").to_string(), body(12.0), INK, inner.width());
         let h = g.size().y;
         p.galley(Pos2::new(inner.left(), y), g, INK);
         y += h + 10.0;
         if !st.connected {
             for l in [
-                "1. Entrá a developer.spotify.com/dashboard con tu cuenta y tocá Create app.",
-                "2. Nombre: Panel. En Redirect URI pegá la dirección de abajo (botón COPIAR) y marcá Web API. Guardá.",
-                "3. En Settings de esa app copiá el Client ID y pegalo acá. Tocá CONECTAR y aceptá en el navegador.",
+                i18n::tr("1. Entrá a developer.spotify.com/dashboard con tu cuenta y tocá Create app."),
+                i18n::tr("2. Nombre: Panel. En Redirect URI pegá la dirección de abajo (botón COPIAR) y marcá Web API. Guardá."),
+                i18n::tr("3. En Settings de esa app copiá el Client ID y pegalo acá. Tocá CONECTAR y aceptá en el navegador."),
             ] {
                 let g = p.layout(l.to_string(), body(12.5), INK, inner.width());
                 let h = g.size().y;
@@ -621,13 +635,13 @@ impl App {
             p.rect_filled(rr, 0.0, BG);
             p.text(rr.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, crate::spotify::REDIRECT, body(13.0), INK);
             let cb = Rect::from_min_size(Pos2::new(inner.right() - 100.0, y), Vec2::new(100.0, 30.0));
-            if skew_button(ui, cb, "COPIAR", WHITE, INK, body(12.0), Id::new("sp_copy")).clicked() {
+            if skew_button(ui, cb, i18n::tr("COPIAR"), WHITE, INK, body(12.0), Id::new("sp_copy")).clicked() {
                 ui.ctx().copy_text(crate::spotify::REDIRECT.to_string());
-                self.toast("Dirección copiada");
+                self.toast(i18n::tr("Dirección copiada"));
             }
             y += 40.0;
             let ob = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(230.0, 32.0));
-            if skew_button(ui, ob, "ABRIR EL DASHBOARD ↗", WHITE, INK, body(12.0), Id::new("sp_dash")).clicked() {
+            if skew_button(ui, ob, i18n::tr("ABRIR EL DASHBOARD ↗"), WHITE, INK, body(12.0), Id::new("sp_dash")).clicked() {
                 crate::net::open_browser("https://developer.spotify.com/dashboard");
             }
             y += 44.0;
@@ -641,20 +655,20 @@ impl App {
             }
             let cb = Rect::from_min_size(Pos2::new(inner.right() - 120.0, y), Vec2::new(120.0, 36.0));
             let ok = self.store.spotify_client_id.len() >= 20 && !st.connecting;
-            if skew_button(ui, cb, if st.connecting { "…" } else { "CONECTAR" }, if ok { ORANGE } else { WHITE }, INK, body(13.0), Id::new("sp_go")).clicked() {
+            if skew_button(ui, cb, if st.connecting { "…" } else { i18n::tr("CONECTAR") }, if ok { ORANGE } else { WHITE }, INK, body(13.0), Id::new("sp_go")).clicked() {
                 if ok {
                     self.save_now();
                     self.music.sp.login(&self.store.spotify_client_id);
                 } else if !st.connecting {
-                    self.toast("Primero pegá el Client ID (paso 3)");
+                    self.toast(i18n::tr("Primero pegá el Client ID (paso 3)"));
                 }
             }
             y += 48.0;
         } else {
             for l in [
-                "En el panel de música tocá SPOTIFY: buscás, ves tus playlists y lo que sigue.",
-                "La franja del lector y el vinilo muestran lo que suena y lo manejan (pausa, saltear, volumen).",
-                "Si Spotify está cerrado, abrilo en la compu o el celular y dale play desde Panel.",
+                i18n::tr("En el panel de música tocá SPOTIFY: buscás, ves tus playlists y lo que sigue."),
+                i18n::tr("La franja del lector y el vinilo muestran lo que suena y lo manejan (pausa, saltear, volumen)."),
+                i18n::tr("Si Spotify está cerrado, abrilo en la compu o el celular y dale play desde Panel."),
             ] {
                 let g = p.layout(format!("· {l}"), body(12.5), INK, inner.width());
                 let h = g.size().y;
@@ -663,7 +677,7 @@ impl App {
             }
             y += 8.0;
             let b = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(170.0, 34.0));
-            if skew_button(ui, b, "DESCONECTAR", WHITE, INK, body(13.0), Id::new("sp_out")).clicked() {
+            if skew_button(ui, b, i18n::tr("DESCONECTAR"), WHITE, INK, body(13.0), Id::new("sp_out")).clicked() {
                 self.music.sp.logout();
                 self.music.remote = false;
                 self.store.spotify_refresh.clear();
@@ -696,7 +710,7 @@ impl App {
         // pedir los repositorios que todavía no se leyeron
         for loc in self.store.src_repos.clone() {
             if !self.repos.contains_key(&loc) {
-                self.repos.insert(loc.clone(), Err("leyendo…".into()));
+                self.repos.insert(loc.clone(), Err(i18n::tr("leyendo…").into()));
                 self.loader.send(Job::RepoFetch { loc });
             }
         }
@@ -706,12 +720,12 @@ impl App {
                 let line = |ui: &mut egui::Ui, h: f32| -> Rect { ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover()).0 };
                 let p = ui.painter().clone();
                 let r = line(ui, 24.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, "FUENTE PRINCIPAL", dela(15.0), INK);
+                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("FUENTE PRINCIPAL"), dela(15.0), INK);
                 let r = line(ui, 20.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, "De acá salen Populares, las filas de Explorar y el buscador.", body(12.0), INK);
+                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("De acá salen Populares, las filas de Explorar y el buscador."), body(12.0), INK);
                 if installed.is_empty() {
                     let r = line(ui, 50.0);
-                    let g = p.layout("Todavía no tenés fuentes. Agregá un repositorio abajo y elegí qué instalar.".to_string(), body(14.0), INK, w);
+                    let g = p.layout(i18n::tr("Todavía no tenés fuentes. Agregá un repositorio abajo y elegí qué instalar.").to_string(), body(14.0), INK, w);
                     p.galley(r.min + Vec2::new(0.0, 8.0), g, INK);
                 } else {
                     let mut x = 0.0;
@@ -735,23 +749,23 @@ impl App {
                 if !sug.is_empty() {
                     ui.add_space(14.0);
                     let r = line(ui, 24.0);
-                    p.text(r.left_center(), Align2::LEFT_CENTER, "SUGERIDAS · UN CLIC", dela(15.0), INK);
+                    p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("SUGERIDAS · UN CLIC"), dela(15.0), INK);
                     for (id, name, what) in sug {
                         let r = line(ui, 46.0);
                         let row = r.shrink2(Vec2::new(0.0, 3.0));
                         p.rect_filled(row, 0.0, BG);
                         p.text(row.left_top() + Vec2::new(12.0, 5.0), Align2::LEFT_TOP, *name, body(14.0), INK);
-                        p.text(row.left_top() + Vec2::new(12.0, 23.0), Align2::LEFT_TOP, *what, body(11.5), alpha(INK, 0.75));
+                        p.text(row.left_top() + Vec2::new(12.0, 23.0), Align2::LEFT_TOP, i18n::tr(what), body(11.5), alpha(INK, 0.75));
                         let busy = self.src_busy.as_deref() == Some(*id);
                         let b = Rect::from_min_size(Pos2::new(row.right() - 112.0, row.top() + 6.0), Vec2::new(104.0, row.height() - 12.0));
-                        if skew_button(ui, b, if busy { "…" } else { "INSTALAR" }, ORANGE, INK, body(12.0), Id::new(("sug", *id))).clicked() && !busy {
+                        if skew_button(ui, b, if busy { "…" } else { i18n::tr("INSTALAR") }, ORANGE, INK, body(12.0), Id::new(("sug", *id))).clicked() && !busy {
                             sug_pick = Some(id.to_string());
                         }
                     }
                 }
                 ui.add_space(14.0);
                 let r = line(ui, 24.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, format!("INSTALADAS · {}", installed.len()), dela(15.0), INK);
+                p.text(r.left_center(), Align2::LEFT_CENTER, tf!("INSTALADAS · {}", "INSTALLED · {}", installed.len()), dela(15.0), INK);
                 for s in &installed {
                     let r = line(ui, 38.0);
                     let row = r.shrink2(Vec2::new(0.0, 3.0));
@@ -761,7 +775,7 @@ impl App {
                     p.text(row.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, &s.name, body(14.0), INK);
                     p.text(Pos2::new(row.right() - 110.0, row.center().y), Align2::RIGHT_CENTER, extra, body(12.0), alpha(INK, 0.7));
                     let b = Rect::from_min_size(Pos2::new(row.right() - 96.0, row.top() + 4.0), Vec2::new(88.0, row.height() - 8.0));
-                    if skew_button(ui, b, "QUITAR", WHITE, INK, body(12.0), Id::new(("src_rm", &s.id))).clicked() {
+                    if skew_button(ui, b, i18n::tr("QUITAR"), WHITE, INK, body(12.0), Id::new(("src_rm", &s.id))).clicked() {
                         remove = Some(s.id.clone());
                     }
                     // opciones de la fuente (por ejemplo el idioma)
@@ -788,9 +802,9 @@ impl App {
                 }
                 ui.add_space(14.0);
                 let r = line(ui, 24.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, "REPOSITORIOS", dela(15.0), INK);
+                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("REPOSITORIOS"), dela(15.0), INK);
                 let r = line(ui, 34.0);
-                let g = p.layout("Un repositorio es una lista de fuentes. Pegá su link (GitHub o directo al index.json) o una carpeta de tu compu.".to_string(), body(12.0), INK, w);
+                let g = p.layout(i18n::tr("Un repositorio es una lista de fuentes. Pegá su link (GitHub o directo al index.json) o una carpeta de tu compu.").to_string(), body(12.0), INK, w);
                 p.galley(r.min, g, INK);
                 for loc in self.store.src_repos.clone() {
                     let r = line(ui, 30.0);
@@ -814,7 +828,7 @@ impl App {
                         Some(Ok(repo)) => {
                             if repo.sources.is_empty() {
                                 let r = line(ui, 26.0);
-                                p.text(r.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, "(no trae fuentes)", body(12.0), INK);
+                                p.text(r.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, i18n::tr("(no trae fuentes)"), body(12.0), INK);
                             }
                             for e in &repo.sources {
                                 let r = line(ui, 36.0);
@@ -827,9 +841,9 @@ impl App {
                                 let busy = self.src_busy.as_deref() == Some(e.id.as_str());
                                 let (label, fill, can) = match have {
                                     _ if busy => ("…", WHITE, false),
-                                    Some(s) if s.version >= e.version => ("✓ LISTA", WHITE, false),
-                                    Some(_) => ("ACTUALIZAR", ORANGE, true),
-                                    None => ("INSTALAR", ORANGE, true),
+                                    Some(s) if s.version >= e.version => (i18n::tr("✓ LISTA"), WHITE, false),
+                                    Some(_) => (i18n::tr("ACTUALIZAR"), ORANGE, true),
+                                    None => (i18n::tr("INSTALAR"), ORANGE, true),
                                 };
                                 let b = Rect::from_min_size(Pos2::new(row.right() - 114.0, row.top() + 4.0), Vec2::new(106.0, row.height() - 8.0));
                                 if skew_button(ui, b, label, fill, INK, body(12.0), Id::new(("src_in", &loc, &e.id))).clicked() && can && self.src_busy.is_none() {
@@ -851,25 +865,25 @@ impl App {
                 let fr = Rect::from_min_max(r.min + Vec2::new(0.0, 2.0), Pos2::new(r.right() - 122.0, r.bottom() - 2.0));
                 p.rect_filled(fr, 0.0, WHITE);
                 p.rect_stroke(fr, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
-                let te = egui::TextEdit::singleline(&mut self.repo_input).hint_text("Link del repositorio o carpeta…").frame(egui::Frame::NONE).font(body(14.0)).text_color(INK);
+                let te = egui::TextEdit::singleline(&mut self.repo_input).hint_text(i18n::tr("Link del repositorio o carpeta…")).frame(egui::Frame::NONE).font(body(14.0)).text_color(INK);
                 let resp = ui.put(fr.shrink2(Vec2::new(10.0, 8.0)), te);
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     add_repo = true;
                 }
                 let b = Rect::from_min_size(Pos2::new(r.right() - 112.0, r.top() + 2.0), Vec2::new(112.0, 36.0));
-                if skew_button(ui, b, "AGREGAR", ORANGE, INK, body(13.0), Id::new("repo_add")).clicked() {
+                if skew_button(ui, b, i18n::tr("AGREGAR"), ORANGE, INK, body(13.0), Id::new("repo_add")).clicked() {
                     add_repo = true;
                 }
                 let r = line(ui, 40.0);
                 let b = Rect::from_min_size(r.min + Vec2::new(0.0, 4.0), Vec2::new(150.0, 32.0));
-                if skew_button(ui, b, "ELEGIR CARPETA", WHITE, INK, body(12.0), Id::new("repo_dir")).clicked() {
-                    if let Some(d) = rfd::FileDialog::new().set_title("Carpeta del repositorio (la que tiene index.json)").pick_folder() {
+                if skew_button(ui, b, i18n::tr("ELEGIR CARPETA"), WHITE, INK, body(12.0), Id::new("repo_dir")).clicked() {
+                    if let Some(d) = rfd::FileDialog::new().set_title(i18n::tr("Carpeta del repositorio (la que tiene index.json)")).pick_folder() {
                         self.repo_input = d.display().to_string();
                         add_repo = true;
                     }
                 }
                 let b2 = Rect::from_min_size(r.min + Vec2::new(164.0, 4.0), Vec2::new(150.0, 32.0));
-                if skew_button(ui, b2, "ABRIR CARPETA", WHITE, INK, body(12.0), Id::new("src_dir")).clicked() {
+                if skew_button(ui, b2, i18n::tr("ABRIR CARPETA"), WHITE, INK, body(12.0), Id::new("src_dir")).clicked() {
                     let _ = std::fs::create_dir_all(sources::dir());
                     crate::net::open_browser(&sources::dir().display().to_string());
                 }
@@ -919,7 +933,7 @@ impl App {
             }
             self.save_now();
             self.sources_changed();
-            self.toast("Fuente quitada · tus series de ahí quedan en la biblioteca");
+            self.toast(i18n::tr("Fuente quitada · tus series de ahí quedan en la biblioteca"));
         }
         if let Some(id) = set_main {
             self.store.src_main = id.clone();
@@ -935,7 +949,7 @@ impl App {
         let gy = r.center().y - g.size().y / 2.0;
         p.galley(Pos2::new(r.left(), gy), g, INK);
         let b = Rect::from_min_size(Pos2::new(r.right() - 74.0, r.top()), Vec2::new(74.0, 32.0));
-        skew_button(ui, b, if on { "SÍ" } else { "NO" }, if on { ORANGE } else { WHITE }, INK, dela(14.0), Id::new(id)).clicked()
+        skew_button(ui, b, if on { i18n::tr("SÍ") } else { i18n::tr("NO") }, if on { ORANGE } else { WHITE }, INK, dela(14.0), Id::new(id)).clicked()
     }
 }
 
@@ -946,17 +960,17 @@ impl App {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         p.rect_filled(Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 3.0)), 0.0, INK);
         y += 14.0;
-        text(p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, "SIN INTERNET", dela(18.0), INK);
+        text(p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, i18n::tr("SIN INTERNET"), dela(18.0), INK);
         let on = self.store.offline_on;
         let tb = Rect::from_min_size(Pos2::new(inner.left() + 190.0, y - 4.0), Vec2::new(130.0, 32.0));
-        if skew_button(ui, tb, if on { "● BAJANDO" } else { "❚❚ PAUSADO" }, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new("off_on")).clicked() {
+        if skew_button(ui, tb, if on { i18n::tr("● BAJANDO") } else { i18n::tr("❚❚ PAUSADO") }, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new("off_on")).clicked() {
             self.store.offline_on = !on;
             self.offline_sent = -100.0;
             self.mark_dirty();
         }
         y += 42.0;
         let g = p.layout(
-            "Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ⤓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.".to_string(),
+            i18n::tr("Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ⤓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.").to_string(),
             body(12.0),
             INK,
             inner.width(),
@@ -967,7 +981,7 @@ impl App {
             y += gh + 14.0;
         }
         // límite personalizable: − / + de a 5 GB, o atajos
-        p.text(Pos2::new(inner.left(), y + 16.0), Align2::LEFT_CENTER, "Límite", body(14.0), INK);
+        p.text(Pos2::new(inner.left(), y + 16.0), Align2::LEFT_CENTER, i18n::tr("Límite"), body(14.0), INK);
         let gb = self.store.offline_gb;
         let x0 = inner.left() + 80.0;
         let mut new = gb;
@@ -992,24 +1006,23 @@ impl App {
         y += 46.0;
         let s = self.offline.status();
         let lines = [
-            format!(
-                "Mangas: {}/{} capítulos bajados · {} de {gb:.0} GB{}",
+            tf!("Mangas: {}/{} capítulos bajados · {} de {gb:.0} GB{}", "Manga: {}/{} chapters downloaded · {} of {gb:.0} GB{}",
                 s.chapters_have,
                 s.chapters_want,
                 fmt_bytes(s.bytes),
-                if s.saved_bytes > 0 { format!(" · comprimiendo te ahorraste {}", fmt_bytes(s.saved_bytes)) } else { String::new() }
+                if s.saved_bytes > 0 { tf!(" · comprimiendo te ahorraste {}", " · compressing saved you {}", fmt_bytes(s.saved_bytes)) } else { String::new() }
             ),
-            format!("Música: {}/{} temas de {} playlist(s) · {} · {}", s.tracks_have, s.tracks_want, self.store.offline_lists.len(), fmt_bytes(s.music_bytes), self.store.music_dir.display()),
+            tf!("Música: {}/{} temas de {} playlist(s) · {} · {}", "Music: {}/{} tracks from {} playlist(s) · {} · {}", s.tracks_have, s.tracks_want, self.store.offline_lists.len(), fmt_bytes(s.music_bytes), self.store.music_dir.display()),
             if !on {
-                "En pausa: no baja ni borra nada.".to_string()
+                i18n::tr("En pausa: no baja ni borra nada.").to_string()
             } else if s.full {
-                "Llegó al límite: subilo o leé un poco, que lo leído se borra solo.".to_string()
+                i18n::tr("Llegó al límite: subilo o leé un poco, que lo leído se borra solo.").to_string()
             } else if !s.busy.is_empty() {
-                if s.page.1 > 0 { format!("Bajando: {} (pág {}/{})", s.busy, s.page.0, s.page.1) } else { format!("Bajando: {}", s.busy) }
+                if s.page.1 > 0 { tf!("Bajando: {} (pág {}/{})", "Downloading: {} (pg {}/{})", s.busy, s.page.0, s.page.1) } else { tf!("Bajando: {}", "Downloading: {}", s.busy) }
             } else if s.chapters_have >= s.chapters_want && s.tracks_have >= s.tracks_want {
-                "Al día ✓".to_string()
+                i18n::tr("Al día ✓").to_string()
             } else {
-                "Esperando…".to_string()
+                i18n::tr("Esperando…").to_string()
             },
         ];
         for (k, l) in lines.iter().enumerate() {
@@ -1017,7 +1030,7 @@ impl App {
             y += 22.0;
         }
         if !s.last_error.is_empty() {
-            p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, format!("último error: {}", s.last_error), body(11.0), alpha(INK, 0.6));
+            p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, tf!("último error: {}", "last error: {}", s.last_error), body(11.0), alpha(INK, 0.6));
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Lector: doble o simple página (derecha a izquierda), pase con flash,
 //! placa de título al abrir y cierre "FIN DEL EP." al terminar.
+use crate::i18n::{self, tf};
 use crate::loader::Job;
 use crate::store;
 use crate::theme::*;
@@ -524,12 +525,12 @@ impl App {
         let hide_ui = !chrome;
         match &rd.pages {
             None => {
-                text(&p, main.center(), Align2::CENTER_CENTER, "abriendo…", dela(28.0), INK);
+                text(&p, main.center(), Align2::CENTER_CENTER, i18n::tr("abriendo…"), dela(28.0), INK);
             }
             Some(Err(e)) => {
                 let bar = Rect::from_center_size(main.center(), Vec2::new(main.width() + 80.0, 110.0));
                 skew_box(&p, bar, 40.0, INK, Stroke::NONE);
-                text(&p, bar.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, "NO SE PUDO ABRIR", dela(40.0), WHITE);
+                text(&p, bar.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, i18n::tr("NO SE PUDO ABRIR"), dela(40.0), WHITE);
                 text(&p, bar.center() + Vec2::new(0.0, 30.0), Align2::CENTER_CENTER, e, body(15.0), ORANGE);
             }
             Some(Ok(_)) if rd.ended.is_none() && !vertical => {
@@ -618,7 +619,7 @@ impl App {
                         }
                         None => {
                             p.rect_filled(pr, 0.0, alpha(Color32::from_rgb(0xff, 0xfe, 0xfb), op));
-                            let msg = rd.failed.get(&idx).map(|e| format!("no se pudo leer: {e}")).unwrap_or_else(|| "cargando…".into());
+                            let msg = rd.failed.get(&idx).map(|e| tf!("no se pudo leer: {e}", "couldn't read: {e}")).unwrap_or_else(|| i18n::tr("cargando…").into());
                             text(&p, pr.center(), Align2::CENTER_CENTER, &msg, body(15.0), INK);
                         }
                     }
@@ -736,23 +737,23 @@ impl App {
         let tr = text(&p, Pos2::new(tag.right() + 14.0, tag.center().y), Align2::LEFT_CENTER, &series.title, dela(22.0), INK);
         {
             let d = self.store.stats.get(&crate::store::today()).cloned().unwrap_or_default();
-            let st = format!("{} min hoy · {} págs · racha {}", (d.secs / 60.0).round(), d.pages, self.store.streak());
+            let st = tf!("{} min hoy · {} págs · racha {}", "{} min today · {} pgs · streak {}", (d.secs / 60.0).round(), d.pages, self.store.streak());
             let sr = Rect::from_min_size(Pos2::new(tr.right() + 30.0, tag.top() + 2.0), Vec2::new(st.chars().count() as f32 * 7.6 + 24.0, 26.0));
             skew_box(&p, sr, 8.0, INK, Stroke::NONE);
             p.text(sr.center(), Align2::CENTER_CENTER, st, body(12.0), WHITE);
         }
         if !vertical {
-            text(&p, Pos2::new(main.right() - 26.0, main.bottom() - 26.0), Align2::RIGHT_BOTTOM, "← sig · ant → · rueda · V modo · A auto · H ocultar", body(12.0), INK);
+            text(&p, Pos2::new(main.right() - 26.0, main.bottom() - 26.0), Align2::RIGHT_BOTTOM, i18n::tr("← sig · ant → · rueda · V modo · A auto · H ocultar"), body(12.0), INK);
         }
         } else if self.store.hide_ui && self.reader.as_ref().is_some_and(|r| t - r.mouse_time < 1.5) {
             // interfaz escondida con H: al mover el mouse aparece cómo volver
             let pr = Rect::from_min_size(Pos2::new(main.right() - 230.0, main.top() + 18.0), Vec2::new(210.0, 34.0));
-            if skew_button(ui, pr, "MOSTRAR INTERFAZ (H)", INK, WHITE, body(13.0), Id::new("show_ui")).clicked() {
+            if skew_button(ui, pr, i18n::tr("MOSTRAR INTERFAZ (H)"), INK, WHITE, body(13.0), Id::new("show_ui")).clicked() {
                 show_ui = true;
             }
         }
         if matches!(chapter.kind, crate::library::Kind::Web) && rd.pages.is_none() {
-            text(&p, main.center() + Vec2::new(0.0, 40.0), Align2::CENTER_CENTER, "trayendo las páginas…", body(15.0), INK);
+            text(&p, main.center() + Vec2::new(0.0, 40.0), Align2::CENTER_CENTER, i18n::tr("trayendo las páginas…"), body(15.0), INK);
         }
 
         // placa de título al abrir el capítulo
@@ -778,16 +779,16 @@ impl App {
                 let base = Pos2::new(main.left() + 90.0, main.bottom() - 110.0);
                 if has_next {
                     let b = Rect::from_min_size(base, Vec2::new(300.0, 58.0));
-                    if skew_button(ui, b, &format!("SIGUIENTE → EP.{next_n}"), ORANGE, INK, dela(20.0), Id::new("next_ep")).clicked() {
+                    if skew_button(ui, b, &tf!("SIGUIENTE → EP.{next_n}", "NEXT → EP.{next_n}"), ORANGE, INK, dela(20.0), Id::new("next_ep")).clicked() {
                         act = Act::Open(si, ci + 1);
                     }
                 }
                 let b2 = Rect::from_min_size(base + Vec2::new(if has_next { 320.0 } else { 0.0 }, 0.0), Vec2::new(200.0, 58.0));
-                if skew_button(ui, b2, "BIBLIOTECA", WHITE, INK, dela(18.0), Id::new("to_lib")).clicked() {
+                if skew_button(ui, b2, i18n::tr("BIBLIOTECA"), WHITE, INK, dela(18.0), Id::new("to_lib")).clicked() {
                     act = Act::Library;
                 }
                 let b3 = Rect::from_min_size(base + Vec2::new(if has_next { 540.0 } else { 220.0 }, 0.0), Vec2::new(200.0, 58.0));
-                if skew_button(ui, b3, "volver a la pág 1", INK, WHITE, body(15.0), Id::new("restart")).clicked() {
+                if skew_button(ui, b3, i18n::tr("volver a la pág 1"), INK, WHITE, body(15.0), Id::new("restart")).clicked() {
                     act = Act::Restart;
                 }
             }
@@ -1039,7 +1040,7 @@ impl App {
                     }
                     None => {
                         p.rect_filled(r, 0.0, Color32::from_rgb(0xff, 0xfe, 0xfb));
-                        let msg = rd.failed.get(&i).map(|e| format!("no se pudo leer: {e}")).unwrap_or_else(|| format!("cargando página {}…", i + 1));
+                        let msg = rd.failed.get(&i).map(|e| tf!("no se pudo leer: {e}", "couldn't read: {e}")).unwrap_or_else(|| tf!("cargando página {}…", "loading page {}…", i + 1));
                         p.text(Pos2::new(r.center().x, r.top().max(main.top()) + 60.0), Align2::CENTER_CENTER, msg, body(15.0), INK);
                     }
                 }
@@ -1062,16 +1063,16 @@ impl App {
             skew_box(&p, band, 36.0, INK, Stroke::NONE);
             let label = if ci > 0 {
                 let chs = &self.series[si].chapters;
-                format!("↑ VOLVER AL EP.{}", chs[ci - 1].number(ci - 1))
+                tf!("↑ VOLVER AL EP.{}", "↑ BACK TO EP.{}", chs[ci - 1].number(ci - 1))
             } else {
-                "ES EL PRIMER CAPÍTULO".to_string()
+                i18n::tr("ES EL PRIMER CAPÍTULO").to_string()
             };
             text(&p, band.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, &label, dela(40.0), WHITE);
             if ci > 0 {
                 let pr = Rect::from_center_size(band.center() + Vec2::new(0.0, 34.0), Vec2::new(300.0, 8.0));
                 p.rect_filled(pr, 0.0, WHITE);
                 p.rect_filled(Rect::from_min_size(pr.min, Vec2::new(pr.width() * f, pr.height())), 0.0, ORANGE);
-                p.text(pr.center_bottom() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "seguí subiendo", body(12.0), WHITE);
+                p.text(pr.center_bottom() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, i18n::tr("seguí subiendo"), body(12.0), WHITE);
             }
             ui.ctx().request_repaint();
         }
@@ -1084,7 +1085,7 @@ impl App {
             let band = Rect::from_center_size(cr.center() - Vec2::new(0.0, 80.0), Vec2::new(cr.width() + 60.0, 130.0));
             skew_box(&p, band.translate(Vec2::splat(8.0)), 40.0, ORANGE, Stroke::NONE);
             skew_box(&p, band, 40.0, INK, Stroke::NONE);
-            text(&p, band.center(), Align2::CENTER_CENTER, &format!("FIN DEL EP.{epn}"), dela(64.0), WHITE);
+            text(&p, band.center(), Align2::CENTER_CENTER, &tf!("FIN DEL EP.{epn}", "END OF EP.{epn}"), dela(64.0), WHITE);
             outlined(&p, Pos2::new(band.right() - 120.0, band.bottom() + 34.0), Align2::RIGHT_CENTER, "つづく…", sfx(34.0), ORANGE, INK, 2.0);
             // COMBO: aparece de golpe con rebote cuando terminás el capítulo
             let combo = self.store.combo_now();
@@ -1100,7 +1101,7 @@ impl App {
                 if sc > 0.5 {
                     text(&p, c + Vec2::new(size * 0.9 + 10.0, -6.0), Align2::LEFT_CENTER, "COMBO", dela(26.0 * sc), INK);
                     let d = self.store.stats.get(&crate::store::today()).cloned().unwrap_or_default();
-                    let line = format!("{} min · {} páginas · {} caps hoy · racha {} días", (d.secs / 60.0).round(), d.pages, d.chapters, self.store.streak());
+                    let line = tf!("{} min · {} páginas · {} caps hoy · racha {} días", "{} min · {} pages · {} chs today · {} day streak", (d.secs / 60.0).round(), d.pages, d.chapters, self.store.streak());
                     text(&p, c + Vec2::new(size * 0.9 + 10.0, 20.0), Align2::LEFT_CENTER, &line, body(13.0), INK);
                 }
             }
@@ -1108,20 +1109,20 @@ impl App {
             skew_box(&p, br.translate(Vec2::splat(7.0)), 18.0, INK, Stroke::NONE);
             match &next {
                 Some(nn) => {
-                    if skew_button(ui, br, &format!("CONTINUAR → EP.{nn}"), ORANGE, INK, dela(22.0), Id::new("v_next")).clicked() {
+                    if skew_button(ui, br, &tf!("CONTINUAR → EP.{nn}", "CONTINUE → EP.{nn}"), ORANGE, INK, dela(22.0), Id::new("v_next")).clicked() {
                         go = Some(Act::Open(si, ci + 1));
                     }
                 }
                 None => {
-                    if skew_button(ui, br, "ÚLTIMO CAPÍTULO · BIBLIOTECA", WHITE, INK, dela(18.0), Id::new("v_lib")).clicked() {
+                    if skew_button(ui, br, i18n::tr("ÚLTIMO CAPÍTULO · BIBLIOTECA"), WHITE, INK, dela(18.0), Id::new("v_lib")).clicked() {
                         go = Some(Act::Library);
                     }
                 }
             }
             let hint = match (rd.auto, rd.end_wait, &next) {
-                (true, Some(w), Some(_)) => format!("sigue solo en {:.0} s · subí para volver", (3.0 - (t - w)).max(0.0).ceil()),
-                (_, _, Some(_)) => "seguí bajando para pasar al siguiente · subí con la rueda para volver".to_string(),
-                _ => "no hay más capítulos por ahora · subí con la rueda para volver".to_string(),
+                (true, Some(w), Some(_)) => tf!("sigue solo en {:.0} s · subí para volver", "continues by itself in {:.0} s · scroll up to go back", (3.0 - (t - w)).max(0.0).ceil()),
+                (_, _, Some(_)) => i18n::tr("seguí bajando para pasar al siguiente · subí con la rueda para volver").to_string(),
+                _ => i18n::tr("no hay más capítulos por ahora · subí con la rueda para volver").to_string(),
             };
             p.text(br.center_bottom() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, hint, body(14.0), INK);
             // barrita de "seguí bajando"
@@ -1189,7 +1190,7 @@ impl App {
         let mut cx = bar.left() + 18.0;
         let mut toggle_auto = false;
         let b1 = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(118.0, 34.0));
-        if skew_button(ui, b1, if auto { "⏸ PAUSA" } else { "▶ AUTO" }, if auto { INK } else { ORANGE }, if auto { WHITE } else { INK }, body(14.0), Id::new("v_auto")).clicked() {
+        if skew_button(ui, b1, if auto { i18n::tr("⏸ PAUSA") } else { "▶ AUTO" }, if auto { INK } else { ORANGE }, if auto { WHITE } else { INK }, body(14.0), Id::new("v_auto")).clicked() {
             toggle_auto = true;
         }
         cx += 132.0;
@@ -1203,7 +1204,7 @@ impl App {
             }
             changed = true;
         }
-        let label = if timer { format!("cada {secs:.0} s") } else { format!("velocidad {speed}") };
+        let label = if timer { tf!("cada {secs:.0} s", "every {secs:.0} s") } else { tf!("velocidad {speed}", "speed {speed}") };
         p.text(Pos2::new(cx + 96.0, bar.center().y), Align2::CENTER_CENTER, label, body(14.0), INK);
         let bp = Rect::from_min_size(Pos2::new(cx + 158.0, bar.top() + 9.0), Vec2::new(34.0, 34.0));
         if skew_button(ui, bp, "+", WHITE, INK, dela(16.0), Id::new("v_fast")).clicked() {
@@ -1217,17 +1218,17 @@ impl App {
         if !paged {
             cx += 210.0;
             let bt = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(150.0, 34.0));
-            if skew_button(ui, bt, if timer { "TIMER ⏱" } else { "CONTINUO ↓" }, MENU2, INK, body(13.0), Id::new("v_mode")).clicked() {
+            if skew_button(ui, bt, if timer { "TIMER ⏱" } else { i18n::tr("CONTINUO ↓") }, MENU2, INK, body(13.0), Id::new("v_mode")).clicked() {
                 self.store.auto_timer = !self.store.auto_timer;
                 changed = true;
             }
         }
         let hint = if auto && timer {
-            format!("{} en {next_in:.0} s", if paged { "próxima página" } else { "próxima pantalla" })
+            tf!("{} en {next_in:.0} s", "{} in {next_in:.0} s", if paged { i18n::tr("próxima página") } else { i18n::tr("próxima pantalla") })
         } else if paged {
-            "A auto · +/− segundos · Ctrl+rueda zoom".to_string()
+            i18n::tr("A auto · +/− segundos · Ctrl+rueda zoom").to_string()
         } else {
-            "Espacio auto · ↑↓ pantalla · T timer · +/− · Ctrl+rueda zoom".to_string()
+            i18n::tr("Espacio auto · ↑↓ pantalla · T timer · +/− · Ctrl+rueda zoom").to_string()
         };
         let hb = Rect::from_center_size(Pos2::new(bar.center().x, bar.top() - 16.0), Vec2::new(hint.chars().count() as f32 * 7.4 + 24.0, 22.0));
         p.rect_filled(hb, 0.0, alpha(INK, 0.85));
@@ -1285,7 +1286,7 @@ impl App {
         let ta = ((e - 0.3) / 0.15).clamp(0.0, 1.0);
         let s = 1.0 + 1.4 * (1.0 - ease_out_back(((e - 0.3) / 0.6).max(0.0)));
         if ta > 0.0 {
-            text(p, Pos2::new(main.left() + 92.0, main.top() + 150.0), Align2::LEFT_TOP, "FIN DEL", body(18.0), alpha(INK, ta));
+            text(p, Pos2::new(main.left() + 92.0, main.top() + 150.0), Align2::LEFT_TOP, i18n::tr("FIN DEL"), body(18.0), alpha(INK, ta));
             text(p, Pos2::new(main.left() + 98.0, main.top() + 182.0), Align2::LEFT_TOP, &format!("EP.{epn}"), dela(120.0 * s), alpha(INK, ta));
             text(p, Pos2::new(main.left() + 90.0, main.top() + 176.0), Align2::LEFT_TOP, &format!("EP.{epn}"), dela(120.0 * s), alpha(WHITE, ta));
         }
@@ -1294,9 +1295,9 @@ impl App {
             let sc = 1.0 + 1.5 * (1.0 - ease_out_back((e - 0.8) / 0.45));
             let c = Pos2::new(main.right() - 220.0, main.top() + 210.0);
             p.circle(c, 100.0 * sc, alpha(WHITE, sa), Stroke::new(8.0, alpha(INK, sa)));
-            text(p, c - Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, "PROGRESO", body(16.0), alpha(INK, sa));
+            text(p, c - Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, i18n::tr("PROGRESO"), body(16.0), alpha(INK, sa));
             text(p, c + Vec2::new(0.0, 6.0), Align2::CENTER_CENTER, epn, dela(52.0), alpha(INK, sa));
-            text(p, c + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, "✓ guardado", body(14.0), alpha(INK, sa));
+            text(p, c + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, i18n::tr("✓ guardado"), body(14.0), alpha(INK, sa));
         }
         let ua = ((e - 1.1) / 0.4).clamp(0.0, 1.0);
         if ua > 0.0 {
@@ -1334,7 +1335,7 @@ impl App {
             return None;
         }
         let back = Rect::from_min_size(inner.min, Vec2::new(inner.width() - 50.0, 40.0));
-        if skew_button(ui, back, "‹ Biblioteca", MENU2, INK, body(15.0), Id::new("back")).clicked() {
+        if skew_button(ui, back, i18n::tr("‹ Biblioteca"), MENU2, INK, body(15.0), Id::new("back")).clicked() {
             out = Some(Act::Library);
         }
         let hb = Rect::from_min_size(Pos2::new(inner.right() - 40.0, inner.top()), Vec2::splat(40.0));
@@ -1356,12 +1357,12 @@ impl App {
         }
         y = title_rect.bottom().max(y + 30.0) + 6.0;
         let ani = if !self.ani_logged() {
-            "AniList: conectá tu cuenta en F3".to_string()
+            i18n::tr("AniList: conectá tu cuenta en F3").to_string()
         } else {
             match self.ani_entry(&series.key) {
-                Some(e) => format!("AniList: progreso {} · nota {}", e.progress, if e.score > 0 { e.score.to_string() } else { "—".into() }),
-                None if self.ani_id(&series.key).is_some() => "AniList: se agrega al terminar el capítulo".into(),
-                None => "AniList: buscando este manga…".into(),
+                Some(e) => tf!("AniList: progreso {} · nota {}", "AniList: progress {} · score {}", e.progress, if e.score > 0 { e.score.to_string() } else { "—".into() }),
+                None if self.ani_id(&series.key).is_some() => i18n::tr("AniList: se agrega al terminar el capítulo").into(),
+                None => i18n::tr("AniList: buscando este manga…").into(),
             }
         };
         text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, &ani, body(12.0), INK);
@@ -1369,7 +1370,7 @@ impl App {
         // modos
         let bw = (inner.width() - 20.0) / 3.0;
         let cur_mode = if self.store.vertical { 2 } else if self.store.double_page { 1 } else { 0 };
-        for (k, name) in ["SIMPLE", "DOBLE", "VERTICAL"].iter().enumerate() {
+        for (k, name) in [i18n::tr("SIMPLE"), i18n::tr("DOBLE"), "VERTICAL"].iter().enumerate() {
             let on = k == cur_mode;
             let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 10.0), y), Vec2::new(bw, 32.0));
             if skew_button(ui, br, name, if on { INK } else { WHITE }, if on { WHITE } else { INK }, body(12.0), Id::new(("mode", k))).clicked() && !on {
@@ -1385,7 +1386,7 @@ impl App {
         }
         y += 44.0;
         let hb = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 30.0));
-        if skew_button(ui, hb, "◐ OCULTAR INTERFAZ (H)", MENU2, INK, body(12.0), Id::new("hide_ui")).clicked() {
+        if skew_button(ui, hb, i18n::tr("◐ OCULTAR INTERFAZ (H)"), MENU2, INK, body(12.0), Id::new("hide_ui")).clicked() {
             self.store.hide_ui = true;
             if let Some(rd) = self.reader.as_mut() {
                 rd.mouse_time = t - 10.0;
@@ -1393,7 +1394,7 @@ impl App {
             self.mark_dirty();
         }
         y += 44.0;
-        text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, "EPISODIOS", dela(15.0), INK);
+        text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, i18n::tr("EPISODIOS"), dela(15.0), INK);
         y += 26.0;
         let list_rect = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - 166.0));
         let finished: Vec<usize> = self.store.progress.get(&series.key).map(|p| p.finished.clone()).unwrap_or_default();
@@ -1409,12 +1410,12 @@ impl App {
                     let fill = if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT };
                     pp.rect_filled(rect, 0.0, fill);
                     let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
-                    let name = format!("EP.{}{}", ch.number(k), if cur { "  ◀ acá" } else { "" });
+                    let name = format!("EP.{}{}", ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" });
                     pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, dela(15.0), fg);
                     let meta = match ch.kind {
-                        crate::library::Kind::Pending(f) => format!("{f} pronto"),
+                        crate::library::Kind::Pending(f) => tf!("{f} pronto", "{f} soon"),
                         _ if cur => format!("{label}/{n}"),
-                        _ if done => "visto ✓".into(),
+                        _ if done => i18n::tr("visto ✓").into(),
                         _ => String::new(),
                     };
                     pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, meta, body(11.0), fg);
@@ -1441,7 +1442,7 @@ impl App {
         let series = self.series[si].clone();
         let epn = series.chapters[ci].number(ci);
         // encabezado
-        text(p, r.left_top(), Align2::LEFT_TOP, "MENÚ", dela(30.0), INK);
+        text(p, r.left_top(), Align2::LEFT_TOP, i18n::tr("MENÚ"), dela(30.0), INK);
         let xb = Rect::from_min_size(Pos2::new(r.right() - 70.0, r.top() + 4.0), Vec2::new(70.0, 30.0));
         let xr = ui.interact(xb, Id::new("p_close"), egui::Sense::click());
         p.text(xb.right_center(), Align2::RIGHT_CENTER, "ESC ✕", body(13.0), if xr.hovered() { ORANGE } else { INK });
@@ -1454,7 +1455,7 @@ impl App {
         }
         let mut y = r.top() + 50.0;
         let back = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(150.0, 30.0));
-        if skew_button(ui, back, "‹ Biblioteca", MENU2, INK, body(13.0), Id::new("p_back")).clicked() {
+        if skew_button(ui, back, i18n::tr("‹ Biblioteca"), MENU2, INK, body(13.0), Id::new("p_back")).clicked() {
             out = Some(Act::Library);
         }
         let fav = self.store.is_fav(&series.key);
@@ -1464,7 +1465,7 @@ impl App {
         }
         y += 44.0;
         // LECTOR · EP.x
-        let lab = format!("LECTOR · EP.{epn}");
+        let lab = tf!("LECTOR · EP.{epn}", "READER · EP.{epn}");
         let lw = p.layout_no_wrap(lab.clone(), dela(15.0), WHITE).size().x + 28.0;
         let lr = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(lw.min(r.width()), 28.0));
         skew_box(p, lr, 10.0, INK, Stroke::NONE);
@@ -1480,7 +1481,7 @@ impl App {
         // automático
         let auto = self.reader.as_ref().is_some_and(|r| r.auto);
         let timer = self.store.auto_timer;
-        row_lab(y, "Automático");
+        row_lab(y, i18n::tr("Automático"));
         let mut reset = false;
         if chip(ui, x0, y, 58.0, if auto { "ON" } else { "OFF" }, auto, ("p_auto", 0)) {
             if let Some(rd) = self.reader.as_mut() {
@@ -1489,7 +1490,7 @@ impl App {
             }
             reset = true;
         }
-        if chip(ui, x0 + 68.0, y, 100.0, "CONTINUO", !timer, ("p_auto", 1)) && timer {
+        if chip(ui, x0 + 68.0, y, 100.0, i18n::tr("CONTINUO"), !timer, ("p_auto", 1)) && timer {
             self.store.auto_timer = false;
             reset = true;
         }
@@ -1498,7 +1499,7 @@ impl App {
             reset = true;
         }
         y += 40.0;
-        row_lab(y, if timer { "Cada" } else { "Velocidad" });
+        row_lab(y, if timer { i18n::tr("Cada") } else { i18n::tr("Velocidad") });
         if chip(ui, x0, y, 34.0, "−", false, ("p_sp", 0)) {
             if timer {
                 self.store.timer_secs = (self.store.timer_secs + 1.0).min(60.0);
@@ -1517,7 +1518,7 @@ impl App {
             }
             reset = true;
         }
-        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, "Espacio · + / −", body(11.0), alpha(INK, 0.55));
+        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, i18n::tr("Espacio · + / −"), body(11.0), alpha(INK, 0.55));
         if reset {
             if let Some(rd) = self.reader.as_mut() {
                 rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
@@ -1537,10 +1538,10 @@ impl App {
             self.store.zoom = ((z + 0.1) * 10.0).round().clamp(5.0, 50.0) / 10.0;
             self.mark_dirty();
         }
-        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, "Ctrl + rueda", body(11.0), alpha(INK, 0.55));
+        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, i18n::tr("Ctrl + rueda"), body(11.0), alpha(INK, 0.55));
         y += 40.0;
         // capítulos
-        row_lab(y, "Capítulos");
+        row_lab(y, i18n::tr("Capítulos"));
         let chs = &series.chapters;
         if ci > 0 && chip(ui, x0, y, 70.0, &format!("◀ {}", chs[ci - 1].number(ci - 1)), false, ("p_ch", 0)) {
             out = Some(Act::Open(si, ci - 1));
@@ -1550,15 +1551,15 @@ impl App {
             out = Some(Act::Open(si, ci + 1));
         }
         let eps = self.reader.as_ref().is_some_and(|r| r.menu_eps);
-        if chip(ui, x0 + 218.0, y, 74.0, "LISTA", eps, ("p_ch", 2)) {
+        if chip(ui, x0 + 218.0, y, 74.0, i18n::tr("LISTA"), eps, ("p_ch", 2)) {
             if let Some(rd) = self.reader.as_mut() {
                 rd.menu_eps = !rd.menu_eps;
             }
         }
         y += 40.0;
         // modo + ocultar
-        row_lab(y, "Modo");
-        for (k, name) in ["SIMPLE", "DOBLE"].iter().enumerate() {
+        row_lab(y, i18n::tr("Modo"));
+        for (k, name) in [i18n::tr("SIMPLE"), i18n::tr("DOBLE")].iter().enumerate() {
             if chip(ui, x0 + k as f32 * 82.0, y, 74.0, name, false, ("p_mode", k)) {
                 self.store.vertical = false;
                 self.store.double_page = k == 1;
@@ -1568,7 +1569,7 @@ impl App {
                 self.mark_dirty();
             }
         }
-        if chip(ui, x0 + 164.0, y, 128.0, "◐ OCULTAR (H)", false, ("p_mode", 9)) {
+        if chip(ui, x0 + 164.0, y, 128.0, i18n::tr("◐ OCULTAR (H)"), false, ("p_mode", 9)) {
             self.store.hide_ui = true;
             self.music_open = false;
             if let Some(rd) = self.reader.as_mut() {
@@ -1583,7 +1584,7 @@ impl App {
         let foot = r.bottom() - 44.0;
         let low = Rect::from_min_max(Pos2::new(r.left(), y), Pos2::new(r.right(), foot - 10.0));
         if eps {
-            text(p, low.left_top(), Align2::LEFT_TOP, "EPISODIOS", dela(15.0), INK);
+            text(p, low.left_top(), Align2::LEFT_TOP, i18n::tr("EPISODIOS"), dela(15.0), INK);
             let list_rect = Rect::from_min_max(low.min + Vec2::new(0.0, 28.0), low.max);
             let finished: Vec<usize> = self.store.progress.get(&series.key).map(|p| p.finished.clone()).unwrap_or_default();
             ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
@@ -1596,9 +1597,9 @@ impl App {
                         let done = finished.contains(&k);
                         pp.rect_filled(rect, 0.0, if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT });
                         let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
-                        pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}{}", ch.number(k), if cur { "  ◀ acá" } else { "" }), dela(14.0), fg);
+                        pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}{}", ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" }), dela(14.0), fg);
                         if done && !cur {
-                            pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, "visto ✓", body(11.0), fg);
+                            pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, i18n::tr("visto ✓"), body(11.0), fg);
                         }
                         if resp.clicked() && !cur {
                             out = Some(Act::Open(si, k));
@@ -1615,7 +1616,7 @@ impl App {
         p.rect_filled(Rect::from_min_size(Pos2::new(r.left(), foot), Vec2::new(r.width(), 3.0)), 0.0, INK);
         let mut x = r.left();
         let mut fy = foot + 10.0;
-        for (k, d) in [("F1", "menú"), ("ESPACIO", "auto"), ("M", "pausa música"), ("N", "siguiente tema"), ("H", "ocultar"), ("F3", "ajustes")] {
+        for (k, d) in [("F1", i18n::tr("menú")), ("ESPACIO", "auto"), ("M", i18n::tr("pausa música")), ("N", i18n::tr("siguiente tema")), ("H", "ocultar"), ("F3", "ajustes")] {
             let kw = p.layout_no_wrap(k.to_string(), body(10.5), WHITE).size().x + 10.0;
             let dw = p.layout_no_wrap(d.to_string(), body(10.5), INK).size().x;
             if x + kw + dw + 6.0 > r.right() {
@@ -1667,7 +1668,7 @@ impl App {
         let lane_r = if rd_colx(self) > main.left() { rd_colx(self) - 34.0 } else { main.right() };
         let avail = lane_r - (main.left() + 12.0);
         let timer = self.store.auto_timer || !self.store.vertical;
-        let full = if timer { format!("AUTO · {:.0} s", self.store.timer_secs) } else { format!("AUTO · vel {}", self.store.auto_speed) };
+        let full = if timer { tf!("AUTO · {:.0} s", "AUTO · {:.0} s", self.store.timer_secs) } else { tf!("AUTO · vel {}", "AUTO · speed {}", self.store.auto_speed) };
         let aw_full = p_text_w(ui, &full, dela(15.0)) + 34.0;
         let row_w = 86.0 + 12.0 + aw_full + 12.0 + 86.0;
         // (x, y, ancho) de anterior · auto · siguiente, y la letra
@@ -1714,12 +1715,12 @@ impl App {
         }
         if resp.secondary_clicked() {
             self.store.auto_timer = !self.store.auto_timer;
-            self.toast(if self.store.auto_timer { "Automático: timer (pasa de pantalla cada tanto)" } else { "Automático: continuo" });
+            self.toast(if self.store.auto_timer { i18n::tr("Automático: timer (pasa de pantalla cada tanto)") } else { i18n::tr("Automático: continuo") });
             self.mark_dirty();
         }
         if resp.hovered() && avail >= row_w {
             let p = ui.painter_at(Rect::from_min_max(main.min, Pos2::new(lane_r, main.bottom())));
-            p.text(ab.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, "rueda = velocidad · clic der. = timer", body(11.0), INK);
+            p.text(ab.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, i18n::tr("rueda = velocidad · clic der. = timer"), body(11.0), INK);
         }
         if let Some(rd) = self.reader.as_mut() {
             rd.auto_rect = ab;
@@ -1873,9 +1874,9 @@ impl App {
                         }
                     }
                     3 => {
-                        text(&pp, inner.left_top(), Align2::LEFT_TOP, "MODO", dela(14.0), INK);
+                        text(&pp, inner.left_top(), Align2::LEFT_TOP, i18n::tr("MODO"), dela(14.0), INK);
                         let cur = if self.store.vertical { 0 } else if self.store.double_page { 2 } else { 1 };
-                        for (k, name) in ["VERTICAL", "SIMPLE", "DOBLE"].iter().enumerate() {
+                        for (k, name) in [i18n::tr("VERTICAL"), i18n::tr("SIMPLE"), i18n::tr("DOBLE")].iter().enumerate() {
                             let b = Rect::from_min_size(Pos2::new(inner.left(), inner.top() + 28.0 + k as f32 * 34.0), Vec2::new(inner.width(), 28.0));
                             if skew_button(ui, b, name, if k == cur { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("pm", k))).clicked() && k != cur {
                                 let was_v = self.store.vertical;
@@ -1897,7 +1898,7 @@ impl App {
                         }
                     }
                     4 => {
-                        text(&pp, inner.left_top(), Align2::LEFT_TOP, "CAPÍTULOS", dela(14.0), INK);
+                        text(&pp, inner.left_top(), Align2::LEFT_TOP, i18n::tr("CAPÍTULOS"), dela(14.0), INK);
                         let lr = Rect::from_min_max(inner.min + Vec2::new(0.0, 26.0), inner.max);
                         let chs = self.series[si].chapters.clone();
                         let key = self.series[si].key.clone();
@@ -1912,7 +1913,7 @@ impl App {
                                     q.rect_filled(rect, 0.0, if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT });
                                     let fg = if resp.hovered() && !cur { WHITE } else { INK };
                                     q.text(rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}", ch.number(k)), body(13.0), fg);
-                                    let meta = if cur { "acá" } else if finished.contains(&k) { "✓" } else { "" };
+                                    let meta = if cur { i18n::tr("acá") } else if finished.contains(&k) { "✓" } else { "" };
                                     q.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, meta, body(11.0), fg);
                                     if resp.clicked() && !cur {
                                         out = Some(Act::Open(si, k));
@@ -2088,11 +2089,11 @@ fn draw_meter(p: &egui::Painter, main: Rect, pct: f32, page_now: usize, n: usize
     if dragging {
         let tip = Rect::from_min_size(Pos2::new(meter.right() + 14.0, hy - 14.0), Vec2::new(86.0, 28.0));
         skew_box(p, tip, 8.0, INK, Stroke::NONE);
-        p.text(tip.center(), Align2::CENTER_CENTER, format!("pág {}", page_now + 1), body(13.0), WHITE);
+        p.text(tip.center(), Align2::CENTER_CENTER, tf!("pág {}", "pg {}", page_now + 1), body(13.0), WHITE);
     }
     let pr = outlined(p, Pos2::new(main.left() + 26.0, main.bottom() - 40.0), Align2::LEFT_BOTTOM, &format!("{}", (pct * 100.0).round()), dela(48.0), ORANGE, INK, 3.0);
     text(p, Pos2::new(pr.right() + 2.0, main.bottom() - 48.0), Align2::LEFT_BOTTOM, "%", dela(18.0), INK);
-    text(p, Pos2::new(main.left() + 28.0, main.bottom() - 18.0), Align2::LEFT_BOTTOM, &format!("pág {}/{n}", page_now + 1), body(14.0), INK);
+    text(p, Pos2::new(main.left() + 28.0, main.bottom() - 18.0), Align2::LEFT_BOTTOM, &tf!("pág {}/{n}", "pg {}/{n}", page_now + 1), body(14.0), INK);
 }
 
 /// Vertical (lector P): barrita finita pegada al borde izquierdo de la página, de arriba a abajo.
@@ -2110,7 +2111,7 @@ fn draw_meter_v(p: &egui::Painter, m: Rect, pct: f32, page_now: usize, n: usize,
     let k = Rect::from_center_size(Pos2::new(m.center().x, hy), Vec2::splat(14.0));
     p.add(egui::Shape::convex_polygon(vec![k.center_top(), k.right_center(), k.center_bottom(), k.left_center()], ORANGE, Stroke::new(2.5, INK)));
     // cartelito a la izquierda de la barrita: página y porcentaje
-    let lab = format!("pág {}/{n} · {}%", page_now + 1, (pct * 100.0).round());
+    let lab = tf!("pág {}/{n} · {}%", "pg {}/{n} · {}%", page_now + 1, (pct * 100.0).round());
     let w = lab.chars().count() as f32 * 7.4 + 22.0;
     // si a la izquierda no entra (ventana angosta), va a la derecha, sobre la página
     let left_x = m.left() - 14.0 - w;

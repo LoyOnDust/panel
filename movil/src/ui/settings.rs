@@ -1,4 +1,5 @@
 //! Ajustes (fuentes, idioma, repositorios, AniList) y Primeros pasos.
+use crate::i18n::{self, tf};
 use super::*;
 use crate::app::App;
 use crate::jobs::Job;
@@ -69,33 +70,38 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 34.0), Vec2::new(w * 0.7, 54.0));
             skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
             skew_box(&p, band, 14.0, INK, Stroke::NONE);
-            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, "AJUSTES", dela(26.0), WHITE);
+            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, i18n::tr("AJUSTES"), dela(26.0), WHITE);
             let x0 = area.left() + 18.0;
             let cw = w - 36.0;
             let mut y = band.bottom() + 30.0;
 
             // primeros pasos
             let gb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-            if skew_button(ui, gb, "? PRIMEROS PASOS", WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
+            if skew_button(ui, gb, i18n::tr("? PRIMEROS PASOS"), WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
                 app.push(Screen::Guide);
             }
             y += 70.0;
 
             // ---------- lectura ----------
-            section(&p, Pos2::new(x0, y), "LECTURA", false);
+            section(&p, Pos2::new(x0, y), i18n::tr("LECTURA"), false);
             y += 42.0;
-            let rows: [(&str, Vec<String>, usize); 3] = [
-                ("MODO", vec!["VERTICAL".into(), "PÁGINAS".into()], app.store.paged as usize),
-                ("SENTIDO", vec!["← MANGA".into(), "CÓMIC →".into()], if app.store.rtl { 0 } else { 1 }),
-                ("PASAR HOJA", crate::theme::ANIM_NAMES.iter().map(|s| s.to_string()).collect(), app.store.page_anim as usize),
+            let rows: [(&str, Vec<String>, usize); 4] = [
+                ("IDIOMA · LANGUAGE", i18n::LANGS.iter().map(|l| l.1.to_string()).collect(), i18n::LANGS.iter().position(|l| l.0 == app.store.lang).unwrap_or(0)),
+                (i18n::tr("MODO"), vec![i18n::tr("VERTICAL").into(), i18n::tr("PÁGINAS").into()], app.store.paged as usize),
+                (i18n::tr("SENTIDO"), vec![i18n::tr("← MANGA").into(), i18n::tr("CÓMIC →").into()], if app.store.rtl { 0 } else { 1 }),
+                (i18n::tr("PASAR HOJA"), crate::theme::ANIM_NAMES.iter().map(|s| crate::i18n::tr(s).to_string()).collect(), app.store.page_anim as usize),
             ];
             for (k, (lab, opts, on)) in rows.iter().enumerate() {
                 p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
                 let mut cy = y + 22.0;
                 if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("lect_{k}")) {
                     match k {
-                        0 => app.store.paged = pick == 1,
-                        1 => {
+                        0 => {
+                            app.store.lang = i18n::LANGS[pick].0.to_string();
+                            i18n::set(&app.store.lang);
+                        }
+                        1 => app.store.paged = pick == 1,
+                        2 => {
                             app.store.rtl = pick == 0;
                             app.store.dir_asked = true;
                         }
@@ -105,18 +111,18 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 }
                 y = cy + 6.0;
             }
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel.", 12.0, cw - 8.0, 50.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel."), 12.0, cw - 8.0, 50.0);
             y += h + 24.0;
 
             // ---------- sin internet ----------
-            section(&p, Pos2::new(x0, y), "SIN INTERNET", true);
+            section(&p, Pos2::new(x0, y), i18n::tr("SIN INTERNET"), true);
             y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.", 12.0, cw - 8.0, 60.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste."), 12.0, cw - 8.0, 60.0);
             y += h + 10.0;
             let rows: [(&str, Vec<String>, usize); 3] = [
-                ("BAJAR SOLO", vec!["SÍ".into(), "NO".into()], if app.store.offline_on { 0 } else { 1 }),
-                ("CON", vec!["SOLO WI-FI".into(), "WI-FI Y DATOS".into()], if app.store.offline_wifi { 0 } else { 1 }),
-                ("ESPACIO", ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB"].iter().map(|s| s.to_string()).collect(), [500u32, 1024, 2048, 5120, 10240].iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
+                (i18n::tr("BAJAR SOLO"), vec![i18n::tr("SÍ").into(), i18n::tr("NO").into()], if app.store.offline_on { 0 } else { 1 }),
+                (i18n::tr("CON"), vec![i18n::tr("SOLO WI-FI").into(), i18n::tr("WI-FI Y DATOS").into()], if app.store.offline_wifi { 0 } else { 1 }),
+                (i18n::tr("ESPACIO"), ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB"].iter().map(|s| s.to_string()).collect(), [500u32, 1024, 2048, 5120, 10240].iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
             ];
             for (k, (lab, opts, on)) in rows.iter().enumerate() {
                 p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
@@ -142,17 +148,17 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 skew_box(&p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
             }
             y += 28.0;
-            let mut lines = vec![format!("{} de {} capítulos · {} de {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), crate::offline::fmt_bytes(limit))];
+            let mut lines = vec![tf!("{} de {} capítulos · {} de {}", "{} of {} chapters · {} of {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), crate::offline::fmt_bytes(limit))];
             if !st.busy.is_empty() {
-                lines.push(if st.page.1 > 0 { format!("bajando {} · pág {}/{}", st.busy, st.page.0, st.page.1) } else { format!("bajando {}", st.busy) });
+                lines.push(if st.page.1 > 0 { tf!("bajando {} · pág {}/{}", "downloading {} · pg {}/{}", st.busy, st.page.0, st.page.1) } else { tf!("bajando {}", "downloading {}", st.busy) });
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             } else if st.no_wifi {
-                lines.push("en pausa: esperando Wi-Fi".into());
+                lines.push(i18n::tr("en pausa: esperando Wi-Fi").into());
             } else if st.full {
-                lines.push("lleno: subí el espacio o leé un poco".into());
+                lines.push(i18n::tr("lleno: subí el espacio o leé un poco").into());
             }
             if st.saved > 0 {
-                lines.push(format!("achicando las páginas se ahorraron {}", crate::offline::fmt_bytes(st.saved)));
+                lines.push(tf!("achicando las páginas se ahorraron {}", "shrinking the pages saved {}", crate::offline::fmt_bytes(st.saved)));
             }
             for l in lines {
                 let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &l, 12.0, cw - 8.0, 40.0);
@@ -160,27 +166,27 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             }
             y += 8.0;
             let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 42.0));
-            if skew_button(ui, cb, "BORRAR LO BAJADO", WHITE, INK, dela(12.0), Id::new("off_clear")).clicked() {
+            if skew_button(ui, cb, i18n::tr("BORRAR LO BAJADO"), WHITE, INK, dela(12.0), Id::new("off_clear")).clicked() {
                 app.offline.clear_all();
                 app.offline_at = -10.0;
-                app.toast("Listo: se borró lo bajado", t);
+                app.toast(i18n::tr("Listo: se borró lo bajado"), t);
             }
             y += 64.0;
 
             // ---------- tus archivos ----------
-            section(&p, Pos2::new(x0, y), "TUS ARCHIVOS", false);
+            section(&p, Pos2::new(x0, y), i18n::tr("TUS ARCHIVOS"), false);
             y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Mangas que ya bajaste al teléfono: PDF, CBZ o carpetas de imágenes. Aparecen en tu biblioteca.", 12.0, cw - 8.0, 50.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Mangas que ya bajaste al teléfono: PDF, CBZ o carpetas de imágenes. Aparecen en tu biblioteca."), 12.0, cw - 8.0, 50.0);
             y += h + 10.0;
             let mut remove = None;
             for (k, d) in app.store.local_dirs.iter().enumerate() {
                 let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
                 skew_box(&p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
                 icon(&p, Pos2::new(rr.left() + 22.0, rr.center().y), "folder", 18.0);
-                let name = d.replace("/storage/emulated/0", "Teléfono");
+                let name = d.replace("/storage/emulated/0", i18n::tr("Teléfono"));
                 let g = p.layout_no_wrap(name, body(12.0), INK);
                 p.with_clip_rect(Rect::from_min_max(rr.min + Vec2::new(40.0, 0.0), Pos2::new(rr.right() - 96.0, rr.bottom()))).galley(Pos2::new(rr.left() + 40.0, rr.center().y - g.size().y / 2.0), g, INK);
-                if skew_button(ui, Rect::from_min_size(Pos2::new(rr.right() - 90.0, rr.top() + 7.0), Vec2::new(80.0, 32.0)), "QUITAR", WHITE, INK, body(11.0), Id::new(("cfg_dir_rm", k))).clicked() {
+                if skew_button(ui, Rect::from_min_size(Pos2::new(rr.right() - 90.0, rr.top() + 7.0), Vec2::new(80.0, 32.0)), i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_dir_rm", k))).clicked() {
                     remove = Some(k);
                 }
                 y += 54.0;
@@ -191,22 +197,22 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 app.scan_local();
             }
             let fb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-            if skew_button(ui, fb, "+ AGREGAR CARPETA", if app.store.local_dirs.is_empty() { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("cfg_dir_add")).clicked() {
+            if skew_button(ui, fb, i18n::tr("+ AGREGAR CARPETA"), if app.store.local_dirs.is_empty() { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("cfg_dir_add")).clicked() {
                 app.push(Screen::Folders);
             }
             y += 60.0;
             if app.local_busy {
-                p.text(Pos2::new(x0 + 4.0, y - 8.0), Align2::LEFT_TOP, "buscando tus mangas…", body(12.0), INK);
+                p.text(Pos2::new(x0 + 4.0, y - 8.0), Align2::LEFT_TOP, i18n::tr("buscando tus mangas…"), body(12.0), INK);
                 y += 20.0;
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
             }
             y += 12.0;
 
             // ---------- tus fuentes ----------
-            section(&p, Pos2::new(x0, y), "TUS FUENTES", true);
+            section(&p, Pos2::new(x0, y), i18n::tr("TUS FUENTES"), true);
             y += 42.0;
             if installed.is_empty() {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo.", 13.0, cw - 8.0, 80.0);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo."), 13.0, cw - 8.0, 80.0);
                 y += h + 16.0;
             }
             let main = sources::main().map(|s| s.id).unwrap_or_default();
@@ -223,17 +229,17 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 let lang = if s.lang.is_empty() { String::new() } else { format!(" · {}", s.lang) };
                 p.text(Pos2::new(x0 + 16.0, top + 42.0), Align2::LEFT_TOP, format!("v{}{}", s.version, lang), body(11.0), INK);
                 let rb = Rect::from_min_size(Pos2::new(cr.right() - 96.0, top + 12.0), Vec2::new(82.0, 30.0));
-                if skew_button(ui, rb, "QUITAR", WHITE, INK, body(11.0), Id::new(("cfg_rm", &s.id))).clicked() {
+                if skew_button(ui, rb, i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_rm", &s.id))).clicked() {
                     app.uninstall_source(&s.id);
-                    app.toast(format!("{} quitada", s.name), t);
+                    app.toast(tf!("{} quitada", "{} removed", s.name), t);
                 }
                 let mut yy = top + 66.0;
                 if is_main {
                     let mr = Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0));
                     skew_box(&p, mr, 8.0, INK, Stroke::NONE);
-                    p.text(mr.center(), Align2::CENTER_CENTER, "★ PRINCIPAL", dela(12.0), ORANGE);
-                    p.text(Pos2::new(mr.right() + 10.0, mr.center().y), Align2::LEFT_CENTER, "da Populares", body(11.0), INK);
-                } else if skew_button(ui, Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0)), "USAR COMO PRINCIPAL", WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
+                    p.text(mr.center(), Align2::CENTER_CENTER, i18n::tr("★ PRINCIPAL"), dela(12.0), ORANGE);
+                    p.text(Pos2::new(mr.right() + 10.0, mr.center().y), Align2::LEFT_CENTER, i18n::tr("da Populares"), body(11.0), INK);
+                } else if skew_button(ui, Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0)), i18n::tr("USAR COMO PRINCIPAL"), WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
                     app.set_main_source(&s.id);
                 }
                 yy += 44.0;
@@ -252,22 +258,22 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 
             // ---------- sugeridas ----------
             y += 8.0;
-            section(&p, Pos2::new(x0, y), "SUGERIDAS · UN TOQUE", false);
+            section(&p, Pos2::new(x0, y), i18n::tr("SUGERIDAS · UN TOQUE"), false);
             y += 42.0;
             for (id, name, desc) in sources::SUGGESTED {
                 let have = installed.iter().any(|s| s.id == *id);
                 let cr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 76.0));
                 card(&p, cr, None, &name.to_uppercase());
-                p.text(Pos2::new(x0 + 16.0, y + 44.0), Align2::LEFT_TOP, *desc, body(11.0), INK);
+                p.text(Pos2::new(x0 + 16.0, y + 44.0), Align2::LEFT_TOP, i18n::tr(desc), body(11.0), INK);
                 let br = Rect::from_min_size(Pos2::new(cr.right() - 128.0, y + 20.0), Vec2::new(114.0, 36.0));
                 if have {
                     skew_box(&p, br, 8.0, INK, Stroke::NONE);
-                    p.text(br.center(), Align2::CENTER_CENTER, "✓ LISTA", dela(12.0), WHITE);
+                    p.text(br.center(), Align2::CENTER_CENTER, i18n::tr("✓ LISTA"), dela(12.0), WHITE);
                 } else if app.busy.as_deref() == Some(*id) {
                     skew_box(&p, br, 8.0, Color32::from_gray(220), Stroke::new(2.0, INK));
                     p.text(br.center(), Align2::CENTER_CENTER, "…", dela(14.0), INK);
                     ui.ctx().request_repaint();
-                } else if skew_button(ui, br, "+ INSTALAR", ORANGE, INK, dela(12.0), Id::new(("cfg_sug", *id))).clicked() {
+                } else if skew_button(ui, br, i18n::tr("+ INSTALAR"), ORANGE, INK, dela(12.0), Id::new(("cfg_sug", *id))).clicked() {
                     app.install_suggested(id, t);
                 }
                 y += 92.0;
@@ -275,15 +281,15 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 
             // ---------- otro repositorio ----------
             y += 8.0;
-            section(&p, Pos2::new(x0, y), "OTRO REPOSITORIO", true);
+            section(&p, Pos2::new(x0, y), i18n::tr("OTRO REPOSITORIO"), true);
             y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Pegá la dirección de un repositorio de fuentes para Panel (de GitHub o donde sea).", 12.0, cw - 8.0, 60.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Pegá la dirección de un repositorio de fuentes para Panel (de GitHub o donde sea)."), 12.0, cw - 8.0, 60.0);
             y += h + 10.0;
             let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 104.0, 44.0));
             let resp = text_field(ui, fr, &mut app.repo_input, "github.com/usuario/repo", "cfg_repo");
             let go = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(94.0, 44.0));
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (skew_button(ui, go, "VER", ORANGE, INK, dela(14.0), Id::new("cfg_repo_go")).clicked() || enter) && !app.repo_input.trim().is_empty() {
+            if (skew_button(ui, go, i18n::tr("VER"), ORANGE, INK, dela(14.0), Id::new("cfg_repo_go")).clicked() || enter) && !app.repo_input.trim().is_empty() {
                 let loc = app.repo_input.trim().to_string();
                 app.repos.remove(&loc);
                 app.jobs.send(Job::RepoFetch { loc: loc.clone() });
@@ -325,38 +331,38 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 
             // ---------- AniList ----------
             y += 14.0;
-            section(&p, Pos2::new(x0, y), "ANILIST", false);
+            section(&p, Pos2::new(x0, y), i18n::tr("ANILIST"), false);
             y += 42.0;
             let connected = !app.store.anilist_token.is_empty();
             if connected {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("Conectado como {}. Cada capítulo que terminás se anota solo.", app.store.anilist_user), 13.0, cw - 8.0, 80.0);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &tf!("Conectado como {}. Cada capítulo que terminás se anota solo.", "Connected as {}. Every chapter you finish gets tracked by itself.", app.store.anilist_user), 13.0, cw - 8.0, 80.0);
                 y += h + 12.0;
                 let sb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
                 match app.ani_import.clone() {
                     Some((d, n, title)) => {
                         skew_box(&p, sb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-                        let lab = if n > 0 { format!("trayendo {}/{} · {}", d + 1, n, title) } else { "leyendo tu lista…".to_string() };
+                        let lab = if n > 0 { tf!("trayendo {}/{} · {}", "getting {}/{} · {}", d + 1, n, title) } else { i18n::tr("leyendo tu lista…").to_string() };
                         let g = p.layout_no_wrap(lab, body(12.0), INK);
                         p.with_clip_rect(sb.shrink(10.0)).galley(Pos2::new(sb.left() + 16.0, sb.center().y - g.size().y / 2.0), g, INK);
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
                     }
                     None => {
-                        if skew_button(ui, sb, "↻ SINCRONIZAR", ORANGE, INK, dela(14.0), Id::new("cfg_ani_sync")).clicked() {
+                        if skew_button(ui, sb, i18n::tr("↻ SINCRONIZAR"), ORANGE, INK, dela(14.0), Id::new("cfg_ani_sync")).clicked() {
                             app.ani_sync();
                         }
                     }
                 }
                 y += 62.0;
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("Trae lo que estás leyendo en AniList y lo busca en {}. Se hace solo al abrir Panel.", sources::main_name()), 11.0, cw - 8.0, 50.0);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &tf!("Trae lo que estás leyendo en AniList y lo busca en {}. Se hace solo al abrir Panel.", "Brings what you're reading on AniList and looks for it on {}. It happens by itself when Panel opens.", sources::main_name()), 11.0, cw - 8.0, 50.0);
                 y += h + 12.0;
                 let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-                if skew_button(ui, ab, "DESCONECTAR", WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {
+                if skew_button(ui, ab, i18n::tr("DESCONECTAR"), WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {
                     app.store.anilist_token.clear();
                     app.store.anilist_user.clear();
                     app.dirty = true;
                 }
             } else {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList.", 13.0, cw - 8.0, 80.0);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList."), 13.0, cw - 8.0, 80.0);
                 y += h + 12.0;
                 y = ani_connect(app, ui, &p, x0, y, cw, t, "cfg");
             }
@@ -373,49 +379,63 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let mut close = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("guide").auto_shrink([false, false]).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::new(w, if app.store.anilist_token.is_empty() { 1420.0 } else { 1190.0 }), egui::Sense::hover());
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, if app.store.anilist_token.is_empty() { 1520.0 } else { 1290.0 }), egui::Sense::hover());
             let p = ui.painter().clone();
             let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 40.0), Vec2::new(w * 0.86, 58.0));
             skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
             skew_box(&p, band, 14.0, INK, Stroke::NONE);
-            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, "PRIMEROS PASOS", dela(24.0), WHITE);
+            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, i18n::tr("PRIMEROS PASOS"), dela(24.0), WHITE);
             let x0 = area.left() + 18.0;
             let cw = w - 36.0;
             let mut y = band.bottom() + 24.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Dos cosas y ya estás leyendo (las otras dos son opcionales). Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), i18n::tr("Dos cosas y ya estás leyendo (las otras dos son opcionales). Lo podés volver a ver desde Ajustes."), 14.0, cw, 60.0);
             y += h + 22.0;
+
+            // idioma (se ve en los dos idiomas, para que cualquiera lo encuentre)
+            p.text(Pos2::new(x0 + 2.0, y), Align2::LEFT_TOP, "IDIOMA · LANGUAGE", dela(13.0), INK);
+            let half = (cw - 12.0) / 2.0;
+            for (k, (code, name)) in i18n::LANGS.iter().enumerate() {
+                let b = Rect::from_min_size(Pos2::new(x0 + k as f32 * (half + 12.0), y + 24.0), Vec2::new(half, 46.0));
+                let on = app.store.lang == *code || (app.store.lang.is_empty() && k == 0);
+                if skew_button(ui, b, name, if on { ORANGE } else { WHITE }, INK, dela(14.0), Id::new(("g_lang", k))).clicked() {
+                    app.store.lang = code.to_string();
+                    i18n::set(code);
+                    app.dirty = true;
+                }
+            }
+            y += 96.0;
 
             // 1. fuente
             let c1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 272.0));
-            card(&p, c1, Some("1"), "INSTALÁ UNA FUENTE");
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Panel no trae sitios adentro: vos elegís de dónde leer. Con un toque:", 13.0, cw - 32.0, 60.0);
+            card(&p, c1, Some("1"), i18n::tr("INSTALÁ UNA FUENTE"));
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("Panel no trae sitios adentro: vos elegís de dónde leer. Con un toque:"), 13.0, cw - 32.0, 60.0);
             let mut by = y + 64.0 + h;
             for (id, name, desc) in sources::SUGGESTED {
                 let have = sources::by_id(id).is_some();
                 let br = Rect::from_min_size(Pos2::new(x0 + 16.0, by), Vec2::new(cw - 32.0, 44.0));
                 if have {
                     skew_box(&p, br, 10.0, INK, Stroke::NONE);
-                    p.text(br.center(), Align2::CENTER_CENTER, format!("✓ {} LISTA", name.to_uppercase()), dela(13.0), WHITE);
+                    p.text(br.center(), Align2::CENTER_CENTER, tf!("✓ {} LISTA", "✓ {} READY", name.to_uppercase()), dela(13.0), WHITE);
                 } else if app.busy.as_deref() == Some(*id) {
                     skew_box(&p, br, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-                    p.text(br.center(), Align2::CENTER_CENTER, "instalando…", body(13.0), INK);
+                    p.text(br.center(), Align2::CENTER_CENTER, i18n::tr("instalando…"), body(13.0), INK);
                     ui.ctx().request_repaint();
                 } else if skew_button(ui, br, &format!("+ {}", name.to_uppercase()), ORANGE, INK, dela(13.0), Id::new(("g_sug", *id))).clicked() {
                     app.install_suggested(id, t);
                 }
-                p.text(Pos2::new(br.left() + 4.0, br.bottom() + 3.0), Align2::LEFT_TOP, *desc, body(10.0), INK);
+                p.text(Pos2::new(br.left() + 4.0, br.bottom() + 3.0), Align2::LEFT_TOP, i18n::tr(desc), body(10.0), INK);
                 by += 66.0;
             }
             y = c1.bottom() + 26.0;
 
             // 2. mangas
             let c2 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 168.0));
-            card(&p, c2, Some("2"), "AGREGÁ MANGAS");
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "En Explorar o Buscar tocá una portada y después + AGREGAR. Los que vas leyendo aparecen grandes en la Biblioteca.", 13.0, cw - 32.0, 80.0);
+            card(&p, c2, Some("2"), i18n::tr("AGREGÁ MANGAS"));
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("En Explorar o Buscar tocá una portada y después + AGREGAR. Los que vas leyendo aparecen grandes en la Biblioteca."), 13.0, cw - 32.0, 80.0);
             let b2 = Rect::from_min_size(Pos2::new(x0 + 16.0, y + 66.0 + h), Vec2::new(170.0, 40.0));
             if have_series {
-                p.text(b2.left_center(), Align2::LEFT_CENTER, "✓ ya tenés mangas", dela(13.0), INK);
-            } else if skew_button(ui, b2, "EXPLORAR →", if have_src { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("g_exp")).clicked() {
+                p.text(b2.left_center(), Align2::LEFT_CENTER, i18n::tr("✓ ya tenés mangas"), dela(13.0), INK);
+            } else if skew_button(ui, b2, i18n::tr("EXPLORAR →"), if have_src { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("g_exp")).clicked() {
                 app.store.guide_seen = true;
                 app.dirty = true;
                 app.go_tab(Screen::Explore);
@@ -425,32 +445,32 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             // 3. AniList: se conecta acá mismo
             let connected = !app.store.anilist_token.is_empty();
             let c3 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, if connected { 132.0 } else { 364.0 }));
-            card(&p, c3, Some("3"), "ANILIST (OPCIONAL)");
+            card(&p, c3, Some("3"), i18n::tr("ANILIST (OPCIONAL)"));
             if connected {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Cada capítulo que terminás se anota solo, y tu lista aparece en Explorar › Mi biblioteca.", 13.0, cw - 32.0, 80.0);
-                p.text(Pos2::new(x0 + 16.0, y + 66.0 + h), Align2::LEFT_TOP, format!("✓ conectado como {}", app.store.anilist_user), dela(13.0), INK);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("Cada capítulo que terminás se anota solo, y tu lista aparece en Explorar › Mi biblioteca."), 13.0, cw - 32.0, 80.0);
+                p.text(Pos2::new(x0 + 16.0, y + 66.0 + h), Align2::LEFT_TOP, tf!("✓ conectado como {}", "✓ connected as {}", app.store.anilist_user), dela(13.0), INK);
             } else {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Si usás AniList, conectalo: trae tu lista (leyendo, planeados, en pausa) y cada capítulo que terminás se anota solo.", 13.0, cw - 32.0, 80.0);
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("Si usás AniList, conectalo: trae tu lista (leyendo, planeados, en pausa) y cada capítulo que terminás se anota solo."), 13.0, cw - 32.0, 80.0);
                 ani_connect(app, ui, &p, x0 + 16.0, y + 66.0 + h, cw - 32.0, t, "g");
             }
             y = c3.bottom() + 26.0;
 
             // 4. tus archivos
             let c4 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 172.0));
-            card(&p, c4, Some("4"), "TUS ARCHIVOS (OPCIONAL)");
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "¿Tenés mangas bajados en el teléfono (PDF, CBZ)? Elegí la carpeta y aparecen en tu biblioteca.", 13.0, cw - 32.0, 80.0);
+            card(&p, c4, Some("4"), i18n::tr("TUS ARCHIVOS (OPCIONAL)"));
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("¿Tenés mangas bajados en el teléfono (PDF, CBZ)? Elegí la carpeta y aparecen en tu biblioteca."), 13.0, cw - 32.0, 80.0);
             let b4 = Rect::from_min_size(Pos2::new(x0 + 16.0, y + 66.0 + h), Vec2::new(200.0, 40.0));
             if app.store.local_dirs.is_empty() {
-                if skew_button(ui, b4, "ELEGIR CARPETA", WHITE, INK, dela(13.0), Id::new("g_dir")).clicked() {
+                if skew_button(ui, b4, i18n::tr("ELEGIR CARPETA"), WHITE, INK, dela(13.0), Id::new("g_dir")).clicked() {
                     app.push(Screen::Folders);
                 }
             } else {
-                p.text(b4.left_center(), Align2::LEFT_CENTER, format!("✓ {} carpeta(s)", app.store.local_dirs.len()), dela(13.0), INK);
+                p.text(b4.left_center(), Align2::LEFT_CENTER, tf!("✓ {} carpeta(s)", "✓ {} folder(s)", app.store.local_dirs.len()), dela(13.0), INK);
             }
             y = c4.bottom() + 30.0;
 
             let done = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 56.0));
-            if skew_button(ui, done, "LISTO, A LEER ▶", if have_src { ORANGE } else { WHITE }, INK, dela(17.0), Id::new("g_done")).clicked() {
+            if skew_button(ui, done, i18n::tr("LISTO, A LEER ▶"), if have_src { ORANGE } else { WHITE }, INK, dela(17.0), Id::new("g_done")).clicked() {
                 close = true;
             }
         });
@@ -466,38 +486,38 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 fn ani_connect(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, x0: f32, mut y: f32, cw: f32, t: f64, tag: &str) -> f32 {
     // paso 1: abrir AniList
     let b1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-    if skew_button(ui, b1, "1 · ABRIR ANILIST Y ACEPTAR", if app.ani_opened { WHITE } else { ORANGE }, INK, dela(13.0), Id::new((tag, "ani"))).clicked() {
+    if skew_button(ui, b1, i18n::tr("1 · ABRIR ANILIST Y ACEPTAR"), if app.ani_opened { WHITE } else { ORANGE }, INK, dela(13.0), Id::new((tag, "ani"))).clicked() {
         match crate::platform::open_url(&crate::net::ani_auth_url(crate::store::ANILIST_CLIENT_ID)) {
             Ok(()) => app.ani_opened = true,
-            Err(e) => app.toast(format!("No se pudo abrir el navegador: {e}"), t),
+            Err(e) => app.toast(tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t),
         }
     }
     y += 62.0;
     // paso 2: pegar el código
-    let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "2 · AniList te muestra un código largo: copialo entero, volvé y tocá PEGAR.", 13.0, cw - 8.0, 60.0);
+    let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("2 · AniList te muestra un código largo: copialo entero, volvé y tocá PEGAR."), 13.0, cw - 8.0, 60.0);
     y += h + 10.0;
     let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 110.0, 44.0));
-    text_field(ui, fr, &mut app.ani_code, "el código de AniList", &format!("{tag}_ani_code"));
+    text_field(ui, fr, &mut app.ani_code, i18n::tr("el código de AniList"), &format!("{tag}_ani_code"));
     let pb = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(100.0, 44.0));
-    if skew_button(ui, pb, "PEGAR", WHITE, INK, dela(13.0), Id::new((tag, "ani_paste"))).clicked() {
+    if skew_button(ui, pb, i18n::tr("PEGAR"), WHITE, INK, dela(13.0), Id::new((tag, "ani_paste"))).clicked() {
         match crate::platform::clipboard_text() {
             Some(txt) if !txt.trim().is_empty() => app.ani_code = txt.trim().to_string(),
-            _ => app.toast("No hay nada copiado (en la compu pegá con Ctrl+V)", t),
+            _ => app.toast(i18n::tr("No hay nada copiado (en la compu pegá con Ctrl+V)"), t),
         }
     }
     y += 58.0;
     let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
     if app.ani_busy {
         skew_box(&p, cb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-        p.text(cb.center(), Align2::CENTER_CENTER, "conectando…", body(13.0), INK);
+        p.text(cb.center(), Align2::CENTER_CENTER, i18n::tr("conectando…"), body(13.0), INK);
         ui.ctx().request_repaint();
-    } else if skew_button(ui, cb, "CONECTAR", if app.ani_code.trim().len() > 20 { ORANGE } else { WHITE }, INK, dela(14.0), Id::new((tag, "ani_go"))).clicked() {
+    } else if skew_button(ui, cb, i18n::tr("CONECTAR"), if app.ani_code.trim().len() > 20 { ORANGE } else { WHITE }, INK, dela(14.0), Id::new((tag, "ani_go"))).clicked() {
         let code = app.ani_code.trim().to_string();
         if code.len() > 20 {
             app.ani_busy = true;
             app.jobs.send(Job::AniToken { token: code });
         } else {
-            app.toast("Primero pegá el código de AniList", t);
+            app.toast(i18n::tr("Primero pegá el código de AniList"), t);
         }
     }
     y + 48.0

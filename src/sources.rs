@@ -11,6 +11,7 @@
 //! Fuentes con API (format "json"): las reglas son rutas ("data", "attributes.title.en", "title.*" = el primer
 //! valor, "tags[*]" = todos, "relationships[type=cover_art]" = el que cumpla) o plantillas con rutas entre
 //! llaves: "https://sitio/{id}" ("{$.x}" lee desde la raíz de la respuesta, "{.}" es el valor mismo).
+use crate::i18n::{self, tf};
 use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -493,11 +494,11 @@ pub fn headers_for(url: &str) -> Vec<(String, String)> {
 
 /// Nombre de la fuente de una serie ("WeebCentral"), para los textos.
 pub fn name_for(url: &str) -> String {
-    for_url(url).map(|s| s.name).unwrap_or_else(|| "la fuente".into())
+    for_url(url).map(|s| s.name).unwrap_or_else(|| i18n::tr("la fuente").into())
 }
 
 pub fn main_name() -> String {
-    main().map(|s| s.name).unwrap_or_else(|| "tus fuentes".into())
+    main().map(|s| s.name).unwrap_or_else(|| i18n::tr("tus fuentes").into())
 }
 
 /// Títulos que no son títulos: a veces una página trae el texto de la imagen ("cover") en vez del nombre.
@@ -574,7 +575,7 @@ pub fn repo_index(loc: &str) -> String {
 pub fn fetch_repo(loc: &str) -> Result<Repo, String> {
     let idx = repo_index(loc);
     let txt = read_any(&idx)?;
-    serde_json::from_str::<Repo>(&txt).map_err(|e| format!("el index.json no se entiende: {e}"))
+    serde_json::from_str::<Repo>(&txt).map_err(|e| tf!("el index.json no se entiende: {e}", "the index.json doesn't make sense: {e}"))
 }
 
 fn sibling(index: &str, file: &str) -> String {
@@ -612,10 +613,10 @@ fn safe_id(id: &str) -> String {
 
 pub fn validate(s: &Spec) -> Result<(), String> {
     if s.id.is_empty() || safe_id(&s.id) != s.id {
-        return Err("el id tiene que ser letras, números, - o _".into());
+        return Err(i18n::tr("el id tiene que ser letras, números, - o _").into());
     }
     if !s.base.starts_with("http") {
-        return Err("base tiene que ser una dirección http(s)".into());
+        return Err(i18n::tr("base tiene que ser una dirección http(s)").into());
     }
     for (what, q) in [("browse.item", &s.browse.item), ("chapters.item", &s.chapters.item)] {
         Selector::parse(q).map_err(|e| format!("{what}: selector inválido ({e:?})"))?;
@@ -758,7 +759,7 @@ pub fn browse_url(spec: &Spec, q: &Query, offset: usize) -> String {
 
 /// Una tanda del catálogo o de una búsqueda.
 pub fn browse(q: &Query, offset: usize) -> Result<Vec<Item>, String> {
-    let spec = by_id(&q.src).ok_or("no hay fuentes instaladas: agregá una en F3 › Fuentes")?;
+    let spec = by_id(&q.src).ok_or(i18n::tr("no hay fuentes instaladas: agregá una en F3 › Fuentes"))?;
     browse_with(&spec, q, offset)
 }
 
@@ -804,11 +805,11 @@ fn series_id(spec: &Spec, series_url: &str) -> String {
 
 /// Capítulos de una serie, del primero al último.
 pub fn chapters(series_url: &str) -> Result<Vec<ChapterRef>, String> {
-    let spec = for_url(series_url).ok_or_else(|| format!("ninguna fuente instalada lee {}", host(series_url)))?;
+    let spec = for_url(series_url).ok_or_else(|| tf!("ninguna fuente instalada lee {}", "no installed source reads {}", host(series_url)))?;
     let c = &spec.chapters;
     let id = series_id(&spec, series_url);
     if !c.id_after.is_empty() && id.is_empty() {
-        return Err("dirección de serie rara".into());
+        return Err(i18n::tr("dirección de serie rara").into());
     }
     let own = |off: usize| vec![("series", series_url.trim_end_matches('/').to_string()), ("series_id", id.clone()), ("offset", off.to_string())];
     let out = if spec.json() {
@@ -830,7 +831,7 @@ pub fn chapters(series_url: &str) -> Result<Vec<ChapterRef>, String> {
         parse_chapters(&spec, &html)
     };
     if out.is_empty() {
-        return Err("no encontré capítulos (¿cambió la página o no hay en tu idioma?)".into());
+        return Err(i18n::tr("no encontré capítulos (¿cambió la página o no hay en tu idioma?)").into());
     }
     Ok(out)
 }
@@ -856,7 +857,7 @@ pub fn parse_chapters(spec: &Spec, html: &str) -> Vec<ChapterRef> {
 
 /// Direcciones de las imágenes de un capítulo.
 pub fn pages(chapter_url: &str) -> Result<Vec<String>, String> {
-    let spec = for_url(chapter_url).ok_or_else(|| format!("ninguna fuente instalada lee {}", host(chapter_url)))?;
+    let spec = for_url(chapter_url).ok_or_else(|| tf!("ninguna fuente instalada lee {}", "no installed source reads {}", host(chapter_url)))?;
     let own = vec![("chapter", chapter_url.trim_end_matches('/').to_string()), ("chapter_id", id_from(chapter_url, &spec.pages.id_after))];
     let url = url_of(&spec, &spec.pages.url, &own);
     let html = get(&spec, &url, &BTreeMap::new())?;
@@ -869,7 +870,7 @@ pub fn pages(chapter_url: &str) -> Result<Vec<String>, String> {
     if out.is_empty() {
         let dump = crate::store::Store::path().with_file_name("debug_paginas.html");
         let _ = std::fs::write(&dump, format!("<!-- {url} -->\n{html}\n<!-- reintento -->\n{html2}"));
-        return Err(format!("no encontré páginas · guardé lo que llegó en {}", dump.display()));
+        return Err(tf!("no encontré páginas · guardé lo que llegó en {}", "no pages found · saved what arrived in {}", dump.display()));
     }
     remember_hosts(&spec, out.iter());
     Ok(out)
@@ -908,14 +909,14 @@ fn dedup(v: Vec<String>) -> Vec<String> {
 
 /// Ficha desde la página de la serie (por si no está en AniList).
 pub fn details(series_url: &str) -> Result<crate::net::Details, String> {
-    let spec = for_url(series_url).ok_or("sin fuente")?;
+    let spec = for_url(series_url).ok_or(i18n::tr("sin fuente"))?;
     if spec.json() {
         return details_json(&spec, series_url);
     }
     let html = get(&spec, series_url, &BTreeMap::new())?;
     let mut d = crate::net::Details { ani_id: if spec.anilist_links { find_anilist_id(&html) } else { None }, ..Default::default() };
     let Some(ds) = spec.details.clone() else {
-        return if d.ani_id.is_some() { Ok(d) } else { Err("esta fuente no tiene ficha".into()) };
+        return if d.ani_id.is_some() { Ok(d) } else { Err(i18n::tr("esta fuente no tiene ficha").into()) };
     };
     let doc = Html::parse_document(&html);
     let root = doc.root_element();
@@ -969,14 +970,14 @@ pub fn details(series_url: &str) -> Result<crate::net::Details, String> {
         }
     }
     if d.synopsis.is_empty() && d.title.is_empty() && d.ani_id.is_none() {
-        return Err("no pude leer la ficha".into());
+        return Err(i18n::tr("no pude leer la ficha").into());
     }
     Ok(d)
 }
 
 /// El enlace a AniList que trae la página de la serie (si la fuente lo tiene).
 pub fn anilist_id(series_url: &str) -> Result<Option<i64>, String> {
-    let spec = for_url(series_url).ok_or("sin fuente")?;
+    let spec = for_url(series_url).ok_or(i18n::tr("sin fuente"))?;
     if spec.json() {
         return Ok(if spec.details.as_ref().is_some_and(|d| !d.anilist.is_empty()) { details_json(&spec, series_url)?.ani_id } else { None });
     }
@@ -1209,7 +1210,7 @@ fn jitems<'a>(root: &'a Value, path: &str) -> Vec<&'a Value> {
 fn jroot(txt: &str) -> Result<Value, String> {
     serde_json::from_str(txt).map_err(|_| {
         let head: String = txt.chars().take(120).collect();
-        format!("la API no devolvió datos ({head}…)")
+        tf!("la API no devolvió datos ({head}…)", "the API returned no data ({head}…)")
     })
 }
 
@@ -1273,7 +1274,7 @@ pub fn parse_pages_json(spec: &Spec, txt: &str) -> Result<Vec<String>, String> {
 }
 
 fn details_json(spec: &Spec, series_url: &str) -> Result<crate::net::Details, String> {
-    let ds = spec.details.clone().ok_or("esta fuente no tiene ficha")?;
+    let ds = spec.details.clone().ok_or(i18n::tr("esta fuente no tiene ficha"))?;
     let id = id_from(series_url, if ds.id_after.is_empty() { &spec.chapters.id_after } else { &ds.id_after });
     let url = if ds.url.is_empty() { series_url.to_string() } else { url_of(spec, &ds.url, &[("series", series_url.to_string()), ("series_id", id)]) };
     let root = jroot(&get(spec, &url, &BTreeMap::new())?)?;
@@ -1333,6 +1334,9 @@ pub fn group_options(spec: &Spec, which: &str) -> Vec<(String, String)> {
 
 /// Nombre en castellano de un género (los sitios los dan en inglés).
 pub fn genero_es(g: &str) -> &str {
+    if crate::i18n::en() {
+        return g;
+    }
     match g {
         "Action" => "Acción",
         "Adventure" => "Aventura",

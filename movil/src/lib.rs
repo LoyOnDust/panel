@@ -6,6 +6,8 @@
 //! inicio, explorar, buscar, ficha, el lector (solo la hoja) y ajustes. Sin música: en el teléfono ya
 //! están las apps de música.
 
+#[path = "../../src/i18n.rs"]
+pub mod i18n;
 #[path = "../../src/net.rs"]
 pub mod net;
 #[path = "../../src/sources.rs"]

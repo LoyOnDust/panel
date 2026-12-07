@@ -1,5 +1,6 @@
 //! Estado de la app, navegación (inicio · explorar · buscar · ajustes, y encima ficha y lector)
 //! y todo lo que llega de los hilos.
+use crate::i18n::{self, tf};
 use crate::jobs::{Done, Job, Jobs};
 use crate::net;
 use crate::sources::{self, Item, Query};
@@ -187,6 +188,7 @@ impl App {
             s.interaction.tooltip_delay = 10.0;
         });
         let store = Store::load();
+        crate::i18n::set(&store.lang);
         sources::set_main(&store.src_main);
         sources::set_options(&store.src_opts);
         let jobs = Jobs::new(&cc.egui_ctx);
@@ -514,7 +516,7 @@ impl App {
         let repo = sources::panel_repo();
         let Some(entry) = sources::suggested_entry(id) else { return };
         if repo.is_empty() {
-            self.toast("Todavía no hay repositorio de Panel: agregalo a mano abajo", t);
+            self.toast(i18n::tr("Todavía no hay repositorio de Panel: agregalo a mano abajo"), t);
             return;
         }
         if !self.store.src_repos.contains(&repo) {
@@ -562,7 +564,7 @@ impl App {
         let t = self.next_token();
         let e = &mut self.explore;
         let Some(spec) = sources::by_id(&e.src) else {
-            e.error = "Todavía no tenés fuentes: instalá una en Ajustes.".into();
+            e.error = i18n::tr("Todavía no tenés fuentes: instalá una en Ajustes.").into();
             return;
         };
         e.src = spec.id.clone();
@@ -851,7 +853,7 @@ impl App {
                 self.busy = None;
                 match r {
                     Ok(spec) => {
-                        self.toast(format!("{} instalada ✓", spec.name), t);
+                        self.toast(tf!("{} instalada ✓", "{} installed ✓", spec.name), t);
                         if self.store.src_main.is_empty() || sources::by_id(&self.store.src_main).is_none() {
                             self.store.src_main = spec.id.clone();
                             sources::set_main(&spec.id);
@@ -859,7 +861,7 @@ impl App {
                         self.dirty = true;
                         self.sources_changed();
                     }
-                    Err(e) => self.toast(format!("No se pudo instalar: {e}"), t),
+                    Err(e) => self.toast(tf!("No se pudo instalar: {e}", "Couldn't install: {e}"), t),
                 }
             }
             Done::AniLogin(r) => {
@@ -871,10 +873,10 @@ impl App {
                         self.store.anilist_token = token;
                         self.store.anilist_user = name.clone();
                         self.dirty = true;
-                        self.toast(format!("AniList conectado · {name} · trayendo tu lista…"), t);
+                        self.toast(tf!("AniList conectado · {name} · trayendo tu lista…", "AniList connected · {name} · getting your list…"), t);
                         self.ani_sync();
                     }
-                    Err(e) => self.toast(format!("AniList: {e}"), t),
+                    Err(e) => self.toast(tf!("AniList: {e}", "AniList: {e}"), t),
                 }
             }
             Done::AniLinked { url, id } => {
@@ -928,7 +930,7 @@ impl App {
                     }
                 }
                 if nuevos > 0 {
-                    self.toast(format!("{nuevos} mangas de tus carpetas ✓"), t);
+                    self.toast(tf!("{nuevos} mangas de tus carpetas ✓", "{nuevos} manga from your folders ✓"), t);
                 }
                 self.dirty = true;
             }
@@ -972,9 +974,9 @@ impl App {
                 self.dirty = true;
                 self.ask_genres();
                 let msg = match (added, missing.len()) {
-                    (0, 0) => "AniList al día ✓".to_string(),
-                    (a, 0) => format!("AniList: {a} mangas agregados ✓"),
-                    (a, m) => format!("AniList: {a} agregados · {m} no están en {}", sources::main_name()),
+                    (0, 0) => i18n::tr("AniList al día ✓").to_string(),
+                    (a, 0) => tf!("AniList: {a} mangas agregados ✓", "AniList: {a} manga added ✓"),
+                    (a, m) => tf!("AniList: {a} agregados · {m} no están en {}", "AniList: {a} added · {m} aren't on {}", sources::main_name()),
                 };
                 self.toast(msg, t);
             }

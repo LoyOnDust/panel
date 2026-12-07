@@ -1,5 +1,6 @@
 //! Inicio: la portada grande del que venías leyendo (deslizás para pasar entre los que leés),
 //! y debajo CAPÍTULOS NUEVOS y POPULARES.
+use crate::i18n::{self, tf};
 use super::*;
 use crate::app::App;
 use crate::sources::Item;
@@ -37,15 +38,15 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
 fn source_row(app: &mut App, ui: &mut egui::Ui, r: Rect, k: usize) {
     let p = ui.painter_at(r);
     let name = app.home_rows[k].name.clone();
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), &name, k % 2 == 1);
+    section(&p, Pos2::new(r.left() + 16.0, r.top()), crate::i18n::tr(&name), k % 2 == 1);
     let items: Vec<(Item, Option<String>)> = match &app.home_rows[k].items {
         Some(Ok(v)) => v.iter().take(30).map(|it| (it.clone(), if app.store.find(&it.url).is_some() { None } else { Some("+".to_string()) })).collect(),
         Some(Err(e)) => {
-            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), &format!("No se pudo traer: {e}"), 12.0, r.width() - 44.0, 60.0);
+            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), &tf!("No se pudo traer: {e}", "Couldn't load: {e}"), 12.0, r.width() - 44.0, 60.0);
             return;
         }
         None => {
-            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), "cargando…", 13.0, r.width() - 44.0, 60.0);
+            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), i18n::tr("cargando…"), 13.0, r.width() - 44.0, 60.0);
             return;
         }
     };
@@ -65,11 +66,11 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if reading.is_empty() {
         p.add(Shape::convex_polygon(pts.to_vec(), INK, Stroke::NONE));
         let has_src = !crate::sources::installed().is_empty();
-        let (msg, btn, to) = if has_src { ("Elegí algo para leer", "EXPLORAR →", Screen::Explore) } else { ("Instalá una fuente para empezar", "IR A AJUSTES →", Screen::Settings) };
+        let (msg, btn, to) = if has_src { (i18n::tr("Elegí algo para leer"), i18n::tr("EXPLORAR →"), Screen::Explore) } else { (i18n::tr("Instalá una fuente para empezar"), i18n::tr("IR A AJUSTES →"), Screen::Settings) };
         let g = p.layout(msg.to_uppercase(), dela(30.0), WHITE, w - 90.0);
         let h = g.size().y;
         p.galley(Pos2::new(r.left() + 22.0, r.top() + 110.0), g, WHITE);
-        p.text(Pos2::new(r.left() + 22.0, r.top() + 118.0 + h), Align2::LEFT_TOP, "lo que vayas leyendo aparece acá, bien grande", body(13.0), ORANGE);
+        p.text(Pos2::new(r.left() + 22.0, r.top() + 118.0 + h), Align2::LEFT_TOP, i18n::tr("lo que vayas leyendo aparece acá, bien grande"), body(13.0), ORANGE);
         let b = Rect::from_min_size(Pos2::new(r.left() + 22.0, r.top() + 156.0 + h), Vec2::new(200.0, 46.0));
         if skew_button(ui, b, btn, ORANGE, INK, dela(15.0), Id::new("hero_empty")).clicked() {
             app.go_tab(to);
@@ -103,7 +104,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     }
     bottom_edge(&p, pts);
     // etiqueta
-    let lab = format!("SEGUÍ LEYENDO · {}/{}", app.hero + 1, reading.len());
+    let lab = tf!("SEGUÍ LEYENDO · {}/{}", "KEEP READING · {}/{}", app.hero + 1, reading.len());
     let g = p.layout_no_wrap(lab, dela(11.0), WHITE);
     let lr = Rect::from_min_size(Pos2::new(r.left() + 16.0, r.top() + 38.0), g.size() + Vec2::new(20.0, 8.0));
     skew_box(&p, lr, 8.0, INK, Stroke::NONE);
@@ -124,11 +125,11 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let gy = band_top + 6.0 - bw * TAN5 * 0.3;
     let gh = g.size().y;
     p.galley(Pos2::new(r.left() + 18.0, gy), g, WHITE);
-    let sub = if s.chapters.is_empty() { "trayendo capítulos…".to_string() } else { if s.pages > 0 { format!("EP.{num} · PÁG {} DE {} · quedan {}", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { format!("EP.{num} · {} caps", s.chapters.len()) } };
+    let sub = if s.chapters.is_empty() { i18n::tr("trayendo capítulos…").to_string() } else { if s.pages > 0 { tf!("EP.{num} · PÁG {} DE {} · quedan {}", "EP.{num} · PG {} OF {} · {} left", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { tf!("EP.{num} · {} caps", "EP.{num} · {} chs", s.chapters.len()) } };
     p.text(Pos2::new(r.left() + 18.0, gy + gh + 2.0), Align2::LEFT_TOP, sub, body(11.0), ORANGE);
     // seguir
     let b = Rect::from_min_size(Pos2::new(r.right() - 140.0, r.top() + 262.0), Vec2::new(122.0, 44.0));
-    if skew_button(ui, b, "▶ SEGUIR", ORANGE, INK, dela(14.0), Id::new("hero_go")).clicked() && !s.chapters.is_empty() {
+    if skew_button(ui, b, i18n::tr("▶ SEGUIR"), ORANGE, INK, dela(14.0), Id::new("hero_go")).clicked() && !s.chapters.is_empty() {
         app.open_reader(si, ch);
     } else if resp.clicked() {
         app.open_ficha(Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() });
@@ -241,7 +242,7 @@ fn cover_row(app: &mut App, ui: &mut egui::Ui, r: Rect, id: &str, items: &[(Item
 
 fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), "CAPÍTULOS NUEVOS", false);
+    section(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("CAPÍTULOS NUEVOS"), false);
     // como en la compu: de lo que ya empezaste, los capítulos que te faltan leer
     let mut list: Vec<(usize, usize)> = (0..app.store.series.len())
         .filter(|&i| !matches!(app.store.ani_of(i).map(|a| a.status.as_str()), Some("DROPPED" | "COMPLETED")))
@@ -257,7 +258,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
         })
         .collect();
     if items.is_empty() {
-        let msg = if app.store.series.is_empty() { "Cuando agregues mangas, acá aparecen los capítulos nuevos." } else { "Nada nuevo por ahora." };
+        let msg = if app.store.series.is_empty() { i18n::tr("Cuando agregues mangas, acá aparecen los capítulos nuevos.") } else { i18n::tr("Nada nuevo por ahora.") };
         paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);
         return;
     }
@@ -268,7 +269,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
 
 fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
-    section(&p, Pos2::new(r.left() + 16.0, r.top()), "POPULARES", true);
+    section(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("POPULARES"), true);
     p.text(Pos2::new(r.right() - 18.0, r.top() + 14.0), Align2::RIGHT_CENTER, crate::sources::main_name(), body(11.0), INK);
     let items: Vec<(Item, Option<String>)> = match &app.popular {
         Some(Ok((v, _))) => v
@@ -280,11 +281,11 @@ fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
             })
             .collect(),
         Some(Err(e)) => {
-            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), &format!("No se pudo traer: {e}"), 12.0, r.width() - 44.0, 60.0);
+            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), &tf!("No se pudo traer: {e}", "Couldn't load: {e}"), 12.0, r.width() - 44.0, 60.0);
             return;
         }
         None => {
-            let msg = if crate::sources::installed().is_empty() { "Instalá una fuente en Ajustes para ver lo más leído." } else { "trayendo lo más leído…" };
+            let msg = if crate::sources::installed().is_empty() { i18n::tr("Instalá una fuente en Ajustes para ver lo más leído.") } else { i18n::tr("trayendo lo más leído…") };
             paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);
             return;
         }

@@ -1,6 +1,7 @@
 //! Música de tu compu: lee carpetas (mp3, flac, m4a, ogg, wav), sus etiquetas y tapas,
 //! y la ordena en álbumes y carpetas. Lo leído se guarda en %APPDATA%\Panel\musica-local.json
 //! para que la próxima vez arranque al toque (solo se vuelven a leer los archivos que cambiaron).
+use crate::i18n::tf;
 use crate::music::{SavedList, Track};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::Accessor;
@@ -177,7 +178,7 @@ pub fn lists(songs: &[Song]) -> Vec<SavedList> {
     if songs.is_empty() {
         return vec![];
     }
-    let mut v = vec![SavedList { name: format!("Todos tus temas · {}", songs.len()), url: "local:all".into() }];
+    let mut v = vec![SavedList { name: tf!("Todos tus temas · {}", "All your tracks · {}", songs.len()), url: "local:all".into() }];
     let mut albums: BTreeMap<String, usize> = BTreeMap::new();
     for s in songs {
         *albums.entry(album_key(s)).or_default() += 1;
@@ -202,7 +203,7 @@ pub fn lists(songs: &[Song]) -> Vec<SavedList> {
                 continue;
             }
             let short = Path::new(&f).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(f.clone());
-            v.push(SavedList { name: format!("carpeta {short} · {}", list.len()), url: format!("local:dir:{f}") });
+            v.push(SavedList { name: tf!("carpeta {short} · {}", "folder {short} · {}", list.len()), url: format!("local:dir:{f}") });
         }
     }
     v

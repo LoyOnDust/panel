@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(deprecated)]
 //! Panel — lector de mangas. Etapa 1: biblioteca y lector de archivos locales.
+use crate::i18n::tf;
 
+mod i18n;
 mod library;
 mod loader;
 mod music;
@@ -122,6 +124,7 @@ impl App {
             style.visuals.text_cursor.stroke.color = theme::INK;
         });
         let mut store = Store::load();
+        i18n::set(&store.lang);
         // títulos que quedaron mal guardados ("cover" en vez del nombre): se arreglan solos
         for w in store.web_series.iter_mut() {
             let fixed = sources::clean_title(&w.title, &w.url);
@@ -226,7 +229,7 @@ impl App {
         }
         let orphans = app.store.web_series.iter().filter(|w| sources::for_url(&w.url).is_none()).count();
         if orphans > 0 {
-            app.toast(format!("{orphans} series necesitan su fuente · instalala en F3 › Fuentes"));
+            app.toast(tf!("{orphans} series necesitan su fuente · instalala en F3 › Fuentes", "{orphans} series need their source · install it in F3 › Sources"));
         }
         // revisar capítulos nuevos de tus fuentes (cada 3 horas como mucho)
         let now = store::now();
@@ -249,7 +252,7 @@ impl App {
         let repo = sources::panel_repo();
         let Some(entry) = sources::suggested_entry(id) else { return };
         if repo.is_empty() {
-            self.toast("Todavía no hay repositorio de Panel: agregalo a mano en F3 › Fuentes");
+            self.toast(i18n::tr("Todavía no hay repositorio de Panel: agregalo a mano en F3 › Fuentes"));
             return;
         }
         if !self.store.src_repos.contains(&repo) {
@@ -284,7 +287,7 @@ impl App {
             return;
         }
         let have: Vec<i64> = self.store.anilist_ids.values().copied().collect();
-        self.import_status = Some((0, 0, "leyendo tu lista…".into()));
+        self.import_status = Some((0, 0, i18n::tr("leyendo tu lista…").into()));
         self.import_missing.clear();
         self.loader.send(Job::ImportAniList { token: self.store.anilist_token.clone(), user: self.store.anilist_user_id, have });
     }
@@ -294,25 +297,25 @@ impl App {
         if self.import_status.is_some() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new().set_title("Página guardada de una de tus fuentes").add_filter("Página web", &["html", "htm", "mhtml"]).pick_file() else {
+        let Some(path) = rfd::FileDialog::new().set_title(i18n::tr("Página guardada de una de tus fuentes")).add_filter(i18n::tr("Página web"), &["html", "htm", "mhtml"]).pick_file() else {
             return;
         };
         let html = match std::fs::read(&path) {
             Ok(b) => String::from_utf8_lossy(&b).to_string(),
             Err(e) => {
-                self.toast(format!("No pude leer el archivo: {e}"));
+                self.toast(tf!("No pude leer el archivo: {e}", "Couldn't read the file: {e}"));
                 return;
             }
         };
         let items = net::wc_series_from_saved_page(&html);
         if items.is_empty() {
-            self.toast("No encontré series de tus fuentes en esa página");
+            self.toast(i18n::tr("No encontré series de tus fuentes en esa página"));
             return;
         }
         let have: Vec<String> = self.store.web_series.iter().map(|w| w.url.clone()).collect();
         let nuevas = items.iter().filter(|i| !have.contains(&i.url)).count();
-        self.toast(format!("{} series en la página · {} nuevas", items.len(), nuevas));
-        self.import_status = Some((0, nuevas, "empezando…".into()));
+        self.toast(tf!("{} series en la página · {} nuevas", "{} series on the page · {} new", items.len(), nuevas));
+        self.import_status = Some((0, nuevas, i18n::tr("empezando…").into()));
         self.import_missing.clear();
         self.loader.send(Job::ImportSaved { items, have });
     }
@@ -335,7 +338,7 @@ impl App {
             return;
         }
         let Some(id) = self.ani_id(key) else {
-            self.toast("Todavía no encontré este manga en AniList");
+            self.toast(i18n::tr("Todavía no encontré este manga en AniList"));
             return;
         };
         let e = self.store.anilist.entry(id).or_default();
@@ -585,7 +588,7 @@ impl App {
     /// Sigue donde quedaste (o empieza desde el principio).
     pub fn continue_series(&mut self, series: usize) {
         if self.series[series].chapters.is_empty() {
-            self.toast("Todavía estoy buscando los capítulos…");
+            self.toast(i18n::tr("Todavía estoy buscando los capítulos…"));
             return;
         }
         let s = &self.series[series];
@@ -667,7 +670,7 @@ impl App {
                             }
                             (_, Err(e)) => {
                                 self.src.has_more = false;
-                                self.toast(format!("No pude cargar más: {e}"));
+                                self.toast(tf!("No pude cargar más: {e}", "Couldn't load more: {e}"));
                             }
                         }
                     }
@@ -685,7 +688,7 @@ impl App {
                             let had = s.chapters.len();
                             s.chapters = chs.iter().map(|c| library::Chapter { name: c.name.clone(), path: c.url.clone().into(), kind: library::Kind::Web }).collect();
                             if had > 0 && new_count > 0 {
-                                msg = Some(format!("{} · {} capítulo(s) nuevo(s)", s.title, new_count));
+                                msg = Some(tf!("{} · {} capítulo(s) nuevo(s)", "{} · {} new chapter(s)", s.title, new_count));
                             }
                         }
                         if let Some(m) = msg {
@@ -705,10 +708,10 @@ impl App {
                             self.store.anilist_user_id = id;
                             self.store.anilist_user = name.clone();
                             self.save_now();
-                            self.toast(format!("AniList conectado · hola {name}"));
+                            self.toast(tf!("AniList conectado · hola {name}", "AniList connected · hi {name}"));
                             self.loader.send(Job::AniSync { token, user: id });
                         }
-                        Err(e) => self.toast(format!("AniList: {e}")),
+                        Err(e) => self.toast(tf!("AniList: {e}", "AniList: {e}")),
                     }
                 }
                 Done::AniSync(r) => match r {
@@ -716,7 +719,7 @@ impl App {
                         self.store.anilist = list.into_iter().collect();
                         self.mark_dirty();
                     }
-                    Err(e) => self.toast(format!("AniList: {e}")),
+                    Err(e) => self.toast(tf!("AniList: {e}", "AniList: {e}")),
                 },
                 Done::AniFind { key, id } => {
                     if let Some(id) = id {
@@ -753,11 +756,11 @@ impl App {
                 }
                 Done::Msg(r) => match r {
                     Ok(m) => self.toast(m),
-                    Err(e) => self.toast(format!("AniList: {e}")),
+                    Err(e) => self.toast(tf!("AniList: {e}", "AniList: {e}")),
                 },
                 Done::ImportProgress { done, total, title } => {
                     self.import_status = Some((done, total, title.clone()));
-                    self.toast(format!("Importando {}/{} · {}", done + 1, total, title));
+                    self.toast(tf!("Importando {}/{} · {}", "Importing {}/{} · {}", done + 1, total, title));
                 }
                 Done::ImportFound { item, chapters, ani } => {
                     if !self.store.web_series.iter().any(|w| w.url == item.url) {
@@ -790,7 +793,7 @@ impl App {
                     self.rescan();
                     let m = missing.len();
                     self.import_missing = missing;
-                    self.toast(if m == 0 { format!("Listo · {added} series importadas") } else { format!("Listo · {added} importadas · {m} no las encontré (F3 › Cuentas)") });
+                    self.toast(if m == 0 { tf!("Listo · {added} series importadas", "Done · {added} series imported") } else { tf!("Listo · {added} importadas · {m} no las encontré (F3 › Cuentas)", "Done · {added} imported · {m} not found (F3 › Accounts)") });
                 }
                 Done::WcRow { name, result } => {
                     if let Ok(v) = result {
@@ -811,7 +814,7 @@ impl App {
                 }
                 Done::Repo { loc, result } => {
                     if let Err(e) = &result {
-                        self.toast(format!("Repositorio: {e}"));
+                        self.toast(tf!("Repositorio: {e}", "Repository: {e}"));
                     }
                     self.repos.insert(loc, result);
                 }
@@ -819,7 +822,7 @@ impl App {
                     self.src_busy = None;
                     match r {
                         Ok(spec) => {
-                            self.toast(format!("{} instalada ✓", spec.name));
+                            self.toast(tf!("{} instalada ✓", "{} installed ✓", spec.name));
                             if self.store.src_main.is_empty() {
                                 self.store.src_main = spec.id.clone();
                                 sources::set_main(&spec.id);
@@ -827,7 +830,7 @@ impl App {
                             }
                             self.sources_changed();
                         }
-                        Err(e) => self.toast(format!("No se pudo instalar: {e}")),
+                        Err(e) => self.toast(tf!("No se pudo instalar: {e}", "Couldn't install: {e}")),
                     }
                 }
                 Done::Pages { token, result } => {
@@ -927,18 +930,18 @@ impl App {
             } else if t - self.last_esc < 0.6 {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             } else {
-                self.toast("Esc otra vez para cerrar");
+                self.toast(i18n::tr("Esc otra vez para cerrar"));
             }
             self.last_esc = t;
         }
     }
 
     pub fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Carpeta de mangas").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title(i18n::tr("Carpeta de mangas")).pick_folder() {
             self.store.library_dirs = vec![dir];
             self.save_now();
             self.rescan();
-            self.toast(format!("{} series encontradas", self.series.len()));
+            self.toast(tf!("{} series encontradas", "{} series found", self.series.len()));
         }
     }
 

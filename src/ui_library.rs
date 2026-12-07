@@ -1,5 +1,6 @@
 //! Biblioteca: franjas de "presentación de personajes", filas con la ruedita,
 //! pantalla Explorar con búsqueda y el menú de la derecha que se oculta.
+use crate::i18n::{self, tf};
 use crate::theme::*;
 use crate::App;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Vec2};
@@ -96,9 +97,9 @@ impl App {
         match self.store.progress.get(&s.key) {
             Some(p) => {
                 let ch = p.chapter.min(s.chapters.len().saturating_sub(1));
-                format!("EP.{} · PÁG {} · {} CAPÍTULOS", s.chapters[ch].number(ch), p.page + 1, s.chapters.len())
+                tf!("EP.{} · PÁG {} · {} CAPÍTULOS", "EP.{} · PG {} · {} CHAPTERS", s.chapters[ch].number(ch), p.page + 1, s.chapters.len())
             }
-            None => format!("SIN EMPEZAR · {} CAPÍTULOS", s.chapters.len()),
+            None => tf!("SIN EMPEZAR · {} CAPÍTULOS", "NOT STARTED · {} CHAPTERS", s.chapters.len()),
         }
     }
 
@@ -131,7 +132,7 @@ impl App {
             self.slices(ui, main, t);
             self.rows(ui, main, t);
             let br = Rect::from_center_size(Pos2::new(main.center().x, main.bottom() - 34.0), Vec2::new(440.0, 42.0));
-            if skew_button(ui, br, "VER MÁS · TODOS LOS MANGAS ▼", INK, WHITE, dela(16.0), Id::new("vermas")).clicked() {
+            if skew_button(ui, br, i18n::tr("VER MÁS · TODOS LOS MANGAS ▼"), INK, WHITE, dela(16.0), Id::new("vermas")).clicked() {
                 self.open_explore(t);
             }
             if self.lib.explore {
@@ -147,12 +148,12 @@ impl App {
         let c = main.center();
         let bar = Rect::from_center_size(c - Vec2::new(0.0, 60.0), Vec2::new(main.width() + 80.0, 120.0));
         skew_box(&p, bar, 40.0, INK, Stroke::NONE);
-        text(&p, bar.center(), Align2::CENTER_CENTER, "NO ENCONTRÉ MANGAS", dela(52.0), WHITE);
+        text(&p, bar.center(), Align2::CENTER_CENTER, i18n::tr("NO ENCONTRÉ MANGAS"), dela(52.0), WHITE);
         let dirs: Vec<String> = self.store.library_dirs.iter().map(|d| d.display().to_string()).collect();
-        text(&p, c + Vec2::new(0.0, 30.0), Align2::CENTER_CENTER, &format!("Busqué en {}", dirs.join(", ")), body(18.0), INK);
-        text(&p, c + Vec2::new(0.0, 58.0), Align2::CENTER_CENTER, "Cada carpeta adentro es una serie · .cbz, .zip o carpetas de imágenes", body(14.0), INK);
+        text(&p, c + Vec2::new(0.0, 30.0), Align2::CENTER_CENTER, &tf!("Busqué en {}", "Looked in {}", dirs.join(", ")), body(18.0), INK);
+        text(&p, c + Vec2::new(0.0, 58.0), Align2::CENTER_CENTER, i18n::tr("Cada carpeta adentro es una serie · .cbz, .zip o carpetas de imágenes"), body(14.0), INK);
         let br = Rect::from_center_size(c + Vec2::new(0.0, 120.0), Vec2::new(280.0, 50.0));
-        if skew_button(ui, br, "ELEGIR CARPETA (F3)", ORANGE, INK, dela(18.0), Id::new("pick")).clicked() {
+        if skew_button(ui, br, i18n::tr("ELEGIR CARPETA (F3)"), ORANGE, INK, dela(18.0), Id::new("pick")).clicked() {
             self.pick_folder();
         }
     }
@@ -260,7 +261,7 @@ impl App {
         if total_n > 1 {
             let mp = ui.painter_at(main);
             let pr = Rect::from_min_size(Pos2::new(area.right() - 210.0, area.bottom() + 6.0), Vec2::new(150.0, 22.0));
-            mp.text(pr.right_center(), Align2::RIGHT_CENTER, format!("{} / {total_n} · rueda ↕ para pasar", self.lib.sel + 1), body(13.0), INK);
+            mp.text(pr.right_center(), Align2::RIGHT_CENTER, tf!("{} / {total_n} · rueda ↕ para pasar", "{} / {total_n} · wheel ↕ to scroll", self.lib.sel + 1), body(13.0), INK);
         }
         // franja elegida: flash, barra negra, título que entra de golpe y botones
         let k = lsel;
@@ -287,7 +288,7 @@ impl App {
         let fav = self.store.is_fav(&self.series[i].key);
         let started = self.store.progress.contains_key(&self.series[i].key);
         let b1 = Rect::from_min_size(Pos2::new(x + 70.0, bot - 92.0), Vec2::new(170.0, 44.0));
-        if skew_button(ui, b1, if started { "▶ CONTINUAR" } else { "▶ EMPEZAR" }, ORANGE, INK, dela(17.0), Id::new("cont")).clicked() {
+        if skew_button(ui, b1, if started { i18n::tr("▶ CONTINUAR") } else { i18n::tr("▶ EMPEZAR") }, ORANGE, INK, dela(17.0), Id::new("cont")).clicked() {
             self.continue_series(i);
             return;
         }
@@ -306,16 +307,16 @@ impl App {
         p.rect_filled(tag, 0.0, INK);
         p.text(tag.center(), Align2::CENTER_CENTER, "AniList", body(12.0), WHITE);
         if !self.ani_logged() {
-            p.text(Pos2::new(tag.right() + 10.0, tag.center().y), Align2::LEFT_CENTER, "conectá tu cuenta en F3", body(13.0), WHITE);
+            p.text(Pos2::new(tag.right() + 10.0, tag.center().y), Align2::LEFT_CENTER, i18n::tr("conectá tu cuenta en F3"), body(13.0), WHITE);
             return;
         }
         let Some(e) = self.ani_entry(&key).or_else(|| self.ani_id(&key).map(|_| crate::net::AniEntry::default())) else {
-            p.text(Pos2::new(tag.right() + 10.0, tag.center().y), Align2::LEFT_CENTER, "buscando este manga…", body(13.0), WHITE);
+            p.text(Pos2::new(tag.right() + 10.0, tag.center().y), Align2::LEFT_CENTER, i18n::tr("buscando este manga…"), body(13.0), WHITE);
             return;
         };
         const ST: [(&str, &str); 6] = [("CURRENT", "LEYENDO"), ("COMPLETED", "COMPLETADO"), ("PAUSED", "EN PAUSA"), ("DROPPED", "ABANDONADO"), ("PLANNING", "PLANEO LEER"), ("REPEATING", "RELEYENDO")];
         let cur = ST.iter().position(|(k, _)| *k == e.status);
-        let label = cur.map(|c| ST[c].1).unwrap_or("SIN LISTA");
+        let label = i18n::tr(cur.map(|c| ST[c].1).unwrap_or("SIN LISTA"));
         let sb = Rect::from_min_size(Pos2::new(tag.right() + 10.0, tag.top() - 2.0), Vec2::new(150.0, 30.0));
         if skew_button(ui, sb, &format!("{label} ▸"), WHITE, INK, body(13.0), Id::new(("ani_st", i))).clicked() {
             self.open_ficha(key.clone(), None);
@@ -329,7 +330,7 @@ impl App {
                 self.ani_update(&key, None, None, Some(k as i64 + 1));
             }
         }
-        let sl = if e.score > 0 { format!("{}/10", e.score) } else { "sin nota".into() };
+        let sl = if e.score > 0 { format!("{}/10", e.score) } else { i18n::tr("sin nota").into() };
         outlined(p, Pos2::new(at.x + 196.0, at.y + 49.0), Align2::LEFT_CENTER, &sl, dela(20.0), WHITE, INK, 2.0);
     }
 
@@ -392,28 +393,28 @@ impl App {
         let paused: Vec<usize> = all.iter().copied().filter(|&i| self.list_status(i) == "PAUSED").collect();
         let wc_rows = self.wc_rows.clone();
         // filas: las dos de siempre y, si la pantalla es alta, más
-        let mut rows: Vec<(&str, Color32, Color32, Option<Vec<usize>>, Option<Vec<crate::net::Trend>>)> = vec![(if hay_nuevos { "CAPS NUEVOS" } else { "SEGUÍ LEYENDO" }, ORANGE, INK, Some(row0), None)];
+        let mut rows: Vec<(&str, Color32, Color32, Option<Vec<usize>>, Option<Vec<crate::net::Trend>>)> = vec![(if hay_nuevos { i18n::tr("CAPS NUEVOS") } else { i18n::tr("SEGUÍ LEYENDO") }, ORANGE, INK, Some(row0), None)];
         if !self.trending.is_empty() {
-            rows.push(("POPULARES", INK, WHITE, None, Some(self.trending.clone())));
+            rows.push((i18n::tr("POPULARES"), INK, WHITE, None, Some(self.trending.clone())));
         } else {
-            rows.push(("♥ FAVORITOS", INK, WHITE, Some(favs.clone()), None));
+            rows.push((i18n::tr("♥ FAVORITOS"), INK, WHITE, Some(favs.clone()), None));
         }
         // de WeebCentral: recomendaciones con tus géneros, lo recién actualizado y lo nuevo
         let wc_cols = [Color32::from_rgb(0x8a, 0x2b, 0xe2), Color32::from_rgb(0x1f, 0xb8, 0x5a), Color32::from_rgb(0x00, 0x8c, 0xb4)];
         for (k, (name, items)) in wc_rows.iter().enumerate() {
             let items: Vec<crate::net::Trend> = items.iter().filter(|it| !self.in_library(&it.url)).cloned().collect();
             if !items.is_empty() {
-                rows.push((name.as_str(), wc_cols[k % 3], WHITE, None, Some(items)));
+                rows.push((crate::i18n::tr(name.as_str()), wc_cols[k % 3], WHITE, None, Some(items)));
             }
         }
         if !self.trending.is_empty() && !favs.is_empty() {
-            rows.push(("♥ FAVORITOS", Color32::from_rgb(0xe2, 0x3e, 0x57), WHITE, Some(favs.clone()), None));
+            rows.push((i18n::tr("♥ FAVORITOS"), Color32::from_rgb(0xe2, 0x3e, 0x57), WHITE, Some(favs.clone()), None));
         }
         if !planned.is_empty() {
-            rows.push(("PARA LEER", Color32::from_rgb(0x4d, 0x7c, 0xff), WHITE, Some(planned), None));
+            rows.push((i18n::tr("PARA LEER"), Color32::from_rgb(0x4d, 0x7c, 0xff), WHITE, Some(planned), None));
         }
         if !paused.is_empty() {
-            rows.push(("EN PAUSA", YELLOW, INK, Some(paused), None));
+            rows.push((i18n::tr("EN PAUSA"), YELLOW, INK, Some(paused), None));
         }
         let sr = row_scale(main);
         let top = main.top() + 24.0 + slice_height(main) + 26.0;
@@ -425,8 +426,8 @@ impl App {
             let use_trend = list.is_none();
             let list = list.unwrap_or_default();
             let web = web.unwrap_or_default();
-            let ranked = name == "POPULARES";
-            let sub = "rueda para ver más →";
+            let ranked = name == crate::i18n::tr("POPULARES");
+            let sub = i18n::tr("rueda para ver más →");
             let lab = Rect::from_min_size(Pos2::new(main.left() + 24.0, y + 30.0 * sr), Vec2::new(200.0, 56.0));
             let p = ui.painter_at(main);
             skew_box(&p, lab, 14.0, bg, Stroke::NONE);
@@ -436,7 +437,7 @@ impl App {
             let sp = ui.painter_at(strip);
             let count = if use_trend { web.len() } else { list.len() };
             if count == 0 {
-                sp.text(strip.left_center(), Align2::LEFT_CENTER, "Tocá ♡ en cualquier portada para guardarla acá", body(15.0), INK);
+                sp.text(strip.left_center(), Align2::LEFT_CENTER, i18n::tr("Tocá ♡ en cualquier portada para guardarla acá"), body(15.0), INK);
                 continue;
             }
             let content = count as f32 * (cw + gap);
@@ -537,7 +538,7 @@ impl App {
         let head = Rect::from_min_size(r.min, Vec2::new(r.width(), 96.0));
         p.rect_filled(head, 0.0, INK);
         let q = self.lib.search.trim().to_lowercase();
-        let tr = text(&p, head.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, if q.is_empty() { "EXPLORAR" } else { "BUSCAR" }, dela(40.0), WHITE);
+        let tr = text(&p, head.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, if q.is_empty() { i18n::tr("EXPLORAR") } else { i18n::tr("BUSCAR") }, dela(40.0), WHITE);
         let base: Vec<usize> = (0..self.series.len())
             .filter(|&i| q.is_empty() || self.series[i].title.to_lowercase().contains(&q))
             .filter(|&i| {
@@ -565,7 +566,7 @@ impl App {
         let narrow_head = room_right - tx < 460.0;
         let srcs = crate::sources::installed();
         let cur_src = crate::sources::by_id(&self.src.q.src).map(|s| s.id).unwrap_or_default();
-        let mut tabs: Vec<(String, Option<String>)> = vec![(if narrow_head { format!("MÍOS · {}", self.series.len()) } else { format!("TU BIBLIOTECA · {}", self.series.len()) }, None)];
+        let mut tabs: Vec<(String, Option<String>)> = vec![(if narrow_head { tf!("MÍOS · {}", "MINE · {}", self.series.len()) } else { tf!("TU BIBLIOTECA · {}", "YOUR LIBRARY · {}", self.series.len()) }, None)];
         for s in &srcs {
             tabs.push((s.name.to_uppercase(), Some(s.id.clone())));
         }
@@ -612,7 +613,7 @@ impl App {
         }
         if srcs.is_empty() && !narrow_head {
             let br = Rect::from_min_size(Pos2::new(tx, head.center().y - 19.0), Vec2::new(190.0, 38.0));
-            if skew_button(ui, br, "+ AGREGAR FUENTES", WHITE, INK, body(14.0), Id::new("exptab_add")).clicked() {
+            if skew_button(ui, br, i18n::tr("+ AGREGAR FUENTES"), WHITE, INK, body(14.0), Id::new("exptab_add")).clicked() {
                 self.open_settings_tab(5);
             }
         }
@@ -627,7 +628,7 @@ impl App {
             None => {}
         }
         let vb = Rect::from_min_size(Pos2::new(head.right() - 160.0, head.center().y - 20.0), Vec2::new(130.0, 40.0));
-        if skew_button(ui, vb, "▲ VOLVER", ORANGE, INK, body(15.0), Id::new("volver")).clicked() {
+        if skew_button(ui, vb, i18n::tr("▲ VOLVER"), ORANGE, INK, body(15.0), Id::new("volver")).clicked() {
             self.lib.explore = false;
             self.lib.search.clear();
             self.ficha = None;
@@ -637,10 +638,10 @@ impl App {
             self.wc_tab(ui, body_r, head.bottom() + 24.0, t);
             return;
         }
-        let count = if q.is_empty() { format!("{} series", list.len()) } else { format!("{} resultados para “{}”", list.len(), self.lib.search.trim()) };
+        let count = if q.is_empty() { tf!("{} series", "{} series", list.len()) } else { tf!("{} resultados para “{}”", "{} results for “{}”", list.len(), self.lib.search.trim()) };
         // pestañas de estado (como en AniList)
         let mut fx = r.left() + 30.0;
-        let tabs: Vec<(String, Color32)> = std::iter::once(("TODOS".to_string(), WHITE)).chain(std::iter::once(("♥".to_string(), WHITE))).chain(ESTADOS.iter().map(|(n, _, c)| (n.to_string(), *c))).collect();
+        let tabs: Vec<(String, Color32)> = std::iter::once((i18n::tr("TODOS").to_string(), WHITE)).chain(std::iter::once(("♥".to_string(), WHITE))).chain(ESTADOS.iter().map(|(n, _, c)| (crate::i18n::tr(n).to_string(), *c))).collect();
         // si no entran todas, las que no están elegidas muestran solo el número (con su color)
         let full_w: f32 = tabs.iter().enumerate().map(|(k, (n, _))| format!("{n} {}", counts[k]).chars().count() as f32 * if self.lib.filter == k { 11.5 } else { 8.6 } + 38.0).sum();
         let compact = full_w > r.width() - 60.0;
@@ -660,9 +661,9 @@ impl App {
         }
         // orden + resumen
         let oy = head.bottom() + 84.0;
-        text(&p, Pos2::new(r.left() + 30.0, oy + 15.0), Align2::LEFT_CENTER, "Ordenar:", body(14.0), INK);
+        text(&p, Pos2::new(r.left() + 30.0, oy + 15.0), Align2::LEFT_CENTER, i18n::tr("Ordenar:"), body(14.0), INK);
         let mut ox = r.left() + 104.0;
-        for (k, name) in ORDEN.iter().enumerate() {
+        for (k, name) in ORDEN.iter().map(|n| i18n::tr(n)).enumerate() {
             let on = self.lib.sort == k;
             let w = name.chars().count() as f32 * 8.0 + 30.0;
             if skew_button(ui, Rect::from_min_size(Pos2::new(ox, oy), Vec2::new(w, 30.0)), name, if on { INK } else { WHITE }, if on { WHITE } else { INK }, body(13.0), Id::new(("ord", k))).clicked() {
@@ -670,11 +671,11 @@ impl App {
             }
             ox += w + 10.0;
         }
-        let gsum: Vec<String> = self.lib.inc.iter().map(|g| genero_es(g).to_string()).chain(self.lib.exc.iter().map(|g| format!("sin {}", genero_es(g)))).collect();
+        let gsum: Vec<String> = self.lib.inc.iter().map(|g| genero_es(g).to_string()).chain(self.lib.exc.iter().map(|g| tf!("sin {}", "no {}", genero_es(g)))).collect();
         let summary = if gsum.is_empty() { count.clone() } else { format!("{} · {}", list.len(), gsum.join(" + ")) };
         text(&p, Pos2::new(r.right() - 30.0, oy + 15.0), Align2::RIGHT_CENTER, &summary, body(14.0), INK);
         if !q.is_empty() {
-            let label = format!("Buscar “{}” en {} →", self.lib.search.trim(), self.src_name());
+            let label = tf!("Buscar “{}” en {} →", "Search “{}” in {} →", self.lib.search.trim(), self.src_name());
             let w = label.chars().count() as f32 * 8.0 + 40.0;
             let br = Rect::from_min_size(Pos2::new(r.right() - w - 30.0, head.bottom() + 20.0), Vec2::new(w, 34.0));
             if skew_button(ui, br, &label, ORANGE, INK, body(14.0), Id::new("to_wc")).clicked() {
@@ -745,8 +746,8 @@ impl App {
                     let ani = self.ani_entry(&s.key);
                     let cur = self.store.progress.get(&s.key).map(|p| p.chapter.min(total.saturating_sub(1))).map(|c| s.chapters[c].number(c)).or_else(|| ani.as_ref().filter(|e| e.progress > 0).map(|e| e.progress.to_string()));
                     let line = match cur {
-                        Some(c) => format!("cap {c} de {total}"),
-                        None => format!("{total} capítulo{}", if total == 1 { "" } else { "s" }),
+                        Some(c) => tf!("cap {c} de {total}", "ch {c} of {total}"),
+                        None => tf!("{total} capítulo{}", "{total} chapter{}", if total == 1 { "" } else { "s" }),
                     };
                     let ty = cr.bottom() + 12.0;
                     p.text(Pos2::new(cr.left(), ty), Align2::LEFT_TOP, line, body(12.0), alpha(INK, e));
@@ -779,7 +780,7 @@ impl App {
                     let y0 = rect.top() + rows as f32 * (chh + 22.0 + below) + 46.0;
                     let hr = Rect::from_min_size(Pos2::new(rect.left() + 10.0, y0), Vec2::new(300.0, 34.0));
                     skew_box(&p, hr, 10.0, INK, Stroke::NONE);
-                    let lab = if wc_loading && wc_items.is_empty() { format!("EN {} · buscando…", self.src_name().to_uppercase()) } else { format!("EN {} · {}", self.src_name().to_uppercase(), wc_items.len()) };
+                    let lab = if wc_loading && wc_items.is_empty() { tf!("EN {} · buscando…", "IN {} · searching…", self.src_name().to_uppercase()) } else { tf!("EN {} · {}", "IN {} · {}", self.src_name().to_uppercase(), wc_items.len()) };
                     p.text(hr.center(), Align2::CENTER_CENTER, lab, dela(14.0), WHITE);
                     for (k, it) in wc_items.iter().enumerate() {
                         let (row, col) = (k / cols, k % cols);
@@ -801,7 +802,7 @@ impl App {
             });
         });
         if list.is_empty() && qs.is_empty() {
-            text(&p, grid.left_top() + Vec2::new(0.0, 40.0), Align2::LEFT_TOP, "Nada en tu biblioteca… probá en una fuente de arriba", dela(26.0), INK);
+            text(&p, grid.left_top() + Vec2::new(0.0, 40.0), Align2::LEFT_TOP, i18n::tr("Nada en tu biblioteca… probá en una fuente de arriba"), dela(26.0), INK);
         }
     }
 
@@ -811,6 +812,7 @@ impl App {
             p.add(Shape::closed_line(skew_points(cr.expand(6.0), 18.0), Stroke::new(4.0, ORANGE)));
         }
         if let Some((n, _, c)) = ESTADOS.iter().find(|(_, code, _)| *code == st) {
+            let n = &crate::i18n::tr(n);
             let tag = Rect::from_min_size(Pos2::new(cr.left() + 34.0, cr.top() - 9.0), Vec2::new(n.chars().count() as f32 * 7.0 + 12.0, 18.0));
             p.rect_filled(tag, 0.0, *c);
             p.rect_stroke(tag, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
@@ -828,7 +830,7 @@ impl App {
         if r.width() < 200.0 {
             let resp = ui.interact(r, Id::new("aside_open"), egui::Sense::click());
             text(&p, Pos2::new(r.center().x + 3.0, r.top() + 34.0), Align2::CENTER_CENTER, "«", dela(20.0), INK);
-            vertical_text(&p, Pos2::new(r.center().x + 10.0, r.top() + 64.0), "MENÚ · CTRL+R", dela(14.0), INK);
+            vertical_text(&p, Pos2::new(r.center().x + 10.0, r.top() + 64.0), i18n::tr("MENÚ · CTRL+R"), dela(14.0), INK);
             if resp.clicked() {
                 self.store.menu_open = true;
                 self.mark_dirty();
@@ -849,7 +851,7 @@ impl App {
         skew_box(&p, sb, 8.0, MENU2, Stroke::new(2.0, INK));
         p.text(sb.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "⌕", body(18.0), INK);
         let te = egui::TextEdit::singleline(&mut self.lib.search)
-            .hint_text("Buscar… Ctrl+F")
+            .hint_text(i18n::tr("Buscar… Ctrl+F"))
             .frame(egui::Frame::NONE)
             .font(body(15.0))
             .text_color(INK)
@@ -871,7 +873,7 @@ impl App {
 
         // navegación
         let mut y = inner.top() + 58.0;
-        let nav = [("Biblioteca", format!("{}", self.series.len()), !self.lib.explore), ("Explorar", "todo".to_string(), self.lib.explore)];
+        let nav = [(i18n::tr("Biblioteca"), format!("{}", self.series.len()), !self.lib.explore), (i18n::tr("Explorar"), "todo".to_string(), self.lib.explore)];
         for (k, (name, meta, on)) in nav.iter().enumerate() {
             let nr = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 38.0));
             let resp = ui.interact(nr, Id::new(("nav", k)), egui::Sense::click());
@@ -901,7 +903,7 @@ impl App {
             let resp = ui.interact(hr, Id::new("genres_fold"), egui::Sense::click());
             p.rect_filled(hr, 0.0, if resp.hovered() { INK } else { MENU2 });
             let fg = if resp.hovered() { WHITE } else { INK };
-            let what = if self.lib.wc { "FILTROS" } else { "GÉNEROS" };
+            let what = if self.lib.wc { i18n::tr("FILTROS") } else { i18n::tr("GÉNEROS") };
             let n = if self.lib.wc { self.src.q.include.len() + self.src.q.exclude.len() + self.src.q.types.len() } else { self.lib.inc.len() + self.lib.exc.len() };
             p.text(hr.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("▸ {what}{}", if n > 0 { format!(" · {n}") } else { String::new() }), dela(13.0), fg);
             p.text(hr.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, "abrir", body(12.0), fg);
@@ -925,9 +927,10 @@ impl App {
             self.genre_panel(ui, &p, panel);
         } else {
             // estados de AniList: atajos a Explorar con esa pestaña
-            p.text(Pos2::new(panel.left() + 4.0, panel.top()), Align2::LEFT_TOP, "MI LISTA", dela(15.0), INK);
+            p.text(Pos2::new(panel.left() + 4.0, panel.top()), Align2::LEFT_TOP, i18n::tr("MI LISTA"), dela(15.0), INK);
             let mut yy = panel.top() + 28.0;
             for (k, (name, code, col)) in ESTADOS.iter().enumerate() {
+                let name = crate::i18n::tr(name);
                 let n = (0..self.series.len()).filter(|&i| self.list_status(i) == *code).count();
                 let lr = Rect::from_min_size(Pos2::new(panel.left(), yy), Vec2::new(panel.width(), 30.0));
                 let resp = ui.interact(lr, Id::new(("estado", k)), egui::Sense::click());
@@ -936,7 +939,7 @@ impl App {
                 }
                 let fg = if resp.hovered() { WHITE } else { INK };
                 p.rect_filled(Rect::from_min_size(lr.min, Vec2::new(6.0, lr.height())), 0.0, *col);
-                p.text(lr.left_center() + Vec2::new(16.0, 0.0), Align2::LEFT_CENTER, *name, body(14.0), fg);
+                p.text(lr.left_center() + Vec2::new(16.0, 0.0), Align2::LEFT_CENTER, name, body(14.0), fg);
                 p.text(lr.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, n.to_string(), body(14.0), fg);
                 if resp.clicked() {
                     self.screen = crate::Screen::Library;
@@ -964,7 +967,7 @@ impl App {
             }
         }
         counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        p.text(Pos2::new(r.left() + 4.0, r.top()), Align2::LEFT_TOP, "GÉNEROS", dela(15.0), INK);
+        p.text(Pos2::new(r.left() + 4.0, r.top()), Align2::LEFT_TOP, i18n::tr("GÉNEROS"), dela(15.0), INK);
         if !self.lib.inc.is_empty() || !self.lib.exc.is_empty() {
             let cr = Rect::from_min_size(Pos2::new(r.right() - 60.0, r.top()), Vec2::new(60.0, 20.0));
             p.text(cr.right_center(), Align2::RIGHT_CENTER, "limpiar", body(12.0), INK);
@@ -975,7 +978,7 @@ impl App {
         }
         let body_r = Rect::from_min_max(Pos2::new(r.left(), r.top() + 28.0), r.max);
         if counts.is_empty() {
-            p.text(body_r.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, if self.ani_logged() { "Buscando géneros en AniList…" } else { "Conectá AniList (F3) para\nver los géneros" }, body(13.0), INK);
+            p.text(body_r.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, if self.ani_logged() { i18n::tr("Buscando géneros en AniList…") } else { i18n::tr("Conectá AniList (F3) para\nver los géneros") }, body(13.0), INK);
             return;
         }
         let mut hit: Option<String> = None;
@@ -1078,11 +1081,11 @@ impl App {
         // navegación
         let playing = self.music.state() == 1;
         let nav: [(&str, &str, String, bool); 5] = [
-            ("shelf", "BIBLIOTECA", format!("{}", self.series.len()), self.screen == crate::Screen::Library && !self.lib.explore),
-            ("caps", "EXPLORAR", "todo".into(), false),
-            ("zoom", "BUSCAR", "Ctrl+F".into(), self.lib.search_open),
-            ("music", "MÚSICA", if playing { "♪".into() } else { String::new() }, self.music_open),
-            ("gear", "AJUSTES", "F3".into(), false),
+            ("shelf", i18n::tr("BIBLIOTECA"), format!("{}", self.series.len()), self.screen == crate::Screen::Library && !self.lib.explore),
+            ("caps", i18n::tr("EXPLORAR"), "todo".into(), false),
+            ("zoom", i18n::tr("BUSCAR"), "Ctrl+F".into(), self.lib.search_open),
+            ("music", i18n::tr("MÚSICA"), if playing { "♪".into() } else { String::new() }, self.music_open),
+            ("gear", i18n::tr("AJUSTES"), "F3".into(), false),
         ];
         let mut search_tab = Rect::NOTHING;
         for (k, (icon, name, meta, on)) in nav.iter().enumerate() {
@@ -1153,7 +1156,7 @@ impl App {
             p.rect_filled(sb, 0.0, WHITE);
             p.rect_stroke(sb, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
             p.text(sb.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "⌕", body(18.0), INK);
-            let te = egui::TextEdit::singleline(&mut self.lib.search).hint_text(format!("Buscar en tu biblioteca y {}…", crate::sources::main_name())).frame(egui::Frame::NONE).font(body(15.0)).text_color(INK).id(Id::new("search"));
+            let te = egui::TextEdit::singleline(&mut self.lib.search).hint_text(tf!("Buscar en tu biblioteca y {}…", "Search your library and {}…", crate::sources::main_name())).frame(egui::Frame::NONE).font(body(15.0)).text_color(INK).id(Id::new("search"));
             let out = ui.put(sb.shrink2(Vec2::new(16.0, 8.0)).translate(Vec2::new(16.0, 0.0)), te);
             if !out.has_focus() && ui.memory(|m| m.focused().is_none()) {
                 out.request_focus();
@@ -1173,10 +1176,11 @@ impl App {
         // MI LISTA: el número de su color; al pasar el mouse (o estirado) se ve el nombre
         y += 10.0;
         if expanded {
-            p.text(Pos2::new(r.right() - 16.0, y), Align2::RIGHT_TOP, "MI LISTA", body(11.0), INK);
+            p.text(Pos2::new(r.right() - 16.0, y), Align2::RIGHT_TOP, i18n::tr("MI LISTA"), body(11.0), INK);
         }
         y += 22.0;
         for (k, (name, code, col)) in ESTADOS.iter().enumerate() {
+            let name = crate::i18n::tr(name);
             let n = (0..self.series.len()).filter(|&i| self.list_status(i) == *code).count();
             let hov = ptr.is_some_and(|q| q.y >= y && q.y <= y + 36.0 && q.x >= r.right() - if expanded { 220.0 } else { 70.0 });
             let target = if expanded || hov { 200.0 } else { 56.0 };
@@ -1189,7 +1193,7 @@ impl App {
             pc.text(Pos2::new(tr.left() + 28.0, tr.center().y), Align2::CENTER_CENTER, n.to_string(), dela(16.0), INK);
             if w > 110.0 {
                 let a = ((w - 110.0) / 80.0).clamp(0.0, 1.0);
-                pc.text(Pos2::new(tr.left() + 52.0, tr.center().y), Align2::LEFT_CENTER, *name, body(12.0), alpha(INK, a));
+                pc.text(Pos2::new(tr.left() + 52.0, tr.center().y), Align2::LEFT_CENTER, name, body(12.0), alpha(INK, a));
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1319,7 +1323,7 @@ impl App {
             for (dx, col) in [(1.0f32, alpha(INK, 0.8)), (0.0, WHITE)] {
                 let pc = c + Vec2::splat(dx);
                 curved_text(&p, pc, lr * 0.78, &title, ang - std::f32::consts::FRAC_PI_2 - tl / 2.0, lf.clone(), col);
-                let bottom = format!("{} · LADO A", tr.channel.to_uppercase().chars().take(30).collect::<String>());
+                let bottom = tf!("{} · LADO A", "{} · SIDE A", tr.channel.to_uppercase().chars().take(30).collect::<String>());
                 curved_text_bottom(&p, pc, lr * 0.8, &bottom, ang + std::f32::consts::FRAC_PI_2, lf.clone(), if dx > 0.0 { alpha(INK, 0.8) } else { Color32::from_rgb(0xff, 0xd2, 0x7a) });
             }
         }

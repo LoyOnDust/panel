@@ -3,6 +3,7 @@
 //! Reposo: carátula, ecualizador, tema, tiempo y volumen a la izquierda; "sigue" y EP/página a la derecha.
 //! Mouse encima: engorda, aparecen los controles y la línea del tema se vuelve barra para saltar.
 //! Automático: en la punta derecha un círculo que se llena hasta pasar de página.
+use crate::i18n::{self, tf};
 use crate::music::fmt_secs;
 use crate::theme::*;
 use crate::App;
@@ -237,18 +238,18 @@ impl App {
         }
         let room = ((col_l - s) / 13.0).max(6.0) as usize;
         let (title, sub) = match (&cur, &self.music.loading) {
-            (Some(c), Some(_)) => (short(&c.title, room), "cargando…".to_string()),
+            (Some(c), Some(_)) => (short(&c.title, room), i18n::tr("cargando…").to_string()),
             (Some(c), None) => {
                 let i = self.music.idx.unwrap_or(0) + 1;
-                (short(&c.title, room), format!("tema {i} de {} · {}", self.music.queue.len(), fmt_secs(pos)))
+                (short(&c.title, room), tf!("tema {i} de {} · {}", "track {i} of {} · {}", self.music.queue.len(), fmt_secs(pos)))
             }
-            (None, _) => ("Música".to_string(), "clic acá o F1 para elegir".to_string()),
+            (None, _) => (i18n::tr("Música").to_string(), i18n::tr("clic acá o F1 para elegir").to_string()),
         };
         if ch_t < 3.0 && cur.is_some() && col_l - s > 120.0 {
             let a = (1.0 - ((ch_t - 2.5) / 0.5).clamp(0.0, 1.0)).min(1.0);
-            let w = p.layout_no_wrap("♪ NUEVO TEMA".into(), body(11.0), INK).size().x + 16.0;
+            let w = p.layout_no_wrap(i18n::tr("♪ NUEVO TEMA").into(), body(11.0), INK).size().x + 16.0;
             b.fill(&p, b.skew(s, -50.0, s + w, -36.0, 4.0), alpha(ORANGE, a), Stroke::NONE);
-            b.text(&p, s + 8.0, -43.0, 0.0, "♪ NUEVO TEMA", body(11.0), alpha(INK, a));
+            b.text(&p, s + 8.0, -43.0, 0.0, i18n::tr("♪ NUEVO TEMA"), body(11.0), alpha(INK, a));
         }
         let show_text = left_room > 90.0;
         let tw = if !show_text { 0.0 } else { b.text(&p, s, -14.0, 0.0, &title, dela(24.0), alpha(WHITE, if playing || cur.is_none() { 1.0 } else { 0.6 })) };
@@ -257,7 +258,7 @@ impl App {
             b.text(&p, s + sw + 4.0, 14.0, 0.0, &format!("/ {}", fmt_secs(dur)), body(13.0), alpha(WHITE, 0.45));
         }
         if show_text && !playing && cur.is_some() && self.music.loading.is_none() {
-            b.text(&p, s, 34.0, 0.0, "en pausa", body(11.0), alpha(WHITE, 0.5));
+            b.text(&p, s, 34.0, 0.0, i18n::tr("en pausa"), body(11.0), alpha(WHITE, 0.5));
         }
         // volumen en escalones (si entra)
         let vs = s + tw.max(sw + 50.0) + 14.0;
@@ -353,7 +354,7 @@ impl App {
                         match kk {
                             0 => {
                                 self.music.set_shuffle(!shuf);
-                                self.toast(if shuf { "Aleatorio: no" } else { "Aleatorio: sí" });
+                                self.toast(if shuf { i18n::tr("Aleatorio: no") } else { i18n::tr("Aleatorio: sí") });
                             }
                             1 => self.music.prev(&br),
                             2 => {
@@ -367,7 +368,7 @@ impl App {
                             3 => self.music.next(&br),
                             _ => {
                                 self.music.set_repeat((rep + 1) % 3);
-                                self.toast(match self.music.repeat { 1 => "Repetir: toda la cola", 2 => "Repetir: este tema", _ => "Repetir: no" });
+                                self.toast(match self.music.repeat { 1 => i18n::tr("Repetir: toda la cola"), 2 => i18n::tr("Repetir: este tema"), _ => i18n::tr("Repetir: no") });
                             }
                         }
                         self.mark_dirty();
@@ -407,14 +408,14 @@ impl App {
             pr.add(Shape::line(pts, Stroke::new(7.0, ORANGE)));
             let inner = if timer { format!("{:.0}s", (timer_next - t).max(0.0).ceil()) } else { "↓".to_string() };
             pr.text(c, Align2::CENTER_CENTER, inner, body(12.0), WHITE);
-            let lab = if timer { format!("AUTO · cada {secs:.0} s") } else { format!("AUTO · vel {}", self.store.auto_speed) };
+            let lab = if timer { tf!("AUTO · cada {secs:.0} s", "AUTO · every {secs:.0} s") } else { tf!("AUTO · vel {}", "AUTO · speed {}", self.store.auto_speed) };
             b.text(&pr, rs + 62.0, -12.0, 0.0, &lab, dela(18.0), WHITE);
-            b.text(&pr, rs + 62.0, 12.0, 0.0, "ESPACIO = pausa", body(11.0), alpha(WHITE, 0.55));
+            b.text(&pr, rs + 62.0, 12.0, 0.0, i18n::tr("ESPACIO = pausa"), body(11.0), alpha(WHITE, 0.55));
             ui.ctx().request_repaint();
         } else if wide {
             let room = ((re - rs) / 11.0).max(8.0) as usize;
             if let Some(nx) = self.music.peek_next().and_then(|i| self.music.queue.get(i)) {
-                b.text(&pr, rs, -34.0, 0.0, if self.music.shuffle { "SIGUE → (aleatorio)" } else { "SIGUE →" }, body(11.0), alpha(WHITE, 0.5));
+                b.text(&pr, rs, -34.0, 0.0, if self.music.shuffle { i18n::tr("SIGUE → (aleatorio)") } else { i18n::tr("SIGUE →") }, body(11.0), alpha(WHITE, 0.5));
                 b.text(&pr, rs, -12.0, 0.0, &short(&nx.title, room), dela(17.0), alpha(WHITE, 0.75));
             }
             let epn = self.series[si].chapters[ci].number(ci);
@@ -422,7 +423,7 @@ impl App {
             let w = pr.layout_no_wrap(tag.clone(), body(11.0), INK).size().x + 16.0;
             b.fill(&pr, b.skew(rs, 16.0, rs + w, 32.0, 4.0), ORANGE, Stroke::NONE);
             b.text(&pr, rs + 8.0, 24.0, 0.0, &tag, body(11.0), INK);
-            b.text(&pr, rs + w + 10.0, 24.0, 0.0, &format!("PÁG {page_now} / {n_pages}"), body(12.0), WHITE);
+            b.text(&pr, rs + w + 10.0, 24.0, 0.0, &tf!("PÁG {page_now} / {n_pages}", "PAGE {page_now} / {n_pages}"), body(12.0), WHITE);
         }
 
         // ---------- la línea del tema como barra para saltar (con el mouse encima)
@@ -432,7 +433,7 @@ impl App {
                 let (sp, _) = b.local(ptr.unwrap());
                 let f = ((sp - a) / (z - a)).clamp(0.0, 1.0);
                 hand = true;
-                let lab = format!("{} → saltar a {}", fmt_secs(pos), fmt_secs(f * dur));
+                let lab = tf!("{} → saltar a {}", "{} → jump to {}", fmt_secs(pos), fmt_secs(f * dur));
                 let pt = ui.painter_at(main);
                 let g = pt.layout_no_wrap(lab.clone(), body(12.0), INK);
                 let r = Rect::from_min_size(ptr.unwrap() + Vec2::new(12.0, 18.0), g.size() + Vec2::new(18.0, 8.0));

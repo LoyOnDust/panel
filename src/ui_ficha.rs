@@ -1,4 +1,5 @@
 //! Ficha del manga en el menú de la derecha: sinopsis, datos y estado de AniList sin abrirlo.
+use crate::i18n::{self, tf};
 use crate::loader::Job;
 use crate::net::WcItem;
 use crate::theme::*;
@@ -61,7 +62,7 @@ impl App {
 
         // arriba: volver al menú / cerrar
         let back = Rect::from_min_size(r.min, Vec2::new(190.0, 30.0));
-        p.text(back.left_center(), Align2::LEFT_CENTER, if self.ficha_inline() { "‹ volver a los géneros" } else { "‹ volver al menú" }, body(13.0), INK);
+        p.text(back.left_center(), Align2::LEFT_CENTER, if self.ficha_inline() { i18n::tr("‹ volver a los géneros") } else { i18n::tr("‹ volver al menú") }, body(13.0), INK);
         let xb = Rect::from_min_size(Pos2::new(r.right() - 36.0, r.top() - 3.0), Vec2::splat(36.0));
         p.rect_filled(xb, 0.0, INK);
         p.text(xb.center(), Align2::CENTER_CENTER, "✕", body(15.0), WHITE);
@@ -103,7 +104,7 @@ impl App {
             }
             let caps = d.chapters.map(|c| c as usize).or(si.map(|i| self.series[i].chapters.len()));
             if let Some(c) = caps {
-                meta.push(format!("{c} caps"));
+                meta.push(tf!("{c} caps", "{c} chs"));
             }
             if !d.status.is_empty() {
                 meta.push(d.status.clone());
@@ -127,7 +128,7 @@ impl App {
             }
             ty += 30.0;
             if let Some(sc) = d.score {
-                p.text(Pos2::new(tx, ty), Align2::LEFT_TOP, format!("★ media AniList {sc}%"), body(12.0), INK);
+                p.text(Pos2::new(tx, ty), Align2::LEFT_TOP, tf!("★ media AniList {sc}%", "★ AniList average {sc}%"), body(12.0), INK);
             }
         }
         y = cr.bottom().max(ty + 20.0) + 18.0;
@@ -143,16 +144,16 @@ impl App {
         let syn_max = if more { (main_top - y - 40.0).max(60.0) } else { room.min(150.0) };
         match &det {
             None => {
-                p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, "buscando la sinopsis…", body(14.0), INK);
+                p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, i18n::tr("buscando la sinopsis…"), body(14.0), INK);
                 y += 30.0;
             }
             Some(Err(e)) => {
-                let g = p.layout(format!("Sin sinopsis: {e}"), body(13.0), INK, r.width());
+                let g = p.layout(tf!("Sin sinopsis: {e}", "No synopsis: {e}"), body(13.0), INK, r.width());
                 y += g.size().y + 14.0;
                 p.galley(Pos2::new(r.left(), y - g.size().y - 14.0), g, INK);
             }
             Some(Ok(d)) => {
-                let txt = if d.synopsis.is_empty() { "Este manga no tiene sinopsis cargada.".to_string() } else { d.synopsis.clone() };
+                let txt = if d.synopsis.is_empty() { i18n::tr("Este manga no tiene sinopsis cargada.").to_string() } else { d.synopsis.clone() };
                 let g = p.layout(txt, body(14.0), INK, r.width() - 6.0);
                 let full = g.size().y;
                 let shown = full.min(syn_max);
@@ -161,7 +162,7 @@ impl App {
                 y += shown + 4.0;
                 if full > syn_max || more {
                     let mr = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(80.0, 20.0));
-                    p.text(mr.left_center(), Align2::LEFT_CENTER, if more { "menos ▲" } else { "más… ▼" }, body(13.0), ORANGE);
+                    p.text(mr.left_center(), Align2::LEFT_CENTER, if more { i18n::tr("menos ▲") } else { i18n::tr("más… ▼") }, body(13.0), ORANGE);
                     if ui.interact(mr, Id::new("f_more"), egui::Sense::click()).clicked() {
                         if let Some(f) = self.ficha.as_mut() {
                             f.more = !f.more;
@@ -179,10 +180,10 @@ impl App {
         match si {
             None => {
                 // todavía no está en tu biblioteca
-                let msg = "Agregalo a tu biblioteca para leerlo y marcar su estado en AniList.";
+                let msg = i18n::tr("Agregalo a tu biblioteca para leerlo y marcar su estado en AniList.");
                 let g = p.layout(msg.to_string(), body(13.0), INK, r.width());
                 p.galley(Pos2::new(r.left(), y), g, INK);
-                if skew_button(ui, main_b, "+ AGREGAR A MI BIBLIOTECA", ORANGE, INK, dela(17.0), Id::new("f_add")).clicked() {
+                if skew_button(ui, main_b, i18n::tr("+ AGREGAR A MI BIBLIOTECA"), ORANGE, INK, dela(17.0), Id::new("f_add")).clicked() {
                     if let Some(w) = web {
                         self.add_web(&w);
                         if let Some(f) = self.ficha.as_mut() {
@@ -198,14 +199,15 @@ impl App {
                     y = y.min(main_b.top() - 260.0);
                 }
                 if !more {
-                    text(p, Pos2::new(r.left(), y), Align2::LEFT_TOP, "ESTADO EN ANILIST", dela(14.0), INK);
+                    text(p, Pos2::new(r.left(), y), Align2::LEFT_TOP, i18n::tr("ESTADO EN ANILIST"), dela(14.0), INK);
                     y += 26.0;
                     if !logged {
-                        p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, "Conectá tu cuenta en F3 › Cuentas", body(13.0), INK);
+                        p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, i18n::tr("Conectá tu cuenta en F3 › Cuentas"), body(13.0), INK);
                     } else {
                         let cur = entry.as_ref().map(|e| e.status.clone()).unwrap_or_default();
                         let bw = (r.width() - 18.0) / 2.0;
                         for (k, (name, code, col)) in ESTADOS.iter().enumerate() {
+                            let name = crate::i18n::tr(name);
                             let on = cur == *code;
                             let br = Rect::from_min_size(Pos2::new(r.left() + (k % 2) as f32 * (bw + 10.0), y + (k / 2) as f32 * 40.0), Vec2::new(bw, 32.0));
                             if on {
@@ -218,7 +220,7 @@ impl App {
                         }
                         y += 3.0 * 40.0 + 6.0;
                         // nota
-                        text(p, Pos2::new(r.left(), y), Align2::LEFT_TOP, "TU NOTA", dela(14.0), INK);
+                        text(p, Pos2::new(r.left(), y), Align2::LEFT_TOP, i18n::tr("TU NOTA"), dela(14.0), INK);
                         let score = entry.as_ref().map(|e| e.score).unwrap_or(0);
                         for k in 0..10 {
                             let br = Rect::from_min_size(Pos2::new(r.left() + 100.0 + k as f32 * 20.0, y - 2.0), Vec2::new(16.0, 22.0));
@@ -232,7 +234,7 @@ impl App {
                         p.text(Pos2::new(r.right() - 6.0, y + 9.0), Align2::RIGHT_CENTER, format!("{score}/10"), dela(15.0), INK);
                         y += 36.0;
                         // progreso
-                        text(p, Pos2::new(r.left(), y + 4.0), Align2::LEFT_TOP, "PROGRESO", dela(14.0), INK);
+                        text(p, Pos2::new(r.left(), y + 4.0), Align2::LEFT_TOP, i18n::tr("PROGRESO"), dela(14.0), INK);
                         let prog = entry.as_ref().map(|e| e.progress).unwrap_or(0);
                         let total = self.series[i].chapters.len();
                         let mb = Rect::from_min_size(Pos2::new(r.left() + 120.0, y), Vec2::splat(30.0));
@@ -251,9 +253,9 @@ impl App {
                 let label = match self.store.progress.get(&s.key) {
                     Some(pr) => {
                         let c = pr.chapter.min(s.chapters.len().saturating_sub(1));
-                        format!("▶ SEGUIR · EP.{}", s.chapters[c].number(c))
+                        tf!("▶ SEGUIR · EP.{}", "▶ CONTINUE · EP.{}", s.chapters[c].number(c))
                     }
-                    None => "▶ EMPEZAR A LEER".to_string(),
+                    None => i18n::tr("▶ EMPEZAR A LEER").to_string(),
                 };
                 skew_box(p, main_b.translate(Vec2::splat(6.0)), 16.0, INK, Stroke::NONE);
                 if skew_button(ui, main_b, &label, ORANGE, INK, dela(19.0), Id::new("f_read")).clicked() {

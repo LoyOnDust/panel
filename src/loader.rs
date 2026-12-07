@@ -1,4 +1,5 @@
 //! Carga de imágenes en segundo plano para que la ventana nunca se trabe.
+use crate::i18n;
 use crate::library::{self, Chapter};
 use crate::net;
 use eframe::egui::{self, Color32, ColorImage};
@@ -180,15 +181,15 @@ fn run(job: Job) -> Done {
         Job::AniSync { token, user } => Done::AniSync(net::ani_collection(&token, user)),
         Job::AniFind { key, title } => Done::AniFind { key, id: net::ani_search(&title).ok().flatten() },
         Job::AniSave { token, media, status, progress, score } => Done::Msg(
-            net::ani_save(&token, media, status.as_deref(), progress, score).map(|_| "AniList actualizado ✓".to_string()),
+            net::ani_save(&token, media, status.as_deref(), progress, score).map(|_| i18n::tr("AniList actualizado ✓").to_string()),
         ),
-        Job::AniFav { token, media } => Done::Msg(net::ani_toggle_fav(&token, media).map(|_| "Favorito en AniList ✓".to_string())),
+        Job::AniFav { token, media } => Done::Msg(net::ani_toggle_fav(&token, media).map(|_| i18n::tr("Favorito en AniList ✓").to_string())),
         Job::AniGenres { ids } => Done::AniGenres(net::ani_genres(&ids)),
         Job::Details { key, ani, url, title } => Done::Details { result: net::details_for(ani, url.as_deref(), &title), key },
         Job::WcRow { name, query } => Done::WcRow { name, result: net::wc_browse(&query, 0) },
         Job::Trending => Done::Trending(net::popular()),
         Job::WcAniId { url } => Done::AniFind { id: net::wc_anilist_id(&url).ok().flatten(), key: url },
-        Job::ImportAniList { .. } | Job::ImportSaved { .. } => Done::Msg(Err("importación".into())),
+        Job::ImportAniList { .. } | Job::ImportSaved { .. } => Done::Msg(Err(i18n::tr("importación").into())),
         Job::RepoFetch { loc } => Done::Repo { result: crate::sources::fetch_repo(&loc), loc },
         Job::SrcInstall { loc, entry } => Done::SrcInstalled(crate::sources::install(&loc, &entry)),
         Job::Pages { chapter, token } => Done::Pages { token, result: library::list_pages(&chapter) },

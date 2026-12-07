@@ -4,6 +4,7 @@
 //! Cada persona crea su propia "app" gratis en developer.spotify.com (Spotify lo exige desde 2026:
 //! la cuenta tiene que ser Premium) y pega el Client ID en F3 › Música › Spotify. El permiso se pide
 //! con PKCE (sin secreto) y vuelve a http://127.0.0.1:8898/callback.
+use crate::i18n::{self, tf};
 use crate::music::{SavedList, Track};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -215,7 +216,7 @@ pub fn auth_url(client_id: &str, challenge: &str, state: &str) -> String {
 
 /// Espera a que Spotify vuelva con el código (5 minutos como mucho).
 fn wait_code(state: &str) -> Result<String, String> {
-    let listener = TcpListener::bind("127.0.0.1:8898").map_err(|e| format!("no pude abrir el puerto 8898: {e}"))?;
+    let listener = TcpListener::bind("127.0.0.1:8898").map_err(|e| tf!("no pude abrir el puerto 8898: {e}", "couldn't open port 8898: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(300) {
@@ -230,19 +231,19 @@ fn wait_code(state: &str) -> Result<String, String> {
                 let q = |k: &str| path.split(['?', '&']).find_map(|kv| kv.strip_prefix(&format!("{k}="))).map(String::from);
                 let page = |body: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><html><body style=\"font-family:sans-serif;background:#f4f4f4;color:#111;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\">{body}</body></html>");
                 if !path.starts_with("/callback") {
-                    let _ = s.write_all(page("<p>Esperando a Spotify…</p>").as_bytes());
+                    let _ = s.write_all(page(i18n::tr("<p>Esperando a Spotify…</p>")).as_bytes());
                     continue;
                 }
                 if let Some(e) = q("error") {
-                    let _ = s.write_all(page("<h1>Spotify no dio el permiso. Podés cerrar esta pestaña.</h1>").as_bytes());
-                    return Err(format!("Spotify no dio el permiso ({e})"));
+                    let _ = s.write_all(page(i18n::tr("<h1>Spotify no dio el permiso. Podés cerrar esta pestaña.</h1>")).as_bytes());
+                    return Err(tf!("Spotify no dio el permiso ({e})", "Spotify didn't give permission ({e})"));
                 }
                 if q("state").as_deref() != Some(state) {
-                    let _ = s.write_all(page("<h1>Algo no coincide. Probá de nuevo desde Panel.</h1>").as_bytes());
+                    let _ = s.write_all(page(i18n::tr("<h1>Algo no coincide. Probá de nuevo desde Panel.</h1>")).as_bytes());
                     continue;
                 }
                 if let Some(code) = q("code") {
-                    let _ = s.write_all(page("<h1>Listo. Ya podés volver a Panel.</h1>").as_bytes());
+                    let _ = s.write_all(page(i18n::tr("<h1>Listo. Ya podés volver a Panel.</h1>")).as_bytes());
                     return Ok(code);
                 }
             }
@@ -250,20 +251,20 @@ fn wait_code(state: &str) -> Result<String, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("pasaron 5 minutos sin autorizar".into())
+    Err(i18n::tr("pasaron 5 minutos sin autorizar").into())
 }
 
 fn token_req(form: &[(&str, &str)]) -> Result<Value, String> {
     let r = crate::net::agent().post("https://accounts.spotify.com/api/token").header("Content-Type", "application/x-www-form-urlencoded").send_form(form.iter().copied());
     match r {
         Ok(mut resp) => resp.body_mut().read_json::<Value>().map_err(|e| e.to_string()),
-        Err(ureq::Error::StatusCode(400)) => Err("Spotify rechazó el permiso: revisá el Client ID y que la dirección de retorno sea exactamente http://127.0.0.1:8898/callback".into()),
+        Err(ureq::Error::StatusCode(400)) => Err(i18n::tr("Spotify rechazó el permiso: revisá el Client ID y que la dirección de retorno sea exactamente http://127.0.0.1:8898/callback").into()),
         Err(e) => Err(e.to_string()),
     }
 }
 
 fn apply_token(a: &mut Auth, v: &Value) -> Result<(), String> {
-    a.access = v["access_token"].as_str().ok_or("Spotify no mandó el permiso")?.to_string();
+    a.access = v["access_token"].as_str().ok_or(i18n::tr("Spotify no mandó el permiso"))?.to_string();
     if let Some(r) = v["refresh_token"].as_str() {
         a.refresh = r.to_string();
     }
@@ -305,8 +306,8 @@ fn call(a: &mut Auth, method: &str, path: &str, body: Option<Value>) -> Result<O
         }
         Err(ureq::Error::StatusCode(401)) => Err(Fail::Auth),
         Err(ureq::Error::StatusCode(404)) => Err(Fail::NoDevice),
-        Err(ureq::Error::StatusCode(403)) => Err(Fail::Other("Spotify no lo permite (¿tu cuenta es Premium y está en la lista de usuarios de tu app?)".into())),
-        Err(ureq::Error::StatusCode(429)) => Err(Fail::Other("Spotify pidió esperar un poco".into())),
+        Err(ureq::Error::StatusCode(403)) => Err(Fail::Other(i18n::tr("Spotify no lo permite (¿tu cuenta es Premium y está en la lista de usuarios de tu app?)").into())),
+        Err(ureq::Error::StatusCode(429)) => Err(Fail::Other(i18n::tr("Spotify pidió esperar un poco").into())),
         Err(e) => Err(Fail::Other(e.to_string())),
     }
 }
@@ -372,7 +373,7 @@ fn worker(rx: Receiver<Cmd>, st: Arc<Mutex<SpState>>, ctx: eframe::egui::Context
                 Cmd::Login(cid) => {
                     set(&|s| {
                         s.connecting = true;
-                        s.msg = "Autorizá Panel en el navegador que se abrió…".into();
+                        s.msg = i18n::tr("Autorizá Panel en el navegador que se abrió…").into();
                     });
                     let verifier = rand_str(64);
                     let state = rand_str(16);
@@ -414,7 +415,7 @@ fn worker(rx: Receiver<Cmd>, st: Arc<Mutex<SpState>>, ctx: eframe::egui::Context
                         }
                         Err(_) => set(&|s| {
                             s.connected = false;
-                            s.msg = "El permiso de Spotify venció: tocá CONECTAR otra vez en F3 › Música › Spotify".into();
+                            s.msg = i18n::tr("El permiso de Spotify venció: tocá CONECTAR otra vez en F3 › Música › Spotify").into();
                         }),
                     }
                 }
@@ -454,7 +455,7 @@ fn worker(rx: Receiver<Cmd>, st: Arc<Mutex<SpState>>, ctx: eframe::egui::Context
                                     let list: Vec<Track> = v.as_ref().and_then(|v| v["tracks"]["items"].as_array()).map(|a| a.iter().filter_map(track_of).collect()).unwrap_or_default();
                                     set(&|s| {
                                         s.searching = false;
-                                        s.msg = if list.is_empty() { "Nada encontrado en Spotify".into() } else { String::new() };
+                                        s.msg = if list.is_empty() { i18n::tr("Nada encontrado en Spotify").into() } else { String::new() };
                                         s.results = list.clone();
                                     });
                                     Ok(())
@@ -509,12 +510,12 @@ fn worker(rx: Receiver<Cmd>, st: Arc<Mutex<SpState>>, ctx: eframe::egui::Context
                             std::thread::sleep(Duration::from_millis(350));
                             poll = true;
                         }
-                        Err(Fail::NoDevice) => set(&|s| s.msg = "No hay un Spotify abierto: abrilo en la compu o el celular y probá de nuevo".into()),
+                        Err(Fail::NoDevice) => set(&|s| s.msg = i18n::tr("No hay un Spotify abierto: abrilo en la compu o el celular y probá de nuevo").into()),
                         Err(Fail::Auth) => set(&|s| {
                             s.connected = false;
-                            s.msg = "El permiso de Spotify venció: tocá CONECTAR otra vez en F3 › Música › Spotify".into();
+                            s.msg = i18n::tr("El permiso de Spotify venció: tocá CONECTAR otra vez en F3 › Música › Spotify").into();
                         }),
-                        Err(Fail::Other(e)) => set(&|s| s.msg = format!("Spotify: {e}")),
+                        Err(Fail::Other(e)) => set(&|s| s.msg = tf!("Spotify: {e}", "Spotify: {e}")),
                     }
                 }
             }

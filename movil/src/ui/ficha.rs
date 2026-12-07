@@ -1,4 +1,5 @@
 //! Ficha de un manga: portada, título, datos, sinopsis, capítulos y AGREGAR / SEGUIR.
+use crate::i18n::{self, tf};
 use super::*;
 use crate::app::App;
 use crate::store;
@@ -51,7 +52,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             }
             if n_ch > 0 {
                 filled_num(&p, Pos2::new(cr.right() + 22.0, y), Align2::LEFT_TOP, &n_ch.to_string(), 46.0, si.map(|i| app.store.series[i].done as f32 / n_ch as f32).unwrap_or(0.0), true);
-                p.text(Pos2::new(cr.right() + 24.0, y + 56.0), Align2::LEFT_TOP, "CAPÍTULOS", body(11.0), WHITE);
+                p.text(Pos2::new(cr.right() + 24.0, y + 56.0), Align2::LEFT_TOP, i18n::tr("CAPÍTULOS"), body(11.0), WHITE);
             }
             // franja del título
             let mut y = cr.bottom() + 26.0;
@@ -104,14 +105,14 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     let s = &app.store.series[i];
                     let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
                     let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_default();
-                    (if s.done == 0 && s.page == 0 { "▶ EMPEZAR".to_string() } else { format!("▶ SEGUIR EP.{num}") }, ch)
+                    (if s.done == 0 && s.page == 0 { i18n::tr("▶ EMPEZAR").to_string() } else { tf!("▶ SEGUIR EP.{num}", "▶ CONTINUE EP.{num}") }, ch)
                 }
-                None => ("▶ LEER".to_string(), 0),
+                None => (i18n::tr("▶ LEER").to_string(), 0),
             };
             if skew_button(ui, b1, &go_lab, ORANGE, INK, dela(14.0), Id::new("f_go")).clicked() && n_ch > 0 {
                 open = Some(go_ch);
             }
-            let (lab2, fill2) = if si.is_some() { ("✓ EN TU LISTA", INK) } else { ("+ AGREGAR", WHITE) };
+            let (lab2, fill2) = if si.is_some() { (i18n::tr("✓ EN TU LISTA"), INK) } else { (i18n::tr("+ AGREGAR"), WHITE) };
             if skew_button(ui, b2, lab2, fill2, if si.is_some() { WHITE } else { INK }, dela(13.0), Id::new("f_add")).clicked() {
                 toggle_add = true;
             }
@@ -119,16 +120,17 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             // estado en AniList (como en la compu): estado, nota y progreso
             if let Some(i) = si {
                 let p = ui.painter().clone();
-                section(&p, Pos2::new(area.left() + 16.0, y), "ESTADO EN ANILIST", false);
+                section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("ESTADO EN ANILIST"), false);
                 y += 40.0;
                 if app.store.anilist_token.is_empty() {
-                    let (h, _) = paragraph(&p, Pos2::new(area.left() + 22.0, y), "Conectá AniList en Ajustes para marcar el estado, la nota y el progreso.", 13.0, w - 44.0, 60.0);
+                    let (h, _) = paragraph(&p, Pos2::new(area.left() + 22.0, y), i18n::tr("Conectá AniList en Ajustes para marcar el estado, la nota y el progreso."), 13.0, w - 44.0, 60.0);
                     y += h + 18.0;
                 } else {
                     let cur = app.store.ani_of(i).cloned().unwrap_or_default();
                     let bw = (w - 44.0 - 10.0) / 2.0;
                     let mut set: Option<(Option<String>, Option<i64>, Option<i64>)> = None;
                     for (k, (name, code, col)) in crate::store::ESTADOS.iter().enumerate() {
+                        let name = crate::i18n::tr(name);
                         let on = cur.status == *code;
                         let br = Rect::from_min_size(Pos2::new(area.left() + 22.0 + (k % 2) as f32 * (bw + 10.0), y + (k / 2) as f32 * 42.0), Vec2::new(bw, 34.0));
                         let label = if on { format!("✓ {name}") } else { name.to_string() };
@@ -139,10 +141,12 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     y += 3.0 * 42.0 + 10.0;
                     // nota: 10 cuadraditos
                     let p = ui.painter().clone();
-                    p.text(Pos2::new(area.left() + 22.0, y + 12.0), Align2::LEFT_CENTER, "TU NOTA", dela(13.0), INK);
-                    let sw = ((w - 44.0 - 110.0 - 50.0) / 10.0).min(24.0);
+                    let lr = p.text(Pos2::new(area.left() + 22.0, y + 12.0), Align2::LEFT_CENTER, i18n::tr("TU NOTA"), dela(13.0), INK);
+                    // los cuadraditos arrancan después del texto (en inglés es más largo)
+                    let sx = (lr.right() + 12.0).max(area.left() + 112.0);
+                    let sw = ((area.left() + w - 72.0 - sx) / 10.0).min(24.0);
                     for k in 0..10 {
-                        let br = Rect::from_min_size(Pos2::new(area.left() + 112.0 + k as f32 * sw, y), Vec2::new(sw - 4.0, 24.0));
+                        let br = Rect::from_min_size(Pos2::new(sx + k as f32 * sw, y), Vec2::new(sw - 4.0, 24.0));
                         let resp = ui.interact(br.expand(2.0), Id::new(("f_sc", k)), egui::Sense::click());
                         skew_box(&p, br, 4.0, if (k as i64) < cur.score { Color32::from_rgb(0xff, 0xe6, 0x00) } else { WHITE }, Stroke::new(2.0, INK));
                         if resp.clicked() {
@@ -152,7 +156,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     p.text(Pos2::new(area.right() - 22.0, y + 12.0), Align2::RIGHT_CENTER, format!("{}/10", cur.score), dela(14.0), INK);
                     y += 40.0;
                     // progreso
-                    p.text(Pos2::new(area.left() + 22.0, y + 20.0), Align2::LEFT_CENTER, "PROGRESO", dela(13.0), INK);
+                    p.text(Pos2::new(area.left() + 22.0, y + 20.0), Align2::LEFT_CENTER, i18n::tr("PROGRESO"), dela(13.0), INK);
                     let mb = Rect::from_min_size(Pos2::new(area.left() + 130.0, y), Vec2::splat(40.0));
                     let pb = Rect::from_min_size(Pos2::new(area.right() - 62.0, y), Vec2::splat(40.0));
                     if skew_button(ui, mb, "−", WHITE, INK, dela(18.0), Id::new("f_pm")).clicked() && cur.progress > 0 {
@@ -172,7 +176,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             let p = ui.painter().clone();
             match &det {
                 Some(Ok(d)) if !d.synopsis.trim().is_empty() => {
-                    section(&p, Pos2::new(area.left() + 16.0, y), "SINOPSIS", true);
+                    section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("SINOPSIS"), true);
                     y += 40.0;
                     let (h, cut) = paragraph(&p, Pos2::new(area.left() + 22.0, y), d.synopsis.trim(), 14.0, w - 44.0, if more { 4000.0 } else { 110.0 });
                     y += h + 6.0;
@@ -181,12 +185,12 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                         if ui.interact(mr, Id::new("f_more"), egui::Sense::click()).clicked() {
                             more = !more;
                         }
-                        p.text(mr.left_center(), Align2::LEFT_CENTER, if more { "▴ menos" } else { "▾ leer todo" }, dela(12.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
+                        p.text(mr.left_center(), Align2::LEFT_CENTER, if more { i18n::tr("▴ menos") } else { i18n::tr("▾ leer todo") }, dela(12.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
                         y += 36.0;
                     }
                 }
                 None => {
-                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, "trayendo la ficha…", body(13.0), INK);
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, i18n::tr("trayendo la ficha…"), body(13.0), INK);
                     y += 30.0;
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
                 }
@@ -194,16 +198,16 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             }
             // capítulos
             y += 10.0;
-            section(&p, Pos2::new(area.left() + 16.0, y), "CAPÍTULOS", false);
+            section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("CAPÍTULOS"), false);
             y += 42.0;
             match &chapters {
                 None => {
                     let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
-                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, format!("trayendo capítulos{dots}"), body(13.0), INK);
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, tf!("trayendo capítulos{dots}", "getting chapters{dots}"), body(13.0), INK);
                     ui.ctx().request_repaint();
                 }
                 Some(Err(e)) => {
-                    paragraph(&p, Pos2::new(area.left() + 22.0, y), &format!("No se pudieron traer: {e}"), 13.0, w - 44.0, 80.0);
+                    paragraph(&p, Pos2::new(area.left() + 22.0, y), &tf!("No se pudieron traer: {e}", "Couldn't get them: {e}"), 13.0, w - 44.0, 80.0);
                 }
                 Some(Ok(v)) => {
                     let (done, cur) = si.map(|i| (app.store.series[i].done, app.store.series[i].chapter)).unwrap_or((0, usize::MAX));
@@ -228,7 +232,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                         }
                         p.text(Pos2::new(rr.left() + 108.0, rr.center().y - 7.0), Align2::LEFT_CENTER, sub, body(12.0), INK);
                         let saved = crate::offline::is_saved(&c.url);
-                        let sub2 = if is_cur { "acá quedaste" } else if read { "leído" } else if saved { "guardado · sin internet" } else { c.date.as_str() };
+                        let sub2 = if is_cur { i18n::tr("acá quedaste") } else if read { i18n::tr("leído") } else if saved { i18n::tr("guardado · sin internet") } else { c.date.as_str() };
                         p.text(Pos2::new(rr.left() + 108.0, rr.center().y + 10.0), Align2::LEFT_CENTER, sub2, body(11.0), alpha(INK, 0.7));
                         if saved && !read {
                             p.text(Pos2::new(rr.right() - 22.0, rr.center().y), Align2::RIGHT_CENTER, "⤓", dela(16.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
@@ -254,10 +258,10 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
     if toggle_add {
         if si.is_some() {
             app.remove_series(url);
-            app.toast("Quitado de tu lista", t);
+            app.toast(i18n::tr("Quitado de tu lista"), t);
         } else {
             app.add_series(url);
-            app.toast("Agregado a tu lista ✓", t);
+            app.toast(i18n::tr("Agregado a tu lista ✓"), t);
         }
     }
     if let Some(k) = open {

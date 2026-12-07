@@ -1,5 +1,6 @@
 //! Música de YouTube / YouTube Music con yt-dlp (buscar, playlists) y rodio (sonido).
 //! El audio se baja a %APPDATA%\Panel\musica y se reproduce desde ahí; el siguiente tema se baja antes.
+use crate::i18n::{self, tf};
 use eframe::egui;
 use rodio::{ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Sample, SampleRate, Source};
 use serde_json::Value;
@@ -143,7 +144,7 @@ fn ytdlp(args: &[&str], browser: &str) -> Result<String, String> {
                 Err(e2) => {
                     let _ = std::fs::remove_file(fresh_path());
                     Err(if session_expired(&e2) {
-                        "Tu sesión de YouTube venció: abrí YouTube en el navegador, fijate que estés con tu cuenta, cerralo un momento y probá de nuevo.".to_string()
+                        i18n::tr("Tu sesión de YouTube venció: abrí YouTube en el navegador, fijate que estés con tu cuenta, cerralo un momento y probá de nuevo.").to_string()
                     } else if e2.starts_with("No pude leer la sesión") {
                         e2
                     } else {
@@ -153,9 +154,9 @@ fn ytdlp(args: &[&str], browser: &str) -> Result<String, String> {
             }
         }
         Err(e) if session_expired(&e) => Err(if browser.is_empty() {
-            "YouTube pide tu sesión: elegí tu navegador en F3 › Música.".to_string()
+            i18n::tr("YouTube pide tu sesión: elegí tu navegador en F3 › Música.").to_string()
         } else {
-            "YouTube no aceptó la sesión del navegador: entrá a YouTube con tu cuenta en ese navegador, cerralo un momento y probá de nuevo.".to_string()
+            i18n::tr("YouTube no aceptó la sesión del navegador: entrá a YouTube con tu cuenta en ese navegador, cerralo un momento y probá de nuevo.").to_string()
         }),
         r => r,
     }
@@ -192,22 +193,22 @@ fn ytdlp_once(args: &[&str], browser: &str, fresh: bool) -> Result<String, Strin
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // sin ventana negra
     }
-    let out = c.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "falta yt-dlp: descargalo en F3 › Cuentas".to_string() } else { e.to_string() })?;
+    let out = c.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { i18n::tr("falta yt-dlp: descargalo en F3 › Cuentas").to_string() } else { e.to_string() })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.lines().last().unwrap_or("yt-dlp falló"));
+        let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.lines().last().unwrap_or(i18n::tr("yt-dlp falló")));
         if line.contains("Sign in to confirm you") || line.contains("401") || line.contains("Unauthorized") {
             return Err(line.trim().chars().take(200).collect());
         }
         if line.contains("Requested format is not available") || line.contains("Sign in to confirm") {
             return Err(if deno_path().exists() {
-                "YouTube no dio audio para este tema. Probá ACTUALIZAR en F3 › Música.".into()
+                i18n::tr("YouTube no dio audio para este tema. Probá ACTUALIZAR en F3 › Música.").into()
             } else {
-                "YouTube pide un componente extra: tocá ACTUALIZAR en F3 › Música (baja Deno) y probá de nuevo.".into()
+                i18n::tr("YouTube pide un componente extra: tocá ACTUALIZAR en F3 › Música (baja Deno) y probá de nuevo.").into()
             });
         }
         if line.contains("cookie") && (line.contains("copy") || line.contains("database") || line.contains("locked")) {
-            return Err("No pude leer la sesión: cerrá el navegador un momento y probá de nuevo (es una sola vez).".into());
+            return Err(i18n::tr("No pude leer la sesión: cerrá el navegador un momento y probá de nuevo (es una sola vez).").into());
         }
         return Err(line.trim().chars().take(160).collect());
     }
@@ -287,7 +288,7 @@ fn download_audio(id: &str, browser: &str) -> Result<PathBuf, String> {
             }
         }
         if started.elapsed() > Duration::from_secs(180) {
-            return Err("la descarga tardó demasiado".into());
+            return Err(i18n::tr("la descarga tardó demasiado").into());
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -296,7 +297,7 @@ fn download_audio(id: &str, browser: &str) -> Result<PathBuf, String> {
     let tmpl = tmp.join("%(id)s.%(ext)s").to_string_lossy().to_string();
     let url = format!("https://music.youtube.com/watch?v={id}");
     let r = ytdlp(&["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[ext=mp3]/18/best[ext=mp4][acodec^=mp4a]", "--no-playlist", "--no-part", "-o", &tmpl, &url], browser).and_then(|_| {
-        let got = find_audio(&tmp, id).ok_or_else(|| "no se bajó el audio".to_string())?;
+        let got = find_audio(&tmp, id).ok_or_else(|| i18n::tr("no se bajó el audio").to_string())?;
         let dest = dir.join(got.file_name().unwrap_or_default());
         std::fs::rename(&got, &dest).or_else(|_| std::fs::copy(&got, &dest).map(|_| ())).map_err(|e| e.to_string())?;
         Ok(dest)
@@ -507,7 +508,7 @@ impl Music {
     pub fn search_local(&mut self, q: &str) {
         self.results = crate::music_local::search(&self.local, q);
         self.tab = 0;
-        self.msg = if self.results.is_empty() { "Nada con eso en tu música".into() } else { String::new() };
+        self.msg = if self.results.is_empty() { i18n::tr("Nada con eso en tu música").into() } else { String::new() };
     }
 
     /// Vuelve a leer las carpetas de música (en segundo plano).
@@ -544,7 +545,7 @@ impl Music {
 
     pub fn fetch_my_lists(&mut self, browser: &str) {
         if browser.is_empty() {
-            self.msg = "Elegí en F3 › Cuentas desde qué navegador tomar tu sesión de YouTube".into();
+            self.msg = i18n::tr("Elegí en F3 › Cuentas desde qué navegador tomar tu sesión de YouTube").into();
             return;
         }
         self.searching = true;
@@ -558,7 +559,7 @@ impl Music {
         // un archivo de tu compu no se baja: está listo (si sigue existiendo)
         if let Some(p) = id.strip_prefix("file:") {
             let path = PathBuf::from(p);
-            let r = if path.exists() { Ok(path) } else { Err("el archivo ya no está en esa carpeta".to_string()) };
+            let r = if path.exists() { Ok(path) } else { Err(i18n::tr("el archivo ya no está en esa carpeta").to_string()) };
             let _ = self.ev_tx.send(Ev::Ready { id, path: r });
             self.ctx.request_repaint();
             return;
@@ -771,7 +772,7 @@ impl Music {
                     self.searching = false;
                     match r {
                         Ok(v) => {
-                            self.msg = if v.is_empty() { "Nada encontrado".into() } else { String::new() };
+                            self.msg = if v.is_empty() { i18n::tr("Nada encontrado").into() } else { String::new() };
                             self.results = v;
                         }
                         Err(e) => self.msg = e,
@@ -782,11 +783,11 @@ impl Music {
                     match tracks {
                         Ok(v) if !v.is_empty() => {
                             self.msg.clear();
-                            toasts.push(format!("♪ {name} · {} temas", v.len()));
+                            toasts.push(tf!("♪ {name} · {} temas", "♪ {name} · {} tracks", v.len()));
                             self.play_from(v, 0, browser);
                             self.tab = 1;
                         }
-                        Ok(_) => self.msg = "La playlist está vacía".into(),
+                        Ok(_) => self.msg = i18n::tr("La playlist está vacía").into(),
                         Err(e) => self.msg = e,
                     }
                 }
@@ -819,14 +820,14 @@ impl Music {
                             }
                         }
                         Ok(_) => {}
-                        Err(e) if cur.as_deref() == Some(id.as_str()) => toasts.push(format!("No pude reproducir: {e}")),
+                        Err(e) if cur.as_deref() == Some(id.as_str()) => toasts.push(tf!("No pude reproducir: {e}", "Couldn't play: {e}")),
                         Err(_) => {}
                     }
                 }
                 Ev::LocalProgress(n) => self.local_scan = Some(n),
                 Ev::Local(v) => {
                     self.local_scan = None;
-                    toasts.push(format!("♪ Tu música · {} temas", v.len()));
+                    toasts.push(tf!("♪ Tu música · {} temas", "♪ Your music · {} tracks", v.len()));
                     self.local = v;
                 }
                 Ev::YtDlp(r) => {
@@ -857,7 +858,7 @@ impl Music {
             let url = if cfg!(windows) { "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" } else { "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" };
             let r = crate::net::get_bytes(url).and_then(|b| {
                 if b.len() < 1_000_000 {
-                    return Err("la descarga vino incompleta".into());
+                    return Err(i18n::tr("la descarga vino incompleta").into());
                 }
                 let p = data_dir().join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
                 let _ = std::fs::create_dir_all(data_dir());
@@ -891,9 +892,9 @@ impl Music {
 
 fn with_deno(v: &str) -> String {
     if deno_path().exists() {
-        format!("{v} · Deno ✓")
+        tf!("{v} · Deno ✓", "{v} · Deno ✓")
     } else {
-        format!("{v} · falta Deno: tocá ACTUALIZAR")
+        tf!("{v} · falta Deno: tocá ACTUALIZAR", "{v} · Deno missing: tap UPDATE")
     }
 }
 

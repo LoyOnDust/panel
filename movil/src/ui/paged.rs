@@ -1,6 +1,7 @@
 //! Lector en modo páginas: una hoja por pantalla. Se pasa deslizando de costado (como manga, de
 //! derecha a izquierda, o como cómic), con la hoja dándose vuelta si la animación está en HOJA.
 //! Pellizco y doble toque para el zoom; con zoom, el dedo mueve la hoja.
+use crate::i18n;
 use super::*;
 use crate::app::{App, Flip, Page, Tex};
 
@@ -201,7 +202,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
                 p.rect_filled(pr, 0.0, Color32::from_gray(34));
                 let failed = matches!(app.tex.get(&pages[k].key), Some(Tex::Failed));
                 p.text(pr.center(), Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
-                p.text(pr.center() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { "no cargó · tocá dos veces para reintentar" } else { "cargando…" }, body(12.0), alpha(WHITE, 0.5));
+                p.text(pr.center() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { i18n::tr("no cargó · tocá dos veces para reintentar") } else { i18n::tr("cargando…") }, body(12.0), alpha(WHITE, 0.5));
                 if failed && double {
                     app.tex.remove(&pages[k].key);
                 }
@@ -356,9 +357,9 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let cw = sh.width() - 36.0;
     let mut changed = false;
 
-    p.text(Pos2::new(x0, sh.top() + 18.0), Align2::LEFT_TOP, "SENTIDO", dela(13.0), INK);
+    p.text(Pos2::new(x0, sh.top() + 18.0), Align2::LEFT_TOP, i18n::tr("SENTIDO"), dela(13.0), INK);
     let half = (cw - 12.0) / 2.0;
-    for (k, (val, lab)) in [(true, "← MANGA"), (false, "CÓMIC →")].into_iter().enumerate() {
+    for (k, (val, lab)) in [(true, crate::i18n::tr("← MANGA")), (false, crate::i18n::tr("CÓMIC →"))].into_iter().enumerate() {
         let b = Rect::from_min_size(Pos2::new(x0 + k as f32 * (half + 12.0), sh.top() + 42.0), Vec2::new(half, 46.0));
         let on = app.store.rtl == val;
         if skew_button(ui, b, lab, if on { ORANGE } else { WHITE }, INK, dela(14.0), Id::new(("dir_opt", k))).clicked() {
@@ -367,21 +368,21 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
         }
     }
 
-    p.text(Pos2::new(x0, sh.top() + 106.0), Align2::LEFT_TOP, "AL PASAR DE HOJA", dela(13.0), INK);
+    p.text(Pos2::new(x0, sh.top() + 106.0), Align2::LEFT_TOP, i18n::tr("AL PASAR DE HOJA"), dela(13.0), INK);
     let third = (cw - 20.0) / 3.0;
     // mismo orden que en Ajustes
     for (k, a) in [0usize, 1, 2].into_iter().enumerate() {
         let b = Rect::from_min_size(Pos2::new(x0 + k as f32 * (third + 10.0), sh.top() + 130.0), Vec2::new(third, 42.0));
         let on = app.store.page_anim as usize == a;
-        if skew_button(ui, b, crate::theme::ANIM_NAMES[a], if on { ORANGE } else { WHITE }, INK, dela(12.0), Id::new(("dir_anim", k))).clicked() {
+        if skew_button(ui, b, crate::i18n::tr(crate::theme::ANIM_NAMES[a]), if on { ORANGE } else { WHITE }, INK, dela(12.0), Id::new(("dir_anim", k))).clicked() {
             app.store.page_anim = a as u8;
             changed = true;
         }
     }
 
     let done = Rect::from_min_size(Pos2::new(x0, sh.top() + 188.0), Vec2::new(cw, 44.0));
-    let close = skew_button(ui, done, "LISTO", INK, WHITE, dela(14.0), Id::new("dir_done")).clicked() || (outside.clicked() && !inner.hovered());
-    p.text(Pos2::new(sh.right() - 18.0, sh.top() + 18.0), Align2::RIGHT_TOP, "también en Ajustes", body(11.0), alpha(INK, 0.55));
+    let close = skew_button(ui, done, i18n::tr("LISTO"), INK, WHITE, dela(14.0), Id::new("dir_done")).clicked() || (outside.clicked() && !inner.hovered());
+    p.text(Pos2::new(sh.right() - 18.0, sh.top() + 18.0), Align2::RIGHT_TOP, i18n::tr("también en Ajustes"), body(11.0), alpha(INK, 0.55));
     if changed || close {
         app.store.dir_asked = true;
         app.dirty = true;

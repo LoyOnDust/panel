@@ -1,4 +1,5 @@
 //! Reproductor C1 del menú (vivo) y panel de música en el menú de la derecha.
+use crate::i18n::{self, tf};
 use crate::music::{fmt_secs, Track};
 use crate::theme::*;
 use crate::App;
@@ -33,9 +34,9 @@ impl App {
         // título corriendo (como el LED de Enso)
         let clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(r.left() + 10.0, r.bottom() - 70.0), Pos2::new(r.right() - 10.0, r.bottom() - 46.0)));
         let msg = match (&cur, &self.music.loading) {
-            (Some(c), Some(_)) => format!("cargando · {}  ✦  ", c.title),
+            (Some(c), Some(_)) => tf!("cargando · {}  ✦  ", "loading · {}  ✦  ", c.title),
             (Some(c), None) => format!("{} — {}  ✦  ", c.title, c.channel),
-            (None, _) => "tocá acá para elegir música de YouTube ♪  ✦  ".into(),
+            (None, _) => i18n::tr("tocá acá para elegir música de YouTube ♪  ✦  ").into(),
         };
         let g = p.layout_no_wrap(msg.clone(), dela(14.0), WHITE);
         let w = g.size().x.max(1.0);
@@ -128,7 +129,7 @@ impl App {
     /// Panel de música en el menú de la derecha: buscar, cola y playlists.
     pub fn music_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, t: f64) {
         let b = self.browser();
-        text(p, r.left_top(), Align2::LEFT_TOP, "MÚSICA", dela(24.0), INK);
+        text(p, r.left_top(), Align2::LEFT_TOP, i18n::tr("MÚSICA"), dela(24.0), INK);
         let xb = Rect::from_min_size(Pos2::new(r.right() - 36.0, r.top() - 3.0), Vec2::splat(36.0));
         p.rect_filled(xb, 0.0, INK);
         p.text(xb.center(), Align2::CENTER_CENTER, "✕", body(15.0), WHITE);
@@ -138,7 +139,7 @@ impl App {
         }
         // de dónde: YouTube o tu música (lo que suena puede venir de cualquiera)
         let src = self.music_src();
-        let srcs = [("youtube", "YOUTUBE"), ("local", "TU MÚSICA"), ("spotify", "SPOTIFY")];
+        let srcs = [("youtube", "YOUTUBE"), ("local", i18n::tr("TU MÚSICA")), ("spotify", "SPOTIFY")];
         let sw = (r.width() - 8.0) / srcs.len() as f32;
         for (k, (id, name)) in srcs.iter().enumerate() {
             let on = src == *id;
@@ -156,9 +157,9 @@ impl App {
         skew_box(p, sb, 8.0, WHITE, Stroke::new(2.0, INK));
         p.text(sb.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "⌕", body(18.0), INK);
         let hint = match src {
-            "local" => "Buscar en tu música… (Enter)",
-            "spotify" => "Buscar en Spotify… (Enter)",
-            _ => "Buscar en YouTube Music… (Enter)",
+            "local" => i18n::tr("Buscar en tu música… (Enter)"),
+            "spotify" => i18n::tr("Buscar en Spotify… (Enter)"),
+            _ => i18n::tr("Buscar en YouTube Music… (Enter)"),
         };
         let te = egui::TextEdit::singleline(&mut self.music.query).hint_text(hint).frame(egui::Frame::NONE).font(body(15.0)).text_color(INK).id(Id::new("m_q"));
         let out = ui.put(sb.shrink2(Vec2::new(16.0, 8.0)).translate(Vec2::new(16.0, 0.0)), te);
@@ -168,7 +169,7 @@ impl App {
                 self.music.search_local(&q);
             } else if src == "spotify" {
                 if !self.music.sp.with(|s| s.connected) {
-                    self.music.msg = "Conectá Spotify en F3 › Música › SPOTIFY".into();
+                    self.music.msg = i18n::tr("Conectá Spotify en F3 › Música › SPOTIFY").into();
                 } else if !q.trim().is_empty() {
                     self.music.sp.search(q.trim());
                     self.music.tab = 0;
@@ -185,9 +186,9 @@ impl App {
             self.music.tab = 1;
         }
         let tabs: Vec<(usize, String)> = [
-            (0, format!("RESULTADOS {}", res_list.len())),
-            (1, if src == "spotify" { "SIGUE".to_string() } else { format!("COLA {}", queue_list.len()) }),
-            (2, if src == "local" { "ÁLBUMES".to_string() } else { "PLAYLISTS".to_string() }),
+            (0, tf!("RESULTADOS {}", "RESULTS {}", res_list.len())),
+            (1, if src == "spotify" { i18n::tr("SIGUE").to_string() } else { tf!("COLA {}", "QUEUE {}", queue_list.len()) }),
+            (2, if src == "local" { i18n::tr("ÁLBUMES").to_string() } else { "PLAYLISTS".to_string() }),
         ]
         .into_iter()
         .filter(|(k, _)| *k != 0 || show_res)
@@ -228,13 +229,13 @@ impl App {
         // cola: botón para vaciarla entera
         if self.music.tab == 1 && !self.music.queue.is_empty() && src != "spotify" {
             let cb = Rect::from_min_size(Pos2::new(r.right() - 150.0, y), Vec2::new(150.0, 28.0));
-            p.text(Pos2::new(r.left(), y + 14.0), Align2::LEFT_CENTER, if self.music.queue.len() == 1 { "1 tema".to_string() } else { format!("{} temas", self.music.queue.len()) }, body(13.0), INK);
-            if skew_button(ui, cb, "✕ VACIAR COLA", INK, WHITE, body(12.0), Id::new("m_clear")).clicked() {
+            p.text(Pos2::new(r.left(), y + 14.0), Align2::LEFT_CENTER, if self.music.queue.len() == 1 { i18n::tr("1 tema").to_string() } else { tf!("{} temas", "{} tracks", self.music.queue.len()) }, body(13.0), INK);
+            if skew_button(ui, cb, i18n::tr("✕ VACIAR COLA"), INK, WHITE, body(12.0), Id::new("m_clear")).clicked() {
                 self.music.stop();
                 self.music.queue.clear();
                 self.music.idx = None;
                 self.music.loading = None;
-                self.toast("Cola vacía");
+                self.toast(i18n::tr("Cola vacía"));
             }
             y += 38.0;
         }
@@ -245,15 +246,15 @@ impl App {
                 if items.is_empty() {
                     let sp_on = self.music.sp.with(|s| s.connected);
                     let hint = if src == "spotify" && !sp_on {
-                        "Spotify no está conectado: F3 › Música › SPOTIFY."
+                        i18n::tr("Spotify no está conectado: F3 › Música › SPOTIFY.")
                     } else if self.music.tab == 1 && src == "spotify" {
-                        "Lo que sigue en tu Spotify aparece acá."
+                        i18n::tr("Lo que sigue en tu Spotify aparece acá.")
                     } else if self.music.tab == 1 {
-                        "La cola está vacía."
+                        i18n::tr("La cola está vacía.")
                     } else if src == "local" {
-                        "Buscá por tema, artista o álbum."
+                        i18n::tr("Buscá por tema, artista o álbum.")
                     } else {
-                        "Buscá un tema, un artista o \"lofi para leer\"."
+                        i18n::tr("Buscá un tema, un artista o \"lofi para leer\".")
                     };
                     p.text(list_r.left_top(), Align2::LEFT_TOP, hint, body(13.0), INK);
                 }
@@ -312,7 +313,7 @@ impl App {
                     });
                 });
                 if let Some(it) = add {
-                    self.toast(format!("+ cola: {}", it.title));
+                    self.toast(tf!("+ cola: {}", "+ queue: {}", it.title));
                     if src == "spotify" {
                         self.music.sp.add_to_queue(&it.id);
                     } else {
@@ -391,22 +392,22 @@ impl App {
         let (on, lists, device) = self.music.sp.with(|s| (s.connected, s.playlists.clone(), s.device.clone()));
         let mut y = r.top();
         if !on {
-            let g = p.layout("Spotify no está conectado. Se configura una sola vez en F3 › Música › SPOTIFY (hace falta Premium).".to_string(), body(13.0), INK, r.width());
+            let g = p.layout(i18n::tr("Spotify no está conectado. Se configura una sola vez en F3 › Música › SPOTIFY (hace falta Premium).").to_string(), body(13.0), INK, r.width());
             let h = g.size().y;
             p.galley(Pos2::new(r.left(), y), g, INK);
             y += h + 12.0;
             let bb = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width().min(220.0), 34.0));
-            if skew_button(ui, bb, "CONFIGURAR SPOTIFY", ORANGE, INK, body(13.0), Id::new("m_sp_cfg")).clicked() {
+            if skew_button(ui, bb, i18n::tr("CONFIGURAR SPOTIFY"), ORANGE, INK, body(13.0), Id::new("m_sp_cfg")).clicked() {
                 self.music_set_tab = 2;
                 self.open_settings_tab(3);
             }
             return;
         }
-        let dev = if device.is_empty() { "Abrí Spotify en la compu o el celular: Panel lo maneja desde acá.".to_string() } else { format!("Suena en: {device}") };
+        let dev = if device.is_empty() { i18n::tr("Abrí Spotify en la compu o el celular: Panel lo maneja desde acá.").to_string() } else { tf!("Suena en: {device}", "Playing on: {device}") };
         p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, dev, body(12.0), INK);
         y += 22.0;
         let rb = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width(), 30.0));
-        if skew_button(ui, rb, "↻ TRAER MIS PLAYLISTS DE SPOTIFY", WHITE, INK, body(12.0), Id::new("m_sp_mine")).clicked() {
+        if skew_button(ui, rb, i18n::tr("↻ TRAER MIS PLAYLISTS DE SPOTIFY"), WHITE, INK, body(12.0), Id::new("m_sp_mine")).clicked() {
             self.music.sp.load_playlists();
         }
         y += 42.0;
@@ -442,24 +443,24 @@ impl App {
     fn local_lists_tab(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, b: &str) {
         let mut y = r.top();
         if let Some(n) = self.music.local_scan {
-            p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, format!("leyendo tu música… {n}"), body(12.0), INK);
+            p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, tf!("leyendo tu música… {n}", "reading your music… {n}"), body(12.0), INK);
             ui.ctx().request_repaint();
             y += 22.0;
         }
         if self.store.music_local_dirs.is_empty() {
-            let g = p.layout("Todavía no elegiste carpetas de música.\nTocá ELEGIR CARPETA y elegí dónde tenés tus mp3 (sirven también flac, m4a, ogg y wav).".to_string(), body(13.0), INK, r.width());
+            let g = p.layout(i18n::tr("Todavía no elegiste carpetas de música.\nTocá ELEGIR CARPETA y elegí dónde tenés tus mp3 (sirven también flac, m4a, ogg y wav).").to_string(), body(13.0), INK, r.width());
             let h = g.size().y;
             p.galley(Pos2::new(r.left(), y), g, INK);
             y += h + 12.0;
             let bb = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width().min(220.0), 34.0));
-            if skew_button(ui, bb, "ELEGIR CARPETA", ORANGE, INK, body(13.0), Id::new("m_loc_add")).clicked() {
+            if skew_button(ui, bb, i18n::tr("ELEGIR CARPETA"), ORANGE, INK, body(13.0), Id::new("m_loc_add")).clicked() {
                 self.add_music_dir();
             }
             return;
         }
         let rows = crate::music_local::lists(&self.music.local);
         if rows.is_empty() && self.music.local_scan.is_none() {
-            p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, "No encontré música en tus carpetas (F3 › Música).", body(13.0), INK);
+            p.text(Pos2::new(r.left(), y), Align2::LEFT_TOP, i18n::tr("No encontré música en tus carpetas (F3 › Música)."), body(13.0), INK);
             return;
         }
         let mut play: Option<(String, String)> = None;
@@ -489,7 +490,7 @@ impl App {
     }
 
     pub fn add_music_dir(&mut self) {
-        if let Some(d) = rfd::FileDialog::new().set_title("Carpeta con tu música").pick_folder() {
+        if let Some(d) = rfd::FileDialog::new().set_title(i18n::tr("Carpeta con tu música")).pick_folder() {
             if !self.store.music_local_dirs.contains(&d) {
                 self.store.music_local_dirs.push(d);
                 self.save_now();
@@ -504,10 +505,10 @@ impl App {
         // pegar link
         let lb = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width() - 104.0, 34.0));
         skew_box(p, lb, 6.0, WHITE, Stroke::new(2.0, INK));
-        let te = egui::TextEdit::singleline(&mut self.music.link).hint_text("pegá el link de una playlist").frame(egui::Frame::NONE).font(body(13.0)).text_color(INK).id(Id::new("m_link"));
+        let te = egui::TextEdit::singleline(&mut self.music.link).hint_text(i18n::tr("pegá el link de una playlist")).frame(egui::Frame::NONE).font(body(13.0)).text_color(INK).id(Id::new("m_link"));
         ui.put(lb.shrink2(Vec2::new(12.0, 7.0)), te);
         let gb = Rect::from_min_size(Pos2::new(r.right() - 96.0, y), Vec2::new(96.0, 34.0));
-        if skew_button(ui, gb, "GUARDAR", ORANGE, INK, body(12.0), Id::new("m_save")).clicked() {
+        if skew_button(ui, gb, i18n::tr("GUARDAR"), ORANGE, INK, body(12.0), Id::new("m_save")).clicked() {
             let url = self.music.link.trim().to_string();
             if url.contains("list=") || url.contains("playlist") || url.contains("browse/") {
                 let n = self.store.saved_lists.len() + 1;
@@ -515,20 +516,20 @@ impl App {
                 self.music.link.clear();
                 self.mark_dirty();
             } else {
-                self.music.msg = "Ese link no parece una playlist (tiene que tener “list=”)".into();
+                self.music.msg = i18n::tr("Ese link no parece una playlist (tiene que tener “list=”)").into();
             }
         }
         y += 48.0;
         let mut rows: Vec<(String, String, bool)> = self.store.saved_lists.iter().map(|l| (l.name.clone(), l.url.clone(), true)).collect();
         rows.extend(self.music.my_lists.iter().filter(|l| !self.store.saved_lists.iter().any(|s| s.url == l.url)).map(|l| (l.name.clone(), l.url.clone(), false)));
         if b.is_empty() {
-            let g = p.layout("Para ver TUS playlists de YouTube, elegí en F3 › Música desde qué navegador tomar la sesión.".to_string(), body(12.0), INK, r.width());
+            let g = p.layout(i18n::tr("Para ver TUS playlists de YouTube, elegí en F3 › Música desde qué navegador tomar la sesión.").to_string(), body(12.0), INK, r.width());
             let h = g.size().y;
             p.galley(Pos2::new(r.left(), y), g, INK);
             y += h + 10.0;
         } else {
             let rb = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width(), 30.0));
-            if skew_button(ui, rb, "↻ TRAER MIS PLAYLISTS DE YOUTUBE", WHITE, INK, body(12.0), Id::new("m_mine")).clicked() {
+            if skew_button(ui, rb, i18n::tr("↻ TRAER MIS PLAYLISTS DE YOUTUBE"), WHITE, INK, body(12.0), Id::new("m_mine")).clicked() {
                 self.music.fetch_my_lists(b);
             }
             y += 42.0;
@@ -559,7 +560,7 @@ impl App {
                     pp.line_segment([ob.center() - Vec2::new(0.0, 6.0), ob.center() + Vec2::new(0.0, 3.0)], Stroke::new(2.2, ac));
                     pp.add(egui::Shape::convex_polygon(vec![ob.center() + Vec2::new(-5.0, 1.0), ob.center() + Vec2::new(5.0, 1.0), ob.center() + Vec2::new(0.0, 6.0)], ac, Stroke::NONE));
                     if oresp.hovered() {
-                        pp.text(ob.left_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, if on { "se baja · clic para dejar" } else { "tener sin internet" }, body(11.0), fg);
+                        pp.text(ob.left_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, if on { i18n::tr("se baja · clic para dejar") } else { i18n::tr("tener sin internet") }, body(11.0), fg);
                     }
                     if oresp.clicked() {
                         off_toggle = Some(url.clone());
@@ -582,7 +583,7 @@ impl App {
         if let Some(u) = off_toggle {
             if let Some(i) = self.store.offline_lists.iter().position(|x| *x == u) {
                 self.store.offline_lists.remove(i);
-                self.toast("Playlist: ya no se guarda sin internet");
+                self.toast(i18n::tr("Playlist: ya no se guarda sin internet"));
             } else {
                 self.store.offline_lists.push(u.clone());
                 // la guardamos también en tus playlists, así no se pierde
@@ -591,7 +592,7 @@ impl App {
                         self.store.saved_lists.push(l.clone());
                     }
                 }
-                self.toast("Playlist: se va a bajar a G:\\Musica");
+                self.toast(i18n::tr("Playlist: se va a bajar a G:\\Musica"));
             }
             self.offline_sent = -100.0;
             self.mark_dirty();

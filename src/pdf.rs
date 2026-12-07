@@ -1,5 +1,6 @@
 //! PDF de mangas/cómics: cada página suele ser una imagen escaneada. Sacamos esa imagen tal cual
 //! (JPEG directo; si está comprimida con Flate, la armamos como PNG). Sin dependencias de C.
+use crate::i18n::{self, tf};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -7,15 +8,15 @@ use std::sync::{Arc, Mutex};
 static CACHE: Mutex<Option<(PathBuf, Arc<Document>)>> = Mutex::new(None);
 
 fn open(path: &Path) -> Result<Arc<Document>, String> {
-    let mut c = CACHE.lock().map_err(|_| "pdf ocupado")?;
+    let mut c = CACHE.lock().map_err(|_| i18n::tr("pdf ocupado"))?;
     if let Some((p, d)) = c.as_ref() {
         if p == path {
             return Ok(d.clone());
         }
     }
-    let doc = Arc::new(Document::load(path).map_err(|e| format!("no pude abrir el PDF: {e}"))?);
+    let doc = Arc::new(Document::load(path).map_err(|e| tf!("no pude abrir el PDF: {e}", "couldn't open the PDF: {e}"))?);
     if doc.is_encrypted() {
-        return Err("el PDF tiene contraseña".into());
+        return Err(i18n::tr("el PDF tiene contraseña").into());
     }
     *c = Some((path.to_path_buf(), doc.clone()));
     Ok(doc)
@@ -82,17 +83,17 @@ fn channels(doc: &Document, d: &Dictionary) -> Result<usize, String> {
             b"DeviceRGB" | b"CalRGB" => Ok(3),
             b"DeviceGray" | b"CalGray" => Ok(1),
             b"DeviceCMYK" => Ok(4),
-            other => Err(format!("espacio de color {}", String::from_utf8_lossy(other))),
+            other => Err(tf!("espacio de color {}", "color space {}", String::from_utf8_lossy(other))),
         },
         Some(Object::Array(a)) => match a.first().and_then(|o| o.as_name().ok()) {
             Some(b"ICCBased") => {
-                let st = a.get(1).and_then(|o| deref(doc, o)).and_then(|o| o.as_stream().ok()).ok_or("ICC raro")?;
+                let st = a.get(1).and_then(|o| deref(doc, o)).and_then(|o| o.as_stream().ok()).ok_or(i18n::tr("ICC raro"))?;
                 Ok(int(doc, &st.dict, b"N").max(1) as usize)
             }
             Some(b"CalRGB") => Ok(3),
             Some(b"CalGray") => Ok(1),
-            Some(other) => Err(format!("espacio de color {}", String::from_utf8_lossy(other))),
-            None => Err("espacio de color vacío".into()),
+            Some(other) => Err(tf!("espacio de color {}", "color space {}", String::from_utf8_lossy(other))),
+            None => Err(i18n::tr("espacio de color vacío").into()),
         },
         _ => Ok(1),
     }
@@ -102,7 +103,7 @@ fn channels(doc: &Document, d: &Dictionary) -> Result<usize, String> {
 pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
     let doc = open(path)?;
     let pages = doc.get_pages();
-    let pid = *pages.values().nth(index).ok_or("página fuera del PDF")?;
+    let pid = *pages.values().nth(index).ok_or(i18n::tr("página fuera del PDF"))?;
     let page = doc.get_dictionary(pid).map_err(|e| e.to_string())?;
     let mut ids = vec![];
     if let Some(r) = resources(&doc, page) {
@@ -113,7 +114,7 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
         .into_iter()
         .filter_map(|id| doc.get_object(id).ok().and_then(|o| o.as_stream().ok()).map(|s| (id, s)))
         .max_by_key(|(_, s)| int(&doc, &s.dict, b"Width") * int(&doc, &s.dict, b"Height"))
-        .ok_or("esta página no tiene imagen (¿es un PDF de texto?)")?;
+        .ok_or(i18n::tr("esta página no tiene imagen (¿es un PDF de texto?)"))?;
     let st = best.1;
     let f = filters(&doc, &st.dict);
     let last = f.last().map(|s| s.as_str()).unwrap_or("");
@@ -125,8 +126,8 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
             s2.dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
             return s2.decompressed_content().map_err(|e| e.to_string());
         }
-        "JPXDecode" => return Err("JPEG 2000 todavía no".into()),
-        "JBIG2Decode" | "CCITTFaxDecode" => return Err("este PDF usa compresión de fax (blanco y negro) que todavía no leo".into()),
+        "JPXDecode" => return Err(i18n::tr("JPEG 2000 todavía no").into()),
+        "JBIG2Decode" | "CCITTFaxDecode" => return Err(i18n::tr("este PDF usa compresión de fax (blanco y negro) que todavía no leo").into()),
         _ => {}
     }
     let w = int(&doc, &st.dict, b"Width") as u32;
@@ -146,7 +147,7 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
     let row_bytes = (w as usize * ch * bpc).div_ceil(8);
     let mut rgb = image::RgbImage::new(w, h);
     for y in 0..h as usize {
-        let row = data.get(y * row_bytes..(y + 1) * row_bytes).ok_or("imagen cortada")?;
+        let row = data.get(y * row_bytes..(y + 1) * row_bytes).ok_or(i18n::tr("imagen cortada"))?;
         for x in 0..w as usize {
             let sample = |c: usize| -> u8 {
                 let i = x * ch + c;
