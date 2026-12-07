@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>EP.01 — 「始まり」 · el lector de mangas que se siente como el opening de tu anime favorito</b><br>
+  <b>EP.01 — 「始まり」 · un lector de mangas con un diseño fresco, lejos de las apps de siempre</b><br>
   <sub>Windows + Android · gratis · sin publicidad · sin cuentas raras</sub>
 </p>
 
