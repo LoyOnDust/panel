@@ -65,8 +65,8 @@ Las fuentes viven en un repositorio aparte: **[panel-fuentes](https://github.com
 
 **¿Querés sumar un sitio nuevo?**
 
-- **Si alguien ya armó un repositorio de fuentes para Panel:** copiá su dirección de GitHub y pegala en *Ajustes › Fuentes › Otro repositorio*. Te va a mostrar las fuentes que trae, y las instalás con un clic.
-- **Si querés armar la tuya:** copiá `mangadex.json` (si el sitio tiene API) o `weebcentral.json` (si es una página web común), cambiá las direcciones y las reglas, y probala. En el [README de panel-fuentes](https://github.com/LoyOnDust/panel-fuentes#escribir-una-fuente) está explicado cada campo. Si anda bien, mandá un *pull request* y la sumamos para todos.
+- **Si alguien ya armó un repositorio de fuentes para Panel:** copiá su dirección de GitHub y pegala en *Ajustes (F3) › Fuentes › Repositorios* (en el teléfono: *Ajustes › Otro repositorio*). Te va a mostrar las fuentes que trae, y las instalás con un clic.
+- **Si querés armar la tuya:** copiá `mangadex.json` (si el sitio tiene API) o `weebcentral.json` (si es una página web común), cambiá las direcciones y las reglas, y probala. En el [README de panel-fuentes](https://github.com/LoyOnDust/panel-fuentes#2-armar-tu-propio-repositorio-paso-a-paso) está todo paso a paso: cómo armar tu repositorio, cómo escribir una fuente y cómo compartirla. Si anda bien, mandá un *pull request* y la sumamos para todos.
 
 > Panel usa su propio formato: las extensiones de otros lectores (Tachiyomi, Mihon, etc.) no sirven acá.
 
