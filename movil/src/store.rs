@@ -90,6 +90,15 @@ pub struct Store {
     /// Carpetas del teléfono con tus mangas descargados (PDF, CBZ, imágenes).
     #[serde(default)]
     pub local_dirs: Vec<String>,
+    /// Sin internet: bajar solo lo que te falta leer.
+    #[serde(default = "yes")]
+    pub offline_on: bool,
+    /// Espacio máximo para lo bajado, en MB.
+    #[serde(default = "two_gb")]
+    pub offline_mb: u32,
+    /// Bajar solo con Wi-Fi (no gasta datos).
+    #[serde(default = "yes")]
+    pub offline_wifi: bool,
     /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
     #[serde(default = "two")]
     pub page_anim: u8,
@@ -97,6 +106,9 @@ pub struct Store {
 
 fn yes() -> bool {
     true
+}
+fn two_gb() -> u32 {
+    2048
 }
 fn two() -> u8 {
     2
@@ -196,6 +208,8 @@ mod tests {
         let s: Store = serde_json::from_str("{}").unwrap();
         assert_eq!(s.page_anim, 2);
         assert!(s.rtl);
+        assert!(s.offline_on && s.offline_wifi);
+        assert_eq!(s.offline_mb, 2048);
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub mod theme;
 pub mod pdf;
 
 pub mod local;
+pub mod offline;
 
 pub mod app;
 pub mod jobs;

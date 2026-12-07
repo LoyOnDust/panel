@@ -100,7 +100,15 @@ fn run(job: Job) -> Done {
         Job::Browse { token, q, offset } => Done::Browse { token, offset, result: sources::browse(&q, offset) },
         Job::Popular => Done::Popular(net::popular()),
         Job::Chapters { url } => Done::Chapters { result: sources::chapters(&url), url },
-        Job::Pages { token, url } => Done::Pages { token, result: if crate::local::is_local(&url) { crate::local::pages(&url) } else { sources::pages(&url) } },
+        Job::Pages { token, url } => {
+            // bajado para leer sin internet: se lee del teléfono
+            let result = match crate::offline::local(&url) {
+                Some(p) => crate::local::pages(&format!("local:{}", p.to_string_lossy())),
+                None if crate::local::is_local(&url) => crate::local::pages(&url),
+                None => sources::pages(&url),
+            };
+            Done::Pages { token, result }
+        }
         Job::LocalScan { dirs } => {
             let (f, ok) = crate::local::scan(&dirs);
             Done::LocalScan(f, ok)

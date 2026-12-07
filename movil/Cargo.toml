@@ -58,6 +58,10 @@ config_changes = "orientation|screenSize|screenLayout|keyboardHidden"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
 
+# saber si estás con Wi-Fi o con datos (para bajar sin internet solo con Wi-Fi)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
 # leer tus mangas descargados (PDF, CBZ…): "acceso a todos los archivos" en Android 11+, lectura común antes
 [[package.metadata.android.uses_permission]]
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"

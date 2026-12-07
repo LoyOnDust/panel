@@ -159,6 +159,9 @@ pub struct App {
     /// Última vez que se preguntó si hay permiso de archivos (y la respuesta).
     pub files_ok: (f64, bool),
     pub local_busy: bool,
+    /// Sin internet: lo que se baja en segundo plano.
+    pub offline: crate::offline::Offline,
+    pub offline_at: f64,
     /// Importando de AniList: (van, total, título).
     pub ani_import: Option<(usize, usize, String)>,
 }
@@ -208,6 +211,8 @@ impl App {
             folder: crate::local::start_dir(),
             files_ok: (-10.0, false),
             local_busy: false,
+            offline: crate::offline::Offline::new(cc.egui_ctx.clone()),
+            offline_at: -10.0,
             ani_import: None,
             store,
         };
@@ -243,6 +248,43 @@ impl App {
         }
         self.local_busy = true;
         self.jobs.send(Job::LocalScan { dirs: self.store.local_dirs.clone() });
+    }
+
+    /// Qué tener bajado: de los mangas que estás leyendo, desde el capítulo donde vas, repartido
+    /// (el siguiente de cada uno primero, después el que sigue…).
+    pub fn offline_plan(&mut self, t: f64) {
+        if t - self.offline_at < 3.0 {
+            return;
+        }
+        self.offline_at = t;
+        let mut lists: Vec<Vec<(String, String)>> = vec![];
+        for i in self.store.reading() {
+            let s = &self.store.series[i];
+            if s.url.starts_with("local:") {
+                continue;
+            }
+            let v: Vec<(String, String)> = s
+                .chapters
+                .iter()
+                .enumerate()
+                .skip(s.chapter)
+                .take(crate::offline::AHEAD)
+                .map(|(k, c)| (c.url.clone(), format!("{} · EP.{}", s.title, store::chapter_number(c, k))))
+                .collect();
+            lists.push(v);
+        }
+        let mut chapters = vec![];
+        for k in 0..crate::offline::AHEAD {
+            for v in &lists {
+                if let Some(c) = v.get(k) {
+                    chapters.push(c.clone());
+                }
+            }
+        }
+        let open = self.reader.as_ref().and_then(|r| self.store.series.get(r.series).and_then(|s| s.chapters.get(r.chapter))).map(|c| c.url.clone());
+        // mientras abrís un capítulo, la descarga de fondo espera
+        crate::offline::HOLD.store(self.reader.as_ref().is_some_and(|r| r.pages.is_none()), std::sync::atomic::Ordering::Relaxed);
+        self.offline.send(crate::offline::Plan { chapters, open, limit_mb: self.store.offline_mb, on: self.store.offline_on, wifi_only: self.store.offline_wifi });
     }
 
     /// ¿Hay permiso para leer archivos? (se pregunta cada tanto, no en cada cuadro)
@@ -821,6 +863,7 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.stack.is_empty() {
             self.back();
         }
+        self.offline_plan(t);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG)).show(ui, |ui| {
             crate::ui::draw(self, ui, t);
         });

@@ -16,6 +16,16 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// ¿La conexión es de datos (se cobra por lo que bajás)? En la compu, nunca.
+pub fn metered() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::metered().unwrap_or(true)
+    }
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
 /// ¿Panel puede leer tus archivos? (Android 11+: "acceso a todos los archivos"; en la compu siempre)
 pub fn can_read_files() -> bool {
     #[cfg(target_os = "android")]
@@ -154,6 +164,14 @@ mod android {
             env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
             env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
             Ok(())
+        })
+    }
+
+    pub fn metered() -> Result<bool, String> {
+        with_env(|env, activity| {
+            let name = env.new_string("connectivity")?;
+            let cm = env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+            env.call_method(&cm, "isActiveNetworkMetered", "()Z", &[])?.z()
         })
     }
 }

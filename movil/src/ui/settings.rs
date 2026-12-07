@@ -62,7 +62,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let installed = sources::installed();
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-            let est = 2120.0 + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+            let est = 2560.0 + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // título
@@ -107,6 +107,65 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             }
             let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel.", 12.0, cw - 8.0, 50.0);
             y += h + 24.0;
+
+            // ---------- sin internet ----------
+            section(&p, Pos2::new(x0, y), "SIN INTERNET", true);
+            y += 42.0;
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.", 12.0, cw - 8.0, 60.0);
+            y += h + 10.0;
+            let rows: [(&str, Vec<String>, usize); 3] = [
+                ("BAJAR SOLO", vec!["SÍ".into(), "NO".into()], if app.store.offline_on { 0 } else { 1 }),
+                ("CON", vec!["SOLO WI-FI".into(), "WI-FI Y DATOS".into()], if app.store.offline_wifi { 0 } else { 1 }),
+                ("ESPACIO", ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB"].iter().map(|s| s.to_string()).collect(), [500u32, 1024, 2048, 5120, 10240].iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
+            ];
+            for (k, (lab, opts, on)) in rows.iter().enumerate() {
+                p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
+                let mut cy = y + 22.0;
+                if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("off_{k}")) {
+                    match k {
+                        0 => app.store.offline_on = pick == 0,
+                        1 => app.store.offline_wifi = pick == 0,
+                        _ => app.store.offline_mb = [500u32, 1024, 2048, 5120, 10240][pick],
+                    }
+                    app.dirty = true;
+                    app.offline_at = -10.0;
+                }
+                y = cy + 6.0;
+            }
+            // cómo va
+            let st = app.offline.status();
+            let limit = app.store.offline_mb as u64 * 1024 * 1024;
+            let bar = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 18.0));
+            skew_box(&p, bar, 5.0, WHITE, Stroke::new(2.0, INK));
+            let k = (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0);
+            if k > 0.0 {
+                skew_box(&p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
+            }
+            y += 28.0;
+            let mut lines = vec![format!("{} de {} capítulos · {} de {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), crate::offline::fmt_bytes(limit))];
+            if !st.busy.is_empty() {
+                lines.push(if st.page.1 > 0 { format!("bajando {} · pág {}/{}", st.busy, st.page.0, st.page.1) } else { format!("bajando {}", st.busy) });
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            } else if st.no_wifi {
+                lines.push("en pausa: esperando Wi-Fi".into());
+            } else if st.full {
+                lines.push("lleno: subí el espacio o leé un poco".into());
+            }
+            if st.saved > 0 {
+                lines.push(format!("achicando las páginas se ahorraron {}", crate::offline::fmt_bytes(st.saved)));
+            }
+            for l in lines {
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &l, 12.0, cw - 8.0, 40.0);
+                y += h + 2.0;
+            }
+            y += 8.0;
+            let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 42.0));
+            if skew_button(ui, cb, "BORRAR LO BAJADO", WHITE, INK, dela(12.0), Id::new("off_clear")).clicked() {
+                app.offline.clear_all();
+                app.offline_at = -10.0;
+                app.toast("Listo: se borró lo bajado", t);
+            }
+            y += 64.0;
 
             // ---------- tus archivos ----------
             section(&p, Pos2::new(x0, y), "TUS ARCHIVOS", false);
