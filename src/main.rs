@@ -1074,25 +1074,13 @@ impl Drop for App {
 }
 
 fn main() -> eframe::Result<()> {
-    let icon = {
-        // Ícono: cuadrado naranja inclinado con borde negro.
-        let (w, h) = (64usize, 64usize);
-        let mut px = vec![0u8; w * h * 4];
-        for y in 0..h {
-            for x in 0..w {
-                let sx = x as f32 + (y as f32 - 32.0) * 0.22;
-                let inside = (8.0..56.0).contains(&sx) && (8..56).contains(&y);
-                let border = inside && !((13.0..51.0).contains(&sx) && (13..51).contains(&y));
-                let i = (y * w + x) * 4;
-                if border {
-                    px[i..i + 4].copy_from_slice(&[0x11, 0x11, 0x11, 255]);
-                } else if inside {
-                    px[i..i + 4].copy_from_slice(&[0xff, 0x5a, 0x1f, 255]);
-                }
-            }
-        }
-        egui::IconData { rgba: px, width: w as u32, height: h as u32 }
-    };
+    // el logo (la P en la rebanada) para la ventana y la barra de tareas
+    let icon = image::load_from_memory(include_bytes!("../assets/logo/panel-256.png"))
+        .map(|i| {
+            let i = i.to_rgba8();
+            egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+        })
+        .unwrap_or_default();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Panel")
