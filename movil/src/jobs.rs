@@ -15,7 +15,8 @@ pub enum Job {
     Details { url: String, title: String },
     RepoFetch { loc: String },
     Install { loc: String, entry: sources::RepoEntry },
-    AniLogin,
+    /// Conectar AniList con el código que AniList te muestra (se copia y se pega en Panel).
+    AniToken { token: String },
     AniSave { token: String, title: String, ani: Option<i64>, url: String, progress: i64 },
 }
 
@@ -89,10 +90,7 @@ fn run(job: Job) -> Done {
         }
         Job::RepoFetch { loc } => Done::Repo { result: sources::fetch_repo(&loc), loc },
         Job::Install { loc, entry } => Done::Installed(sources::install(&loc, &entry)),
-        Job::AniLogin => {
-            crate::platform::open_url(&net::ani_auth_url(crate::store::ANILIST_CLIENT_ID));
-            Done::AniLogin(net::ani_wait_token().and_then(|t| net::ani_viewer(&t).map(|(_, name)| (t, name))))
-        }
+        Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| "ese código no anduvo: copialo entero y probá de nuevo".to_string())),
         Job::AniSave { token, title, ani, url, progress } => {
             // primero averigua qué manga es en AniList (por el enlace de la fuente o por el título)
             let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());

@@ -106,6 +106,10 @@ pub struct App {
     pub repo_input: String,
     pub busy: Option<String>,
     pub ani_busy: bool,
+    /// El código de AniList que se pegó.
+    pub ani_code: String,
+    /// Ya se abrió AniList en el navegador (se muestra el paso 2).
+    pub ani_opened: bool,
     pub toast: Option<(String, f64)>,
     pub hero: usize,
     pub hero_drag: f32,
@@ -147,6 +151,8 @@ impl App {
             repo_input: String::new(),
             busy: None,
             ani_busy: false,
+            ani_code: String::new(),
+            ani_opened: false,
             toast: None,
             hero: 0,
             hero_drag: 0.0,
@@ -593,6 +599,8 @@ impl App {
                 self.ani_busy = false;
                 match r {
                     Ok((token, name)) => {
+                        self.ani_code.clear();
+                        self.ani_opened = false;
                         self.store.anilist_token = token;
                         self.store.anilist_user = name.clone();
                         self.dirty = true;

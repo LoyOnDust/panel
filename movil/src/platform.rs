@@ -1,15 +1,29 @@
 //! Lo que en Android se hace distinto: abrir un link en el navegador y mostrar el teclado.
 
 /// Abre una dirección en el navegador del teléfono.
-pub fn open_url(url: &str) {
+pub fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        if let Err(e) = android::open_url(url) {
+        android::open_url(url).map_err(|e| {
             log::warn!("no pude abrir {url}: {e}");
-        }
+            e
+        })
     }
     #[cfg(not(target_os = "android"))]
-    crate::net::open_browser(url);
+    {
+        crate::net::open_browser(url);
+        Ok(())
+    }
+}
+
+/// El texto copiado en el portapapeles del teléfono (en la compu: nada, ahí se pega con Ctrl+V).
+pub fn clipboard_text() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        android::clipboard_text().map_err(|e| log::warn!("portapapeles: {e}")).ok().flatten()
+    }
+    #[cfg(not(target_os = "android"))]
+    None
 }
 
 /// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
@@ -49,6 +63,8 @@ mod android {
             let uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&jurl)])?.l()?;
             let action = env.new_string("android.intent.action.VIEW")?;
             let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])?;
+            // FLAG_ACTIVITY_NEW_TASK: el navegador abre como app aparte
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
             env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
             Ok(())
         })
@@ -68,6 +84,30 @@ mod android {
                 env.call_method(&imm, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", &[JValue::Object(&token), JValue::Int(0)])?;
             }
             Ok(())
+        })
+    }
+
+    pub fn clipboard_text() -> Result<Option<String>, String> {
+        with_env(|env, activity| {
+            let name = env.new_string("clipboard")?;
+            let cm = env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+            let clip = env.call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+            if clip.is_null() {
+                return Ok(None);
+            }
+            let n = env.call_method(&clip, "getItemCount", "()I", &[])?.i()?;
+            if n < 1 {
+                return Ok(None);
+            }
+            let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?.l()?;
+            let cs = env.call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[JValue::Object(activity)])?.l()?;
+            if cs.is_null() {
+                return Ok(None);
+            }
+            let st = env.call_method(&cs, "toString", "()Ljava/lang/String;", &[])?.l()?;
+            let st = jni::objects::JString::from(st);
+            let text: String = env.get_string(&st)?.into();
+            Ok(Some(text))
         })
     }
 }

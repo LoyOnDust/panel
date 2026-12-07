@@ -81,7 +81,9 @@ pub struct Store {
 }
 
 /// El Client ID público de Panel en AniList (no es secreto: es el mismo para todos).
-pub const ANILIST_CLIENT_ID: &str = "59069";
+/// App de AniList para el teléfono: su dirección de vuelta es la página que muestra el código
+/// (https://anilist.co/api/v2/oauth/pin), porque en Android no se puede esperar en segundo plano.
+pub const ANILIST_CLIENT_ID: &str = "59243";
 
 impl Store {
     pub fn path() -> PathBuf {
