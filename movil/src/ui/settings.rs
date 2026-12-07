@@ -376,7 +376,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 y = ani_connect(app, ui, &p, x0, y, cw, t, "cfg");
             }
             y += 80.0;
-            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android", env!("CARGO_PKG_VERSION")), body(11.0), alpha(INK, 0.6));
+            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", env!("CARGO_PKG_VERSION"), crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
         });
     });
 }

@@ -39,7 +39,7 @@ pub fn bottom_inset_px() -> f32 {
                 return v;
             }
         }
-        let v = android::bottom_inset().unwrap_or(0) as f32;
+        let v = android::bottom_inset().unwrap_or(0).max(android::bottom_inset_by_mode().unwrap_or(0)) as f32;
         *c = Some((std::time::Instant::now(), v));
         v
     }
@@ -208,6 +208,33 @@ mod android {
             let by_insets = if insets.as_raw().is_null() { 0 } else { env.call_method(&insets, "getSystemWindowInsetBottom", "()I", &[])?.i()? };
             Ok(by_frame.max(by_insets))
         })
+    }
+
+    /// Lo que dice el sistema: si no hay gestos, la barra de botones mide "navigation_bar_height".
+    /// (aparte: si lo otro falla, esto igual cuenta)
+    pub fn bottom_inset_by_mode() -> Result<i32, String> {
+        with_env(|env, activity| nav_buttons_height(env, activity))
+    }
+
+    /// Alto de la barra de botones de Android (◁ ○ □), o 0 si se usan gestos.
+    fn nav_buttons_height(env: &mut jni::JNIEnv, activity: &JObject) -> jni::errors::Result<i32> {
+        let resolver = env.call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+        // Android: 0 = tres botones, 1 = dos botones, 2 = gestos
+        let key = env.new_string("navigation_mode")?;
+        let mode = env.call_static_method("android/provider/Settings$Secure", "getInt", "(Landroid/content/ContentResolver;Ljava/lang/String;I)I", &[JValue::Object(&resolver), JValue::Object(&key), JValue::Int(0)])?.i()?;
+        // Xiaomi (MIUI / HyperOS): 1 = gestos de pantalla completa
+        let key = env.new_string("force_fsg_nav_bar")?;
+        let fsg = env.call_static_method("android/provider/Settings$Global", "getInt", "(Landroid/content/ContentResolver;Ljava/lang/String;I)I", &[JValue::Object(&resolver), JValue::Object(&key), JValue::Int(0)])?.i()?;
+        if mode == 2 || fsg == 1 {
+            return Ok(0);
+        }
+        let res = env.call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+        let (name, kind, pkg) = (env.new_string("navigation_bar_height")?, env.new_string("dimen")?, env.new_string("android")?);
+        let id = env.call_method(&res, "getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", &[JValue::Object(&name), JValue::Object(&kind), JValue::Object(&pkg)])?.i()?;
+        if id == 0 {
+            return Ok(0);
+        }
+        env.call_method(&res, "getDimensionPixelSize", "(I)I", &[JValue::Int(id)])?.i()
     }
 
     pub fn metered() -> Result<bool, String> {
