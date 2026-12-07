@@ -60,7 +60,7 @@ fn source_row(app: &mut App, ui: &mut egui::Ui, r: Rect, k: usize) {
             return;
         }
         None => {
-            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), i18n::tr("cargando…"), 13.0, r.width() - 44.0, 60.0);
+            skeleton(ui, &p, Rect::from_min_max(Pos2::new(r.left(), r.top() + 32.0), r.max));
             return;
         }
     };
@@ -298,8 +298,11 @@ fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
             return;
         }
         None => {
-            let msg = if crate::sources::installed().is_empty() { i18n::tr("Instalá una fuente en Ajustes para ver lo más leído.") } else { i18n::tr("trayendo lo más leído…") };
-            paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);
+            if crate::sources::installed().is_empty() {
+                paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), i18n::tr("Instalá una fuente en Ajustes para ver lo más leído."), 13.0, r.width() - 44.0, 60.0);
+            } else {
+                skeleton(ui, &p, Rect::from_min_max(Pos2::new(r.left(), r.top() + 32.0), r.max));
+            }
             return;
         }
     };
@@ -313,4 +316,24 @@ fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
             app.open_ficha(it);
         }
     }
+}
+
+/// Mientras llega una fila por primera vez: portadas vacías con un brillo que pasa (en vez de "cargando…").
+fn skeleton(ui: &egui::Ui, p: &egui::Painter, r: Rect) {
+    let (cw, ch, gap) = (84.0, 116.0, 18.0);
+    let t = ui.input(|i| i.time) as f32;
+    let mut x = r.left() + 22.0;
+    let mut k = 0;
+    while x < r.right() {
+        let cr = Rect::from_min_size(Pos2::new(x, r.top() + 12.0), Vec2::new(cw, ch));
+        // el brillo va de izquierda a derecha, una portada después de la otra
+        let wave = ((t * 2.2 - k as f32 * 0.35).sin() * 0.5 + 0.5).powf(2.0);
+        skew_box(p, cr.translate(Vec2::splat(4.0)), 8.0, alpha(INK, 0.10), Stroke::NONE);
+        skew_box(p, cr, 8.0, alpha(INK, 0.07 + 0.08 * wave), Stroke::new(2.0, alpha(INK, 0.18)));
+        let bar = Rect::from_min_size(Pos2::new(cr.left() + 10.0, cr.bottom() - 22.0), Vec2::new(cw * 0.6, 8.0));
+        p.rect_filled(bar, 2.0, alpha(INK, 0.10 + 0.06 * wave));
+        x += cw + gap;
+        k += 1;
+    }
+    ui.ctx().request_repaint();
 }

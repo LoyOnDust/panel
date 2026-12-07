@@ -118,6 +118,43 @@ pub struct Flip {
 }
 
 /// Una fila extra del inicio, de la fuente principal (RECIÉN SALIDOS, NUEVOS…).
+/// Lo último que mostró el inicio (populares y filas), guardado en el teléfono: al abrir Panel se ve
+/// al toque y por detrás se pide lo nuevo.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct HomeCache {
+    /// De qué fuente es (si cambiás la principal, no se mezcla).
+    pub src: String,
+    pub popular: Vec<(String, String, i64, String)>,
+    pub popular_from: String,
+    pub rows: HashMap<String, Vec<(String, String, String)>>,
+}
+
+impl HomeCache {
+    fn path() -> std::path::PathBuf {
+        store::data_dir().join("inicio.json")
+    }
+    pub fn load() -> HomeCache {
+        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) {
+        if let Ok(b) = serde_json::to_vec(self) {
+            let _ = std::fs::write(Self::path(), b);
+        }
+    }
+    fn row(&self, src: &str, name: &str) -> Option<Result<Vec<Item>, String>> {
+        if self.src != src {
+            return None;
+        }
+        self.rows.get(name).map(|v| Ok(v.iter().map(|(title, url, cover)| Item { title: title.clone(), url: url.clone(), cover: cover.clone() }).collect()))
+    }
+    fn popular(&self, src: &str) -> Option<Result<(Vec<net::Trend>, String), String>> {
+        if self.src != src || self.popular.is_empty() {
+            return None;
+        }
+        Some(Ok((self.popular.iter().map(|(title, cover, score, url)| net::Trend { title: title.clone(), cover: cover.clone(), score: *score, url: url.clone() }).collect(), self.popular_from.clone())))
+    }
+}
+
 pub struct HomeRow {
     pub name: String,
     pub token: u64,
@@ -138,6 +175,7 @@ pub struct App {
     pub web: HashMap<String, Item>,
     pub web_chapters: HashMap<String, Option<Result<Vec<sources::ChapterRef>, String>>>,
     pub popular: Option<Result<(Vec<net::Trend>, String), String>>,
+    pub home_cache: HomeCache,
     pub explore: ExploreState,
     pub search: SearchState,
     pub reader: Option<Reader>,
@@ -203,6 +241,7 @@ impl App {
             web: HashMap::new(),
             web_chapters: HashMap::new(),
             popular: None,
+            home_cache: HomeCache::load(),
             explore: ExploreState { src: LIB.to_string(), ..Default::default() },
             search: SearchState::default(),
             reader: None,
@@ -356,7 +395,8 @@ impl App {
         }
         self.home_rows.retain(|r| r.name != "PARA VOS");
         let token = self.next_token();
-        self.home_rows.insert(0, HomeRow { name: "PARA VOS".into(), token, items: None });
+        let cached = self.home_cache.row(&sources::main_name(), "PARA VOS");
+        self.home_rows.insert(0, HomeRow { name: "PARA VOS".into(), token, items: cached });
         self.jobs.send(Job::ParaVos { token, genres });
     }
 
@@ -499,12 +539,15 @@ impl App {
     /// Pide de nuevo populares y los capítulos de tu biblioteca (cada 3 horas como mucho por serie).
     pub fn refresh_all(&mut self) {
         if let Some(main) = sources::main() {
-            self.popular = None;
+            // lo de la última vez se ve ya; lo nuevo lo reemplaza cuando llega
+            let src = sources::main_name();
+            self.popular = self.home_cache.popular(&src);
             self.jobs.send(Job::Popular);
             self.home_rows.clear();
             for row in main.rows.iter() {
                 let token = self.next_token();
-                self.home_rows.push(HomeRow { name: row.name.clone(), token, items: None });
+                let cached = self.home_cache.row(&src, &row.name);
+                self.home_rows.push(HomeRow { name: row.name.clone(), token, items: cached });
                 self.jobs.send(Job::Row { token, sort: row.sort.clone() });
             }
             self.ask_para_vos();
@@ -818,7 +861,23 @@ impl App {
                     }
                 }
             }
-            Done::Popular(r) => self.popular = Some(r),
+            Done::Popular(r) => {
+                match &r {
+                    Ok((list, from)) => {
+                        let src = sources::main_name();
+                        if self.home_cache.src != src {
+                            self.home_cache = HomeCache { src, ..Default::default() };
+                        }
+                        self.home_cache.popular = list.iter().take(30).map(|t| (t.title.clone(), t.cover.clone(), t.score, t.url.clone())).collect();
+                        self.home_cache.popular_from = from.clone();
+                        self.home_cache.save();
+                        self.popular = Some(r);
+                    }
+                    // sin internet: queda lo de la última vez (si había)
+                    Err(_) if matches!(self.popular, Some(Ok(_))) => {}
+                    Err(_) => self.popular = Some(r),
+                }
+            }
             Done::Chapters { url, result } => {
                 if let Some(i) = self.store.find(&url) {
                     let s = &mut self.store.series[i];
@@ -942,7 +1001,19 @@ impl App {
             }
             Done::Row { token, result } => {
                 if let Some(r) = self.home_rows.iter_mut().find(|r| r.token == token) {
-                    r.items = Some(result);
+                    match &result {
+                        Ok(list) => {
+                            let src = sources::main_name();
+                            if self.home_cache.src != src {
+                                self.home_cache = HomeCache { src, ..Default::default() };
+                            }
+                            self.home_cache.rows.insert(r.name.clone(), list.iter().take(30).map(|it| (it.title.clone(), it.url.clone(), it.cover.clone())).collect());
+                            self.home_cache.save();
+                            r.items = Some(result);
+                        }
+                        Err(_) if matches!(r.items, Some(Ok(_))) => {}
+                        Err(_) => r.items = Some(result),
+                    }
                 }
             }
             Done::AniImportStep { done, total, title } => {
