@@ -1,0 +1,172 @@
+//! Lo que Panel guarda en el teléfono (en la carpeta privada de la app): tu biblioteca, por dónde vas,
+//! las fuentes elegidas, el combo y las estadísticas del día.
+use crate::sources::ChapterRef;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
+    base.join("Panel")
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Series {
+    pub title: String,
+    pub url: String,
+    pub cover: String,
+    #[serde(default)]
+    pub chapters: Vec<ChapterRef>,
+    /// Capítulo y página donde quedaste.
+    #[serde(default)]
+    pub chapter: usize,
+    #[serde(default)]
+    pub page: usize,
+    /// Cuántas páginas tiene el capítulo donde quedaste (para el número que se llena).
+    #[serde(default)]
+    pub pages: usize,
+    /// Hasta qué capítulo (sin incluir) ya leíste entero.
+    #[serde(default)]
+    pub done: usize,
+    /// Cuándo leíste por última vez (0 = todavía no).
+    #[serde(default)]
+    pub last_read: u64,
+    /// Cuándo se revisaron los capítulos y cuántos nuevos aparecieron.
+    #[serde(default)]
+    pub checked: u64,
+    #[serde(default)]
+    pub new_count: usize,
+    #[serde(default)]
+    pub ani_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Day {
+    pub secs: f64,
+    pub pages: u32,
+    pub chapters: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Store {
+    #[serde(default)]
+    pub series: Vec<Series>,
+    #[serde(default)]
+    pub src_repos: Vec<String>,
+    #[serde(default)]
+    pub src_main: String,
+    #[serde(default)]
+    pub src_opts: BTreeMap<String, BTreeMap<String, usize>>,
+    #[serde(default)]
+    pub guide_seen: bool,
+    /// Capítulos terminados seguidos (se corta si pasan 20 min).
+    #[serde(default)]
+    pub combo: u32,
+    #[serde(default)]
+    pub combo_last: u64,
+    #[serde(default)]
+    pub stats: BTreeMap<String, Day>,
+    #[serde(default)]
+    pub anilist_token: String,
+    #[serde(default)]
+    pub anilist_user: String,
+}
+
+/// El Client ID público de Panel en AniList (no es secreto: es el mismo para todos).
+pub const ANILIST_CLIENT_ID: &str = "59069";
+
+impl Store {
+    pub fn path() -> PathBuf {
+        data_dir().join("datos.json")
+    }
+
+    pub fn load() -> Store {
+        std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all(data_dir());
+        if let Ok(j) = serde_json::to_string(self) {
+            let tmp = Self::path().with_extension("tmp");
+            if std::fs::write(&tmp, j).is_ok() {
+                let _ = std::fs::rename(&tmp, Self::path());
+            }
+        }
+    }
+
+    pub fn find(&self, url: &str) -> Option<usize> {
+        self.series.iter().position(|s| s.url == url)
+    }
+
+    /// Lo que estás leyendo, lo más reciente primero.
+    pub fn reading(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.series.len()).filter(|&i| self.series[i].last_read > 0 && self.series[i].done < self.series[i].chapters.len().max(1)).collect();
+        v.sort_by_key(|&i| std::cmp::Reverse(self.series[i].last_read));
+        v
+    }
+
+    pub fn combo_now(&self) -> u32 {
+        if now().saturating_sub(self.combo_last) < 20 * 60 {
+            self.combo
+        } else {
+            0
+        }
+    }
+
+    /// Días seguidos leyendo (hasta hoy o ayer).
+    pub fn streak(&self) -> u32 {
+        let mut d = chrono::Local::now().date_naive();
+        if !self.stats.contains_key(&d.format("%Y-%m-%d").to_string()) {
+            d = d.pred_opt().unwrap_or(d);
+        }
+        let mut n = 0;
+        while self.stats.get(&d.format("%Y-%m-%d").to_string()).is_some_and(|x| x.pages > 0) {
+            n += 1;
+            d = match d.pred_opt() {
+                Some(x) => x,
+                None => break,
+            };
+        }
+        n
+    }
+
+    pub fn day(&mut self) -> &mut Day {
+        self.stats.entry(today()).or_default()
+    }
+}
+
+/// El número que se muestra de un capítulo ("Cap. 12 · Título" → "12").
+pub fn chapter_number(c: &ChapterRef, idx: usize) -> String {
+    let digits: String = c
+        .name
+        .split(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+        .find(|p| !p.is_empty() && p.chars().any(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .trim_matches('.')
+        .to_string();
+    if digits.is_empty() {
+        (idx + 1).to_string()
+    } else {
+        digits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn numero_de_capitulo() {
+        let c = |n: &str| ChapterRef { name: n.into(), url: String::new(), date: String::new() };
+        assert_eq!(chapter_number(&c("Chapter 12"), 0), "12");
+        assert_eq!(chapter_number(&c("Cap. 4.5 · Inicio"), 0), "4.5");
+        assert_eq!(chapter_number(&c("Único"), 6), "7");
+    }
+}

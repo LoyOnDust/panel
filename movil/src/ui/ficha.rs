@@ -1,0 +1,212 @@
+//! Ficha de un manga: portada, título, datos, sinopsis, capítulos y AGREGAR / SEGUIR.
+use super::*;
+use crate::app::App;
+use crate::store;
+
+pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
+    let item = app.web.get(url).cloned().unwrap_or(crate::sources::Item { title: String::new(), url: url.to_string(), cover: String::new() });
+    let si = app.store.find(url);
+    let title = si.map(|i| app.store.series[i].title.clone()).unwrap_or_else(|| crate::sources::clean_title(&item.title, url));
+    let cover_url = si.map(|i| app.store.series[i].cover.clone()).filter(|c| !c.is_empty()).unwrap_or(item.cover.clone());
+    let chapters: Option<Result<Vec<crate::sources::ChapterRef>, String>> = match si {
+        Some(i) if !app.store.series[i].chapters.is_empty() => Some(Ok(app.store.series[i].chapters.clone())),
+        _ => app.web_chapters.get(url).cloned().flatten(),
+    };
+    let det = app.details.get(url).cloned().flatten();
+    let w = r.width();
+
+    // cabecera fija: volver
+    let mut open: Option<usize> = None;
+    let mut toggle_add = false;
+    let mut more = app.ficha_more;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+        egui::ScrollArea::vertical().id_salt(("ficha", url)).auto_shrink([false, false]).show(ui, |ui| {
+            let n_ch = chapters.as_ref().and_then(|c| c.as_ref().ok()).map(|v| v.len()).unwrap_or(0);
+            // alto estimado: se ajusta abajo con lo que realmente ocupó
+            let est = 560.0 + if more { 600.0 } else { 120.0 } + n_ch as f32 * 58.0 + 60.0;
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
+            let p = ui.painter().clone();
+            // portada de fondo (rebanada) y la portada al frente
+            let top_h = 300.0;
+            let lift = w * 0.0875;
+            let pts = [area.min, Pos2::new(area.right(), area.top()), Pos2::new(area.right(), area.top() + top_h - lift), Pos2::new(area.left(), area.top() + top_h)];
+            p.add(Shape::convex_polygon(pts.to_vec(), INK, Stroke::NONE));
+            if let Some(tex) = app.cover(&cover_url) {
+                image_quad(&p, tex.id(), tex.size_vec2(), pts, Rect::from_min_size(area.min, Vec2::new(w, top_h)), alpha(WHITE, 0.35));
+            }
+            p.line_segment([pts[3], pts[2]], Stroke::new(5.0, INK));
+            let cr = Rect::from_min_size(Pos2::new(area.left() + 28.0, area.top() + 92.0), Vec2::new(150.0, 212.0));
+            cover(app, ui, cr, &cover_url, None, Id::new("ficha_cover"));
+            // estado y capítulos al costado
+            let p = ui.painter().clone();
+            let mut y = area.top() + 110.0;
+            if let Some(Ok(d)) = &det {
+                if !d.status.is_empty() {
+                    let g = p.layout_no_wrap(d.status.to_uppercase(), dela(12.0), INK);
+                    let sr = Rect::from_min_size(Pos2::new(cr.right() + 22.0, y), g.size() + Vec2::new(18.0, 10.0));
+                    skew_box(&p, sr, 6.0, ORANGE, Stroke::new(2.0, INK));
+                    p.galley(sr.min + Vec2::new(9.0, 5.0), g, INK);
+                    y += 40.0;
+                }
+            }
+            if n_ch > 0 {
+                filled_num(&p, Pos2::new(cr.right() + 22.0, y), Align2::LEFT_TOP, &n_ch.to_string(), 46.0, si.map(|i| app.store.series[i].done as f32 / n_ch as f32).unwrap_or(0.0), true);
+                p.text(Pos2::new(cr.right() + 24.0, y + 56.0), Align2::LEFT_TOP, "CAPÍTULOS", body(11.0), WHITE);
+            }
+            // franja del título
+            let mut y = cr.bottom() + 26.0;
+            let g = p.layout(title.clone(), dela(24.0), WHITE, w - 56.0);
+            let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, y), Vec2::new(w + 20.0, g.size().y + 22.0));
+            skew_box(&p, band.translate(Vec2::new(0.0, 6.0)), 0.0, ORANGE, Stroke::NONE);
+            p.rect_filled(band, 0.0, INK);
+            p.galley(Pos2::new(area.left() + 22.0, y + 11.0), g, WHITE);
+            y = band.bottom() + 20.0;
+            // datos
+            if let Some(Ok(d)) = &det {
+                let mut meta = vec![];
+                if !d.kind.is_empty() {
+                    meta.push(d.kind.clone());
+                }
+                if let Some(yr) = d.year {
+                    meta.push(yr.to_string());
+                }
+                if let Some(sc) = d.score {
+                    meta.push(format!("★ {sc}%"));
+                }
+                if !meta.is_empty() {
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, meta.join(" · "), body(13.0), INK);
+                    y += 24.0;
+                }
+                // géneros
+                let mut x = area.left() + 22.0;
+                for gname in d.genres.iter().take(8) {
+                    let g = p.layout_no_wrap(gname.clone(), body(11.0), INK);
+                    let gw = g.size().x + 18.0;
+                    if x + gw > area.right() - 16.0 {
+                        x = area.left() + 22.0;
+                        y += 30.0;
+                    }
+                    let gr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(gw, 24.0));
+                    skew_box(&p, gr, 5.0, WHITE, Stroke::new(2.0, INK));
+                    p.galley(Pos2::new(x + 9.0, gr.center().y - g.size().y / 2.0), g, INK);
+                    x += gw + 8.0;
+                }
+                if !d.genres.is_empty() {
+                    y += 38.0;
+                }
+            }
+            // botones
+            let bw = (w - 44.0 - 12.0) / 2.0;
+            let b1 = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(bw, 50.0));
+            let b2 = Rect::from_min_size(Pos2::new(b1.right() + 12.0, y), Vec2::new(bw, 50.0));
+            let (go_lab, go_ch) = match si {
+                Some(i) => {
+                    let s = &app.store.series[i];
+                    let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
+                    let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_default();
+                    (if s.done == 0 && s.page == 0 { "▶ EMPEZAR".to_string() } else { format!("▶ SEGUIR EP.{num}") }, ch)
+                }
+                None => ("▶ LEER".to_string(), 0),
+            };
+            if skew_button(ui, b1, &go_lab, ORANGE, INK, dela(14.0), Id::new("f_go")).clicked() && n_ch > 0 {
+                open = Some(go_ch);
+            }
+            let (lab2, fill2) = if si.is_some() { ("✓ EN TU LISTA", INK) } else { ("+ AGREGAR", WHITE) };
+            if skew_button(ui, b2, lab2, fill2, if si.is_some() { WHITE } else { INK }, dela(13.0), Id::new("f_add")).clicked() {
+                toggle_add = true;
+            }
+            y = b1.bottom() + 24.0;
+            // sinopsis
+            let p = ui.painter().clone();
+            match &det {
+                Some(Ok(d)) if !d.synopsis.trim().is_empty() => {
+                    section(&p, Pos2::new(area.left() + 16.0, y), "SINOPSIS", true);
+                    y += 40.0;
+                    let (h, cut) = paragraph(&p, Pos2::new(area.left() + 22.0, y), d.synopsis.trim(), 14.0, w - 44.0, if more { 4000.0 } else { 110.0 });
+                    y += h + 6.0;
+                    if cut || more {
+                        let mr = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(110.0, 30.0));
+                        if ui.interact(mr, Id::new("f_more"), egui::Sense::click()).clicked() {
+                            more = !more;
+                        }
+                        p.text(mr.left_center(), Align2::LEFT_CENTER, if more { "▴ menos" } else { "▾ leer todo" }, dela(12.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
+                        y += 36.0;
+                    }
+                }
+                None => {
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, "trayendo la ficha…", body(13.0), INK);
+                    y += 30.0;
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                }
+                _ => {}
+            }
+            // capítulos
+            y += 10.0;
+            section(&p, Pos2::new(area.left() + 16.0, y), "CAPÍTULOS", false);
+            y += 42.0;
+            match &chapters {
+                None => {
+                    let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, format!("trayendo capítulos{dots}"), body(13.0), INK);
+                    ui.ctx().request_repaint();
+                }
+                Some(Err(e)) => {
+                    paragraph(&p, Pos2::new(area.left() + 22.0, y), &format!("No se pudieron traer: {e}"), 13.0, w - 44.0, 80.0);
+                }
+                Some(Ok(v)) => {
+                    let (done, cur) = si.map(|i| (app.store.series[i].done, app.store.series[i].chapter)).unwrap_or((0, usize::MAX));
+                    let clip = ui.clip_rect();
+                    // del más nuevo al más viejo
+                    for (row, k) in (0..v.len()).rev().enumerate() {
+                        let rr = Rect::from_min_size(Pos2::new(area.left() + 16.0, y + row as f32 * 58.0), Vec2::new(w - 32.0, 50.0));
+                        if !clip.intersects(rr) {
+                            continue;
+                        }
+                        let c = &v[k];
+                        let resp = ui.interact(rr, Id::new(("f_ch", k)), egui::Sense::click());
+                        let read = k < done;
+                        let is_cur = k == cur;
+                        let fill = if is_cur { ORANGE } else if read { Color32::from_gray(232) } else { WHITE };
+                        skew_box(&p, rr, 8.0, fill, Stroke::new(if is_cur { 3.0 } else { 2.0 }, INK));
+                        let num = store::chapter_number(c, k);
+                        p.text(Pos2::new(rr.left() + 18.0, rr.center().y), Align2::LEFT_CENTER, format!("EP.{num}"), dela(15.0), INK);
+                        let mut sub = c.name.clone();
+                        if sub.chars().count() > 26 {
+                            sub = sub.chars().take(25).collect::<String>() + "…";
+                        }
+                        p.text(Pos2::new(rr.left() + 108.0, rr.center().y - 7.0), Align2::LEFT_CENTER, sub, body(12.0), INK);
+                        p.text(Pos2::new(rr.left() + 108.0, rr.center().y + 10.0), Align2::LEFT_CENTER, if is_cur { "acá quedaste" } else if read { "leído" } else { c.date.as_str() }, body(11.0), alpha(INK, 0.7));
+                        if read {
+                            icon(&p, Pos2::new(rr.right() - 26.0, rr.center().y), "check", 18.0);
+                        }
+                        if resp.clicked() {
+                            open = Some(k);
+                        }
+                    }
+                }
+            }
+        });
+    });
+    app.ficha_more = more;
+    // volver, siempre arriba
+    let bb = Rect::from_min_size(r.min + Vec2::new(16.0, 30.0), Vec2::splat(44.0));
+    if icon_button(ui, bb, "back", WHITE, Id::new("f_back")).clicked() {
+        app.back();
+        return;
+    }
+    if toggle_add {
+        if si.is_some() {
+            app.remove_series(url);
+            app.toast("Quitado de tu lista", t);
+        } else {
+            app.add_series(url);
+            app.toast("Agregado a tu lista ✓", t);
+        }
+    }
+    if let Some(k) = open {
+        let i = app.add_series(url);
+        if !app.store.series[i].chapters.is_empty() {
+            app.open_reader(i, k);
+        }
+    }
+}

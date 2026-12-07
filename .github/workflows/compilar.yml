@@ -1,0 +1,101 @@
+# Compila Panel para Windows (.exe) y Android (.apk).
+# - Cada push a main: los deja como "artefactos" de la corrida (Actions › la corrida › Artifacts).
+# - Un tag v* (por ejemplo v0.2.0): además arma un Release con los dos archivos para descargar.
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release
+      - name: Preparar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/panel.exe dist/Panel.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panel-Windows
+          path: dist/Panel.exe
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 25.2.9519653
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: movil
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: NDK y herramientas
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          cargo install cargo-apk --locked
+      # La firma: si cargaste los secretos PANEL_KEYSTORE (el .keystore en base64) y PANEL_KEYSTORE_PASSWORD,
+      # todas las versiones salen con la misma llave y el teléfono las actualiza sin desinstalar.
+      # Si no, se arma una llave de un solo uso (sirve para probar, pero cada versión pide desinstalar la anterior).
+      - name: Firma
+        env:
+          KS: ${{ secrets.PANEL_KEYSTORE }}
+          KS_PASS: ${{ secrets.PANEL_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/panel.keystore"
+            PASS="$KS_PASS"
+          else
+            PASS="panel-de-prueba"
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/panel.keystore" -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Panel"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/panel.keystore" >> $GITHUB_ENV
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
+      - name: Compilar
+        working-directory: movil
+        run: cargo apk build --release --lib
+      - name: Preparar
+        run: |
+          mkdir -p dist
+          cp "$(find movil/target/release/apk -name '*.apk' | head -1)" dist/Panel.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panel-Android
+          path: dist/Panel.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Panel.exe
+            dist/Panel.apk
+          generate_release_notes: true

@@ -1,0 +1,421 @@
+//! El lector: solo la hoja. Se arrastra con el dedo (con inercia), se pellizca o se toca dos veces
+//! para hacer zoom, y un toque muestra/oculta dos barras finitas. Al final, la tarjeta del combo.
+use super::*;
+use crate::app::{App, Tex};
+use crate::store;
+
+const GAP: f32 = 4.0;
+const PULL: f32 = 200.0;
+
+pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, Color32::from_gray(18));
+    let Some((si, ch, rd_pages)) = app.reader.as_ref().map(|r| (r.series, r.chapter, r.pages.clone())) else {
+        app.back();
+        return;
+    };
+    let s = app.store.series[si].clone();
+    let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_default();
+
+    let pages = match &rd_pages {
+        None => {
+            let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
+            p.text(r.center(), Align2::CENTER_CENTER, format!("trayendo las páginas{dots}"), body(15.0), WHITE);
+            p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · EP.{num}", s.title), body(12.0), alpha(WHITE, 0.6));
+            ui.ctx().request_repaint();
+            top_bar(app, ui, r, &s.title, &num, true);
+            return;
+        }
+        Some(Err(e)) => {
+            paragraph(&p, Pos2::new(r.left() + 24.0, r.center().y - 60.0), &format!("No se pudieron traer las páginas: {e}"), 14.0, r.width() - 48.0, 100.0);
+            let b = Rect::from_center_size(r.center() + Vec2::new(0.0, 40.0), Vec2::new(170.0, 46.0));
+            if skew_button(ui, b, "REINTENTAR", ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
+                app.open_reader_again();
+            }
+            top_bar(app, ui, r, &s.title, &num, true);
+            return;
+        }
+        Some(Ok(v)) => v.clone(),
+    };
+    let n = pages.len();
+    let w = r.width();
+    let ppp = ui.ctx().pixels_per_point();
+    let max_w = ((w * ppp * 1.4) as u32).clamp(600, 1600);
+
+    // ---------- alturas (en unidades sin zoom) ----------
+    let heights: Vec<f32> = pages.iter().map(|pg| w * pg.ratio).collect();
+    let mut tops = Vec::with_capacity(n);
+    let mut y = 0.0;
+    for h in &heights {
+        tops.push(y);
+        y += h + GAP;
+    }
+    let end_h = (r.height() * 0.86).max(520.0);
+    let total = y + end_h;
+
+    let dt = {
+        let rd = app.reader.as_mut().unwrap();
+        let dt = if rd.last_t > 0.0 { (t - rd.last_t).clamp(0.0, 0.1) as f32 } else { 0.016 };
+        rd.last_t = t;
+        // una página de arriba cambió de alto: se corrige para que lo que estás leyendo no se mueva
+        if rd.ratios.len() == n {
+            let mut fix = 0.0;
+            for k in 0..n {
+                if (rd.ratios[k] - pages[k].ratio).abs() > 0.001 && tops[k] + heights[k] <= rd.scroll + 1.0 {
+                    fix += (pages[k].ratio - rd.ratios[k]) * w;
+                }
+            }
+            rd.scroll += fix;
+        }
+        rd.ratios = pages.iter().map(|pg| pg.ratio).collect();
+        if !rd.positioned {
+            rd.scroll = tops.get(rd.start_page).copied().unwrap_or(0.0);
+            rd.positioned = true;
+        }
+        dt
+    };
+
+    // ---------- gestos ----------
+    let resp = ui.interact(r, Id::new("rd_area"), egui::Sense::click_and_drag());
+    let (zoom_delta, pinch_c, wheel, hover) = ui.input(|i| (i.zoom_delta(), i.multi_touch().map(|m| m.center_pos), i.smooth_scroll_delta, i.pointer.hover_pos()));
+    let double = resp.double_clicked();
+    {
+        let rd = app.reader.as_mut().unwrap();
+        let view_u = r.height() / rd.zoom;
+        let max_scroll = (total - view_u).max(0.0);
+        let end_scroll = (y - view_u + end_h.min(view_u)).max(0.0).min(max_scroll);
+        // pellizco
+        if (zoom_delta - 1.0).abs() > 0.0001 {
+            let c = pinch_c.or(hover).unwrap_or(r.center());
+            zoom_at(rd, r, c, (rd.zoom * zoom_delta).clamp(1.0, 4.0));
+            rd.vel = 0.0;
+        }
+        // doble toque: zoom ahí / volver a la hoja entera
+        if double {
+            let c = resp.interact_pointer_pos().unwrap_or(r.center());
+            let z = if rd.zoom > 1.05 { 1.0 } else { 2.2 };
+            zoom_at(rd, r, c, z);
+            rd.pending_tap = false;
+        } else if resp.clicked() {
+            rd.pending_tap = true;
+            rd.tap_at = t;
+        }
+        if rd.pending_tap && t - rd.tap_at > 0.28 {
+            rd.pending_tap = false;
+            rd.bars = !rd.bars;
+            rd.sheet = false;
+        }
+        if rd.pending_tap {
+            ui.ctx().request_repaint();
+        }
+        // arrastre
+        if resp.dragged() && zoom_delta == 1.0 {
+            let d = resp.drag_delta();
+            let du = -d.y / rd.zoom;
+            rd.moved += d.length();
+            if rd.scroll >= end_scroll - 0.5 && du > 0.0 && rd.finished && t - rd.finish_t > 0.8 {
+                rd.over += du * rd.zoom;
+            } else if rd.over > 0.0 {
+                rd.over = (rd.over + du * rd.zoom).max(0.0);
+            } else {
+                rd.scroll += du;
+            }
+            rd.pan_x += d.x;
+            rd.vel = if dt > 0.0 { rd.vel * 0.4 + 0.6 * du / dt.max(0.008) } else { rd.vel };
+        } else if !resp.dragged() {
+            if rd.vel.abs() > 1.0 {
+                rd.scroll += rd.vel * dt;
+                rd.vel *= (-3.2 * dt).exp();
+                ui.ctx().request_repaint();
+            } else {
+                rd.vel = 0.0;
+            }
+        }
+        // rueda (vista previa en la compu)
+        if wheel.y != 0.0 && zoom_delta == 1.0 {
+            rd.scroll -= wheel.y / rd.zoom;
+            rd.vel = 0.0;
+        }
+        let pan_min = (w - w * rd.zoom).min(0.0);
+        rd.pan_x = rd.pan_x.clamp(pan_min, 0.0);
+        rd.scroll = rd.scroll.clamp(0.0, end_scroll);
+        if rd.scroll >= end_scroll - 0.5 {
+            rd.vel = 0.0;
+        }
+    }
+    // soltaste después de tirar más allá del final: al siguiente
+    let over = app.reader.as_ref().map(|r| r.over).unwrap_or(0.0);
+    if resp.drag_stopped() {
+        if over > PULL && ch + 1 < s.chapters.len() {
+            app.open_reader(si, ch + 1);
+            return;
+        }
+        if let Some(rd) = app.reader.as_mut() {
+            rd.over = 0.0;
+        }
+    }
+
+    // ---------- dibujar las páginas ----------
+    let (scroll, zoom, pan_x) = {
+        let rd = app.reader.as_ref().unwrap();
+        (rd.scroll, rd.zoom, rd.pan_x)
+    };
+    let view_u = r.height() / zoom;
+    let to_screen = |u: f32| r.top() + (u - scroll) * zoom;
+    let mut cur = 0;
+    for k in 0..n {
+        if tops[k] <= scroll + view_u * 0.5 {
+            cur = k;
+        }
+    }
+    let p = ui.painter_at(r);
+    for k in 0..n {
+        let near = tops[k] + heights[k] >= scroll - view_u * 2.0 && tops[k] <= scroll + view_u * 3.0;
+        let key = pages[k].key.clone();
+        if !near {
+            // lejos: fuera de la memoria
+            if k + 6 < cur || k > cur + 6 {
+                if matches!(app.tex.get(&key), Some(Tex::Ready(_))) {
+                    app.tex.remove(&key);
+                }
+            }
+            continue;
+        }
+        let pr = Rect::from_min_size(Pos2::new(r.left() + pan_x, to_screen(tops[k])), Vec2::new(w * zoom, heights[k] * zoom));
+        match app.texture(&key, &pages[k].url, max_w) {
+            Some(tex) => {
+                p.image(tex.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+            }
+            None => {
+                p.rect_filled(pr, 0.0, Color32::from_gray(34));
+                let failed = matches!(app.tex.get(&key), Some(Tex::Failed));
+                let c = Pos2::new(r.center().x, pr.center().y.clamp(r.top() + 40.0, r.bottom() - 40.0));
+                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
+                p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { "no cargó · tocá dos veces acá para reintentar" } else { "cargando…" }, body(12.0), alpha(WHITE, 0.5));
+                if failed && double && pr.contains(resp.interact_pointer_pos().unwrap_or_default()) {
+                    app.tex.remove(&key);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+
+    // ---------- progreso: página, estadísticas ----------
+    {
+        let rd = app.reader.as_mut().unwrap();
+        if !rd.finished {
+            if cur > rd.seen {
+                let more = (cur - rd.seen) as u32;
+                rd.seen = cur;
+                app.store.day().pages += more;
+            }
+            let sr = &mut app.store.series[si];
+            if sr.page != cur || sr.pages != n {
+                sr.page = cur;
+                sr.pages = n;
+                app.dirty = true;
+            }
+        }
+        app.store.day().secs += dt as f64;
+    }
+
+    // ---------- final del capítulo ----------
+    let end_top = to_screen(y);
+    if end_top < r.bottom() - 120.0 {
+        app.finish_chapter(t);
+    }
+    if end_top < r.bottom() {
+        end_card(app, ui, Rect::from_min_size(Pos2::new(r.left(), end_top), Vec2::new(w, end_h * zoom.min(1.0))), si, ch, &num, t);
+    }
+    if over > 4.0 {
+        let k = (over / PULL).min(1.0);
+        let br = Rect::from_min_size(Pos2::new(r.left() + 30.0, r.bottom() - 64.0), Vec2::new(r.width() - 60.0, 34.0));
+        skew_box(&p, br, 8.0, INK, Stroke::new(2.0, WHITE));
+        skew_box(&p, Rect::from_min_size(br.min, Vec2::new(br.width() * k, br.height())), 8.0, ORANGE, Stroke::NONE);
+        let lab = if ch + 1 >= s.chapters.len() { "es el último capítulo" } else if k >= 1.0 { "soltá: siguiente capítulo" } else { "seguí tirando…" };
+        p.text(br.center(), Align2::CENTER_CENTER, lab, dela(13.0), WHITE);
+    }
+
+    // ---------- barras ----------
+    let (bars, sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet)).unwrap_or_default();
+    if bars {
+        top_bar(app, ui, r, &s.title, &num, false);
+        if app.reader.is_none() {
+            return;
+        }
+        bottom_bar(app, ui, r, cur, n, &tops);
+    }
+    if sheet {
+        chapters_sheet(app, ui, r, si, ch);
+    }
+}
+
+fn zoom_at(rd: &mut crate::app::Reader, r: Rect, c: Pos2, z: f32) {
+    let uy = rd.scroll + (c.y - r.top()) / rd.zoom;
+    let ux = (c.x - r.left() - rd.pan_x) / rd.zoom;
+    rd.zoom = z;
+    rd.scroll = uy - (c.y - r.top()) / z;
+    rd.pan_x = c.x - r.left() - ux * z;
+}
+
+fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, num: &str, always: bool) {
+    let bar = Rect::from_min_size(r.min, Vec2::new(r.width(), 76.0));
+    let p = ui.painter_at(bar);
+    p.rect_filled(bar, 0.0, alpha(INK, if always { 0.0 } else { 0.92 }));
+    if !always {
+        p.line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(3.0, ORANGE));
+    }
+    let bb = Rect::from_min_size(Pos2::new(r.left() + 12.0, r.top() + 24.0), Vec2::splat(42.0));
+    if icon_button(ui, bb, "back", WHITE, Id::new("rd_back")).clicked() {
+        app.back();
+        return;
+    }
+    if always {
+        return;
+    }
+    let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - 70.0, bb.bottom()));
+    let g = p.layout_no_wrap(title.to_string(), body(14.0), WHITE);
+    p.with_clip_rect(tr).galley(Pos2::new(tr.left(), tr.top() + 2.0), g, WHITE);
+    p.text(Pos2::new(tr.left(), tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("EP.{num}"), dela(13.0), ORANGE);
+    let cb = Rect::from_min_size(Pos2::new(r.right() - 56.0, bb.top()), Vec2::splat(42.0));
+    if icon_button(ui, cb, "caps", WHITE, Id::new("rd_caps")).clicked() {
+        if let Some(rd) = app.reader.as_mut() {
+            rd.sheet = !rd.sheet;
+        }
+    }
+}
+
+fn bottom_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, n: usize, tops: &[f32]) {
+    let bar = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 70.0), r.max);
+    let p = ui.painter_at(bar);
+    p.rect_filled(bar, 0.0, alpha(INK, 0.92));
+    p.line_segment([bar.left_top(), bar.right_top()], Stroke::new(3.0, ORANGE));
+    p.text(Pos2::new(bar.left() + 18.0, bar.center().y), Align2::LEFT_CENTER, format!("{} / {}", cur + 1, n), dela(15.0), WHITE);
+    let track = Rect::from_min_max(Pos2::new(bar.left() + 96.0, bar.center().y - 4.0), Pos2::new(bar.right() - 22.0, bar.center().y + 4.0));
+    p.rect_filled(track, 2.0, alpha(WHITE, 0.25));
+    let k = if n > 1 { cur as f32 / (n - 1) as f32 } else { 1.0 };
+    p.rect_filled(Rect::from_min_max(track.min, Pos2::new(track.left() + track.width() * k, track.bottom())), 2.0, ORANGE);
+    let knob = Pos2::new(track.left() + track.width() * k, track.center().y);
+    p.circle(knob, 10.0, ORANGE, Stroke::new(3.0, WHITE));
+    let resp = ui.interact(track.expand2(Vec2::new(10.0, 22.0)), Id::new("rd_slider"), egui::Sense::click_and_drag());
+    if let (true, Some(pos)) = (resp.dragged() || resp.clicked(), resp.interact_pointer_pos()) {
+        let f = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        let pg = (f * (n.max(1) - 1) as f32).round() as usize;
+        if let Some(rd) = app.reader.as_mut() {
+            rd.scroll = tops.get(pg).copied().unwrap_or(0.0);
+            rd.vel = 0.0;
+        }
+    }
+}
+
+fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize) {
+    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.38), Pos2::new(r.right(), r.bottom() - 70.0));
+    let p = ui.painter_at(sh);
+    p.rect_filled(sh, 0.0, BG);
+    p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, INK));
+    section(&p, sh.min + Vec2::new(16.0, 14.0), "CAPÍTULOS", false);
+    let chapters = app.store.series[si].chapters.clone();
+    let done = app.store.series[si].done;
+    let list = Rect::from_min_max(sh.min + Vec2::new(0.0, 54.0), sh.max);
+    let mut pick = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+        let row_h = 48.0;
+        let mut sa = egui::ScrollArea::vertical().id_salt("rd_sheet").auto_shrink([false, false]);
+        if ui.ctx().data(|d| d.get_temp::<bool>(Id::new("rd_sheet_pos"))).is_none() {
+            let row = chapters.len().saturating_sub(1 + ch);
+            sa = sa.vertical_scroll_offset((row as f32 * row_h - 60.0).max(0.0));
+            ui.ctx().data_mut(|d| d.insert_temp(Id::new("rd_sheet_pos"), true));
+        }
+        sa.show(ui, |ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::new(list.width(), chapters.len() as f32 * row_h + 10.0), egui::Sense::hover());
+            let clip = ui.clip_rect();
+            let p = ui.painter();
+            for (row, k) in (0..chapters.len()).rev().enumerate() {
+                let rr = Rect::from_min_size(Pos2::new(area.left() + 16.0, area.top() + row as f32 * row_h), Vec2::new(area.width() - 32.0, row_h - 8.0));
+                if !clip.intersects(rr) {
+                    continue;
+                }
+                let on = k == ch;
+                skew_box(p, rr, 7.0, if on { ORANGE } else if k < done { Color32::from_gray(232) } else { WHITE }, Stroke::new(2.0, INK));
+                let c = &chapters[k];
+                p.text(Pos2::new(rr.left() + 16.0, rr.center().y), Align2::LEFT_CENTER, format!("EP.{}", store::chapter_number(c, k)), dela(14.0), INK);
+                let mut name = c.name.clone();
+                if name.chars().count() > 28 {
+                    name = name.chars().take(27).collect::<String>() + "…";
+                }
+                p.text(Pos2::new(rr.left() + 100.0, rr.center().y), Align2::LEFT_CENTER, name, body(12.0), INK);
+                if ui.interact(rr, Id::new(("rd_sh", k)), egui::Sense::click()).clicked() {
+                    pick = Some(k);
+                }
+            }
+        });
+    });
+    if let Some(k) = pick {
+        ui.ctx().data_mut(|d| d.remove::<bool>(Id::new("rd_sheet_pos")));
+        if k != ch {
+            app.open_reader(si, k);
+        } else if let Some(rd) = app.reader.as_mut() {
+            rd.sheet = false;
+        }
+    }
+}
+
+/// Tarjeta del final del capítulo: el combo, lo de hoy y el siguiente.
+fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, num: &str, t: f64) {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, BG);
+    stripes(&p, r);
+    let finish_t = app.reader.as_ref().map(|r| r.finish_t).unwrap_or(t);
+    let age = if finish_t > 0.0 { (t - finish_t) as f32 } else { 0.0 };
+    let pop = ease_out_back((age / 0.5).clamp(0.0, 1.0));
+    if age < 0.6 {
+        ui.ctx().request_repaint();
+    }
+    let x0 = r.left() + 22.0;
+    let mut y = r.top() + 30.0;
+    // FIN DEL EP.
+    let band = Rect::from_min_size(Pos2::new(r.left() - 10.0, y), Vec2::new(r.width() * 0.78, 54.0));
+    skew_box(&p, band.translate(Vec2::new(0.0, 6.0)), 14.0, ORANGE, Stroke::NONE);
+    skew_box(&p, band, 14.0, INK, Stroke::NONE);
+    p.text(Pos2::new(x0 + 4.0, band.center().y), Align2::LEFT_CENTER, format!("FIN DEL EP.{num}"), dela(22.0), WHITE);
+    y = band.bottom() + 30.0;
+    // ×N COMBO
+    let combo = app.store.combo.max(1);
+    let size = 76.0 * (0.6 + 0.4 * pop);
+    let cr = outlined(&p, Pos2::new(x0, y), Align2::LEFT_TOP, &format!("×{combo}"), sfx(size), ORANGE, INK, 3.0);
+    p.text(Pos2::new(cr.right() + 12.0, cr.center().y - 6.0), Align2::LEFT_CENTER, "COMBO", dela(22.0), INK);
+    let sub = if combo > 1 { "capítulos seguidos sin cortar" } else { "terminá otro en 20 minutos para sumar" };
+    p.text(Pos2::new(cr.right() + 12.0, cr.center().y + 18.0), Align2::LEFT_CENTER, sub, body(11.0), INK);
+    y = cr.bottom() + 26.0;
+    // hoy
+    let day = app.store.stats.get(&store::today()).cloned().unwrap_or_default();
+    let streak = app.store.streak();
+    let cells = [(day.chapters.to_string(), "CAPS HOY"), (day.pages.to_string(), "PÁGINAS"), (format!("{}'", (day.secs / 60.0) as u32), "MINUTOS"), (streak.to_string(), "RACHA (DÍAS)")];
+    let cw = (r.width() - 44.0 - 3.0 * 8.0) / 4.0;
+    for (k, (v, lab)) in cells.iter().enumerate() {
+        let c = Rect::from_min_size(Pos2::new(x0 + k as f32 * (cw + 8.0), y), Vec2::new(cw, 70.0));
+        skew_box(&p, c, 6.0, WHITE, Stroke::new(2.5, INK));
+        p.text(Pos2::new(c.center().x, c.top() + 26.0), Align2::CENTER_CENTER, v, dela(22.0), INK);
+        p.text(Pos2::new(c.center().x, c.bottom() - 14.0), Align2::CENTER_CENTER, *lab, body(10.0), INK);
+    }
+    y += 96.0;
+    // siguiente
+    let s = &app.store.series[si];
+    let has_next = ch + 1 < s.chapters.len();
+    let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(r.width() - 44.0, 58.0));
+    if has_next {
+        let next_num = store::chapter_number(&s.chapters[ch + 1], ch + 1);
+        if skew_button(ui, b, &format!("SIGUIENTE · EP.{next_num} ▶"), ORANGE, INK, dela(17.0), Id::new("rd_next")).clicked() {
+            app.open_reader(si, ch + 1);
+            return;
+        }
+        p.text(Pos2::new(r.center().x, b.bottom() + 20.0), Align2::CENTER_TOP, "o seguí tirando para arriba", body(11.0), alpha(INK, 0.7));
+    } else {
+        skew_box(&p, b, 12.0, INK, Stroke::NONE);
+        p.text(b.center(), Align2::CENTER_CENTER, "ESTÁS AL DÍA ✓", dela(17.0), WHITE);
+        let b2 = Rect::from_min_size(Pos2::new(x0, b.bottom() + 14.0), Vec2::new(r.width() - 44.0, 46.0));
+        if skew_button(ui, b2, "VOLVER A LA BIBLIOTECA", WHITE, INK, dela(13.0), Id::new("rd_home")).clicked() {
+            app.go_tab(Screen::Home);
+        }
+    }
+}

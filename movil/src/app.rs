@@ -1,0 +1,642 @@
+//! Estado de la app, navegación (inicio · explorar · buscar · ajustes, y encima ficha y lector)
+//! y todo lo que llega de los hilos.
+use crate::jobs::{Done, Job, Jobs};
+use crate::net;
+use crate::sources::{self, Item, Query};
+use crate::store::{self, Store};
+use crate::theme;
+use eframe::egui::{self, TextureHandle};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Screen {
+    Home,
+    Explore,
+    Search,
+    Settings,
+    Guide,
+    /// Ficha de un manga (por su dirección); `Item` si todavía no está en tu biblioteca.
+    Ficha(String),
+    Reader,
+}
+
+pub enum Tex {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+#[derive(Default)]
+pub struct ExploreState {
+    pub src: String,
+    pub sort: usize,
+    pub query: String,
+    pub items: Vec<Item>,
+    pub token: u64,
+    pub loading: bool,
+    pub more: bool,
+    pub next: usize,
+    pub error: String,
+    pub scroll_to_top: bool,
+}
+
+#[derive(Default)]
+pub struct SearchState {
+    pub query: String,
+    pub token: u64,
+    pub items: Vec<Item>,
+    pub loading: bool,
+    pub asked: String,
+}
+
+#[derive(Clone)]
+pub struct Page {
+    pub url: String,
+    pub key: String,
+    /// alto / ancho (hasta que carga se supone una hoja común)
+    pub ratio: f32,
+    pub asked: bool,
+}
+
+pub struct Reader {
+    pub series: usize,
+    pub chapter: usize,
+    pub token: u64,
+    pub pages: Option<Result<Vec<Page>, String>>,
+    /// Desplazamiento (px de pantalla), zoom y corrimiento de costado.
+    pub scroll: f32,
+    pub zoom: f32,
+    pub pan_x: f32,
+    pub vel: f32,
+    pub bars: bool,
+    pub sheet: bool,
+    pub start_page: usize,
+    pub positioned: bool,
+    /// Último toque (para distinguir uno de dos toques).
+    pub tap_at: f64,
+    pub tap_pos: egui::Pos2,
+    pub pending_tap: bool,
+    pub seen: usize,
+    pub finished: bool,
+    pub finish_t: f64,
+    pub dragging_slider: bool,
+    pub moved: f32,
+    /// Proporciones del cuadro anterior (si una página de arriba cambia de alto, la lectura no salta).
+    pub ratios: Vec<f32>,
+    /// Cuánto se tiró más allá del final (para pasar al siguiente).
+    pub over: f32,
+    pub last_t: f64,
+}
+
+pub struct App {
+    pub store: Store,
+    pub jobs: Jobs,
+    pub stack: Vec<Screen>,
+    pub tab: Screen,
+    pub tex: HashMap<String, Tex>,
+    pub details: HashMap<String, Option<Result<net::Details, String>>>,
+    /// Lo que se vio de una serie que todavía no está en la biblioteca (para la ficha).
+    pub web: HashMap<String, Item>,
+    pub web_chapters: HashMap<String, Option<Result<Vec<sources::ChapterRef>, String>>>,
+    pub popular: Option<Result<(Vec<net::Trend>, String), String>>,
+    pub explore: ExploreState,
+    pub search: SearchState,
+    pub reader: Option<Reader>,
+    pub repos: HashMap<String, Result<sources::Repo, String>>,
+    pub repo_input: String,
+    pub busy: Option<String>,
+    pub ani_busy: bool,
+    pub toast: Option<(String, f64)>,
+    pub hero: usize,
+    pub hero_drag: f32,
+    pub dirty: bool,
+    pub save_at: f64,
+    pub kb_open: bool,
+    pub ficha_more: bool,
+    pub token: u64,
+    pub last_frame: f64,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(egui::Theme::Light);
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.visuals.selection.bg_fill = theme::alpha(theme::ORANGE, 0.45);
+            s.visuals.text_cursor.stroke.color = theme::INK;
+            // en el teléfono todo se toca: los arrastres de scroll no cuentan como clic
+            s.interaction.tooltip_delay = 10.0;
+        });
+        let store = Store::load();
+        sources::set_main(&store.src_main);
+        sources::set_options(&store.src_opts);
+        let jobs = Jobs::new(&cc.egui_ctx);
+        let mut app = App {
+            tab: Screen::Home,
+            stack: vec![],
+            jobs,
+            tex: HashMap::new(),
+            details: HashMap::new(),
+            web: HashMap::new(),
+            web_chapters: HashMap::new(),
+            popular: None,
+            explore: ExploreState::default(),
+            search: SearchState::default(),
+            reader: None,
+            repos: HashMap::new(),
+            repo_input: String::new(),
+            busy: None,
+            ani_busy: false,
+            toast: None,
+            hero: 0,
+            hero_drag: 0.0,
+            dirty: false,
+            save_at: 0.0,
+            kb_open: false,
+            ficha_more: false,
+            token: 1,
+            last_frame: 0.0,
+            store,
+        };
+        if !app.store.guide_seen {
+            app.stack.push(Screen::Guide);
+        }
+        app.refresh_all();
+        app
+    }
+
+    pub fn time(&self, ctx: &egui::Context) -> f64 {
+        ctx.input(|i| i.time)
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.stack.last().cloned().unwrap_or_else(|| self.tab.clone())
+    }
+
+    pub fn push(&mut self, s: Screen) {
+        if s == Screen::Reader && self.stack.last() == Some(&Screen::Reader) {
+            return;
+        }
+        self.stack.push(s);
+        self.ficha_more = false;
+    }
+
+    pub fn back(&mut self) {
+        if let Some(Screen::Reader) = self.stack.last() {
+            self.close_reader();
+        }
+        if self.stack.last() == Some(&Screen::Guide) {
+            self.store.guide_seen = true;
+            self.dirty = true;
+        }
+        self.stack.pop();
+    }
+
+    pub fn go_tab(&mut self, s: Screen) {
+        if self.stack.contains(&Screen::Reader) {
+            self.close_reader();
+        }
+        self.stack.clear();
+        if s == Screen::Explore && self.explore.items.is_empty() && !self.explore.loading {
+            self.explore_search();
+        }
+        self.tab = s;
+    }
+
+    pub fn toast(&mut self, s: impl Into<String>, t: f64) {
+        self.toast = Some((s.into(), t));
+    }
+
+    pub fn next_token(&mut self) -> u64 {
+        self.token += 1;
+        self.token
+    }
+
+    /// Imagen de una dirección (portada o página): la pide la primera vez.
+    pub fn texture(&mut self, key: &str, url: &str, max_w: u32) -> Option<TextureHandle> {
+        if url.is_empty() {
+            return None;
+        }
+        match self.tex.get(key) {
+            Some(Tex::Ready(t)) => Some(t.clone()),
+            Some(_) => None,
+            None => {
+                self.tex.insert(key.to_string(), Tex::Loading);
+                self.jobs.send(Job::Img { key: key.to_string(), url: url.to_string(), max_w });
+                None
+            }
+        }
+    }
+
+    pub fn cover(&mut self, url: &str) -> Option<TextureHandle> {
+        self.texture(url, url, 480)
+    }
+
+    /// Pide de nuevo populares y los capítulos de tu biblioteca (cada 3 horas como mucho por serie).
+    pub fn refresh_all(&mut self) {
+        if sources::main().is_some() {
+            self.popular = None;
+            self.jobs.send(Job::Popular);
+        }
+        let now = store::now();
+        for s in &self.store.series {
+            if now.saturating_sub(s.checked) > 3 * 3600 || s.chapters.is_empty() {
+                self.jobs.send(Job::Chapters { url: s.url.clone() });
+            }
+        }
+    }
+
+    /// Instala una de las fuentes sugeridas (del repositorio de Panel) con un toque.
+    pub fn install_suggested(&mut self, id: &str, t: f64) {
+        let repo = sources::panel_repo();
+        let Some(entry) = sources::suggested_entry(id) else { return };
+        if repo.is_empty() {
+            self.toast("Todavía no hay repositorio de Panel: agregalo a mano abajo", t);
+            return;
+        }
+        if !self.store.src_repos.contains(&repo) {
+            self.store.src_repos.push(repo.clone());
+            self.dirty = true;
+        }
+        if self.busy.is_none() {
+            self.busy = Some(entry.id.clone());
+            self.jobs.send(Job::Install { loc: repo, entry });
+        }
+    }
+
+    pub fn set_main_source(&mut self, id: &str) {
+        self.store.src_main = id.to_string();
+        sources::set_main(id);
+        self.dirty = true;
+        self.sources_changed();
+    }
+
+    pub fn set_source_option(&mut self, src: &str, opt: &str, k: usize) {
+        self.store.src_opts.entry(src.to_string()).or_default().insert(opt.to_string(), k);
+        sources::set_options(&self.store.src_opts);
+        self.dirty = true;
+        self.sources_changed();
+    }
+
+    pub fn uninstall_source(&mut self, id: &str) {
+        sources::uninstall(id);
+        if self.store.src_main == id {
+            let next = sources::installed().first().map(|s| s.id.clone()).unwrap_or_default();
+            self.store.src_main = next.clone();
+            sources::set_main(&next);
+        }
+        self.dirty = true;
+        self.sources_changed();
+    }
+
+    pub fn sources_changed(&mut self) {
+        self.explore = ExploreState::default();
+        self.search = SearchState::default();
+        self.refresh_all();
+    }
+
+    pub fn explore_search(&mut self) {
+        let t = self.next_token();
+        let e = &mut self.explore;
+        let Some(spec) = sources::by_id(&e.src) else {
+            e.error = "Todavía no tenés fuentes: instalá una en Ajustes.".into();
+            return;
+        };
+        e.src = spec.id.clone();
+        let sorts = &spec.filters.sorts;
+        let sort = if e.query.trim().is_empty() { sorts.get(e.sort).or(sorts.first()).map(|x| x[1].clone()).unwrap_or_default() } else { spec.filters.search_sort.clone() };
+        e.token = t;
+        e.items.clear();
+        e.loading = true;
+        e.more = true;
+        e.next = spec.browse.page_size;
+        e.error.clear();
+        e.scroll_to_top = true;
+        self.jobs.send(Job::Browse { token: t, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, ..Default::default() }, offset: 0 });
+    }
+
+    pub fn explore_more(&mut self) {
+        let e = &mut self.explore;
+        if e.loading || !e.more {
+            return;
+        }
+        let Some(spec) = sources::by_id(&e.src) else { return };
+        let sorts = &spec.filters.sorts;
+        let sort = if e.query.trim().is_empty() { sorts.get(e.sort).or(sorts.first()).map(|x| x[1].clone()).unwrap_or_default() } else { spec.filters.search_sort.clone() };
+        e.loading = true;
+        let off = e.next;
+        e.next += spec.browse.page_size;
+        self.jobs.send(Job::Browse { token: e.token, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, ..Default::default() }, offset: off });
+    }
+
+    pub fn search_go(&mut self) {
+        let q = self.search.query.trim().to_string();
+        if q.chars().count() < 2 || q == self.search.asked {
+            return;
+        }
+        let t = self.next_token();
+        self.search.asked = q.clone();
+        self.search.token = t;
+        self.search.items.clear();
+        if sources::main().is_some() {
+            self.search.loading = true;
+            self.jobs.send(Job::Browse { token: t, q: Query { text: q, sort: sources::main().map(|s| s.filters.search_sort).unwrap_or_default(), ..Default::default() }, offset: 0 });
+        }
+    }
+
+    /// Abre la ficha de un manga (y pide lo que falte).
+    pub fn open_ficha(&mut self, item: Item) {
+        let url = item.url.clone();
+        if !self.details.contains_key(&url) {
+            self.details.insert(url.clone(), None);
+            self.jobs.send(Job::Details { url: url.clone(), title: item.title.clone() });
+        }
+        if self.store.find(&url).is_none() && !self.web_chapters.contains_key(&url) {
+            self.web_chapters.insert(url.clone(), None);
+            self.jobs.send(Job::Chapters { url: url.clone() });
+        }
+        self.web.insert(url.clone(), item);
+        self.push(Screen::Ficha(url));
+    }
+
+    pub fn add_series(&mut self, url: &str) -> usize {
+        if let Some(i) = self.store.find(url) {
+            return i;
+        }
+        let it = self.web.get(url).cloned().unwrap_or(Item { title: url.to_string(), url: url.to_string(), cover: String::new() });
+        let chapters = self.web_chapters.get(url).cloned().flatten().and_then(|r| r.ok()).unwrap_or_default();
+        self.store.series.push(store::Series {
+            title: crate::sources::clean_title(&it.title, &it.url),
+            url: it.url.clone(),
+            cover: it.cover.clone(),
+            checked: if chapters.is_empty() { 0 } else { store::now() },
+            chapters,
+            ..Default::default()
+        });
+        if self.store.series.last().is_some_and(|s| s.chapters.is_empty()) {
+            self.jobs.send(Job::Chapters { url: url.to_string() });
+        }
+        self.dirty = true;
+        self.store.series.len() - 1
+    }
+
+    pub fn remove_series(&mut self, url: &str) {
+        self.store.series.retain(|s| s.url != url);
+        self.dirty = true;
+    }
+
+    /// Abre el lector en un capítulo (en la página donde quedaste si es el mismo).
+    pub fn open_reader(&mut self, si: usize, ch: usize) {
+        let Some(c) = self.store.series.get(si).and_then(|s| s.chapters.get(ch)).cloned() else { return };
+        let token = self.next_token();
+        let s = &self.store.series[si];
+        let start_page = if s.chapter == ch { s.page } else { 0 };
+        self.jobs.send(Job::Pages { token, url: c.url.clone() });
+        let s = &mut self.store.series[si];
+        s.chapter = ch;
+        s.last_read = store::now();
+        if ch == 0 || s.new_count > 0 {
+            s.new_count = 0;
+        }
+        self.dirty = true;
+        // páginas del capítulo anterior: fuera de la memoria
+        if let Some(old) = self.reader.take() {
+            self.forget_pages(&old);
+        }
+        self.reader = Some(Reader {
+            series: si,
+            chapter: ch,
+            token,
+            pages: None,
+            scroll: 0.0,
+            zoom: 1.0,
+            pan_x: 0.0,
+            vel: 0.0,
+            bars: false,
+            sheet: false,
+            start_page,
+            positioned: start_page == 0,
+            tap_at: -1.0,
+            tap_pos: egui::Pos2::ZERO,
+            pending_tap: false,
+            seen: start_page,
+            finished: false,
+            finish_t: 0.0,
+            dragging_slider: false,
+            moved: 0.0,
+            ratios: vec![],
+            over: 0.0,
+            last_t: 0.0,
+        });
+        self.push(Screen::Reader);
+    }
+
+    /// Vuelve a pedir el capítulo abierto (si falló).
+    pub fn open_reader_again(&mut self) {
+        let Some(r) = self.reader.as_ref() else { return };
+        let (si, ch) = (r.series, r.chapter);
+        self.stack.retain(|s| *s != Screen::Reader);
+        self.open_reader(si, ch);
+    }
+
+    fn forget_pages(&mut self, r: &Reader) {
+        if let Some(Ok(pages)) = &r.pages {
+            for p in pages {
+                self.tex.remove(&p.key);
+            }
+        }
+    }
+
+    pub fn close_reader(&mut self) {
+        if let Some(r) = self.reader.take() {
+            self.forget_pages(&r);
+        }
+        self.dirty = true;
+    }
+
+    /// Terminaste el capítulo: combo, estadísticas y AniList.
+    pub fn finish_chapter(&mut self, t: f64) {
+        let Some(r) = self.reader.as_mut() else { return };
+        if r.finished {
+            return;
+        }
+        r.finished = true;
+        r.finish_t = t;
+        let (si, ch) = (r.series, r.chapter);
+        let now = store::now();
+        self.store.combo = if now.saturating_sub(self.store.combo_last) < 20 * 60 { self.store.combo + 1 } else { 1 };
+        self.store.combo_last = now;
+        self.store.day().chapters += 1;
+        let s = &mut self.store.series[si];
+        s.done = s.done.max(ch + 1);
+        s.last_read = now;
+        if ch + 1 < s.chapters.len() {
+            s.chapter = ch + 1;
+            s.page = 0;
+        }
+        self.dirty = true;
+        if !self.store.anilist_token.is_empty() {
+            let s = &self.store.series[si];
+            let progress = store::chapter_number(&s.chapters[ch], ch).split('.').next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(ch as i64 + 1);
+            self.jobs.send(Job::AniSave { token: self.store.anilist_token.clone(), title: s.title.clone(), ani: s.ani_id, url: s.url.clone(), progress });
+        }
+    }
+
+    fn handle(&mut self, d: Done, t: f64, ctx: &egui::Context) {
+        match d {
+            Done::Img { key, img } => {
+                // una página de un capítulo que ya se cerró no se guarda
+                if key.starts_with("pg:") && !self.tex.contains_key(&key) {
+                    return;
+                }
+                match img {
+                    Ok(ci) => {
+                        let ratio = ci.size()[1] as f32 / ci.size()[0].max(1) as f32;
+                        let h = ctx.load_texture(&key, ci, theme::SMOOTH);
+                        if let Some(r) = self.reader.as_mut() {
+                            if let Some(Ok(pages)) = r.pages.as_mut() {
+                                if let Some(p) = pages.iter_mut().find(|p| p.key == key) {
+                                    p.ratio = ratio;
+                                }
+                            }
+                        }
+                        self.tex.insert(key, Tex::Ready(h));
+                    }
+                    Err(_) => {
+                        self.tex.insert(key, Tex::Failed);
+                    }
+                }
+            }
+            Done::Browse { token, offset, result } => {
+                if token == self.explore.token {
+                    let e = &mut self.explore;
+                    e.loading = false;
+                    match result {
+                        Ok(v) => {
+                            let ps = sources::by_id(&e.src).map(|s| s.browse.page_size).unwrap_or(32);
+                            e.more = v.len() >= ps;
+                            if offset == 0 {
+                                e.items = v;
+                            } else {
+                                for it in v {
+                                    if !e.items.iter().any(|x| x.url == it.url) {
+                                        e.items.push(it);
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            e.more = false;
+                            e.error = err;
+                        }
+                    }
+                } else if token == self.search.token {
+                    self.search.loading = false;
+                    if let Ok(v) = result {
+                        self.search.items = v;
+                    }
+                }
+            }
+            Done::Popular(r) => self.popular = Some(r),
+            Done::Chapters { url, result } => {
+                if let Some(i) = self.store.find(&url) {
+                    let s = &mut self.store.series[i];
+                    if let Ok(v) = &result {
+                        let before = s.chapters.len();
+                        if before > 0 && v.len() > before {
+                            s.new_count += v.len() - before;
+                        }
+                        s.chapters = v.clone();
+                        s.checked = store::now();
+                        self.dirty = true;
+                    }
+                }
+                self.web_chapters.insert(url, Some(result));
+            }
+            Done::Pages { token, result } => {
+                if let Some(r) = self.reader.as_mut() {
+                    if r.token == token {
+                        r.pages = Some(result.map(|v| {
+                            v.into_iter().enumerate().map(|(k, url)| Page { key: format!("pg:{token}:{k}"), url, ratio: 1.42, asked: false }).collect()
+                        }));
+                    }
+                }
+            }
+            Done::Details { url, result } => {
+                if let (Ok(d), Some(i)) = (&result, self.store.find(&url)) {
+                    if d.ani_id.is_some() && self.store.series[i].ani_id.is_none() {
+                        self.store.series[i].ani_id = d.ani_id;
+                        self.dirty = true;
+                    }
+                }
+                self.details.insert(url, Some(result));
+            }
+            Done::Repo { loc, result } => {
+                self.repos.insert(loc, result);
+            }
+            Done::Installed(r) => {
+                self.busy = None;
+                match r {
+                    Ok(spec) => {
+                        self.toast(format!("{} instalada ✓", spec.name), t);
+                        if self.store.src_main.is_empty() || sources::by_id(&self.store.src_main).is_none() {
+                            self.store.src_main = spec.id.clone();
+                            sources::set_main(&spec.id);
+                        }
+                        self.dirty = true;
+                        self.sources_changed();
+                    }
+                    Err(e) => self.toast(format!("No se pudo instalar: {e}"), t),
+                }
+            }
+            Done::AniLogin(r) => {
+                self.ani_busy = false;
+                match r {
+                    Ok((token, name)) => {
+                        self.store.anilist_token = token;
+                        self.store.anilist_user = name.clone();
+                        self.dirty = true;
+                        self.toast(format!("AniList conectado · {name}"), t);
+                    }
+                    Err(e) => self.toast(format!("AniList: {e}"), t),
+                }
+            }
+            Done::AniLinked { url, id } => {
+                if let (Some(i), Some(id)) = (self.store.find(&url), id) {
+                    self.store.series[i].ani_id = Some(id);
+                    self.dirty = true;
+                }
+            }
+            Done::Msg(m) => self.toast(m, t),
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let t = self.time(&ctx);
+        while let Ok(d) = self.jobs.rx.try_recv() {
+            self.handle(d, t, &ctx);
+        }
+        // botón "atrás" del teléfono
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.stack.is_empty() {
+            self.back();
+        }
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG)).show(ui, |ui| {
+            crate::ui::draw(self, ui, t);
+        });
+        // teclado en pantalla: aparece cuando hay un campo de texto activo
+        let wants = ctx.egui_wants_keyboard_input();
+        if wants != self.kb_open {
+            self.kb_open = wants;
+            crate::platform::keyboard(wants);
+        }
+        if self.dirty && t - self.save_at > 1.0 {
+            self.store.save();
+            self.dirty = false;
+            self.save_at = t;
+        }
+        self.last_frame = t;
+    }
+}

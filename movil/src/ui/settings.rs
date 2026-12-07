@@ -1,0 +1,307 @@
+//! Ajustes (fuentes, idioma, repositorios, AniList) y Primeros pasos.
+use super::*;
+use crate::app::App;
+use crate::jobs::Job;
+use crate::sources;
+
+const BURNT: Color32 = Color32::from_rgb(0xb3, 0x3a, 0x0a);
+
+/// Cartel con título y borde, que crece hacia abajo; devuelve el alto usado.
+fn card(p: &egui::Painter, r: Rect, n: Option<&str>, title: &str) {
+    skew_box(p, r.translate(Vec2::splat(5.0)), 0.0, INK, Stroke::NONE);
+    p.rect_filled(r, 0.0, WHITE);
+    p.rect_stroke(r, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
+    let mut x = r.left() + 16.0;
+    if let Some(n) = n {
+        filled_num(p, Pos2::new(x, r.top() + 8.0), Align2::LEFT_TOP, n, 34.0, 1.0, false);
+        x += 44.0;
+    }
+    p.text(Pos2::new(x, r.top() + 16.0), Align2::LEFT_TOP, title, dela(16.0), INK);
+}
+
+fn chip_w(s: &str) -> f32 {
+    s.chars().count() as f32 * 8.0 + 26.0
+}
+
+/// Cuántos renglones ocupan los chips en ese ancho.
+fn chip_rows(items: &[String], x0: f32, right: f32) -> usize {
+    let (mut x, mut rows) = (x0, 1);
+    for s in items {
+        let w = chip_w(s);
+        if x + w > right && x > x0 {
+            x = x0;
+            rows += 1;
+        }
+        x += w + 8.0;
+    }
+    rows
+}
+
+/// Una fila de chips; devuelve el que se tocó.
+fn chips(ui: &mut egui::Ui, x0: f32, y: &mut f32, right: f32, items: &[String], on: usize, id: &str) -> Option<usize> {
+    let mut x = x0;
+    let mut hit = None;
+    for (k, s) in items.iter().enumerate() {
+        let w = chip_w(s);
+        if x + w > right && x > x0 {
+            x = x0;
+            *y += 40.0;
+        }
+        let sel = k == on;
+        if skew_button(ui, Rect::from_min_size(Pos2::new(x, *y), Vec2::new(w, 32.0)), s, if sel { ORANGE } else { WHITE }, INK, body(12.0), Id::new((id, k))).clicked() && !sel {
+            hit = Some(k);
+        }
+        x += w + 8.0;
+    }
+    *y += 40.0;
+    hit
+}
+
+pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+    let w = r.width();
+    let installed = sources::installed();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+        egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
+            let est = 1500.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
+            let p = ui.painter().clone();
+            // título
+            let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 34.0), Vec2::new(w * 0.7, 54.0));
+            skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
+            skew_box(&p, band, 14.0, INK, Stroke::NONE);
+            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, "AJUSTES", dela(26.0), WHITE);
+            let x0 = area.left() + 18.0;
+            let cw = w - 36.0;
+            let mut y = band.bottom() + 30.0;
+
+            // primeros pasos
+            let gb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+            if skew_button(ui, gb, "? PRIMEROS PASOS", WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
+                app.push(Screen::Guide);
+            }
+            y += 70.0;
+
+            // ---------- tus fuentes ----------
+            section(&p, Pos2::new(x0, y), "TUS FUENTES", true);
+            y += 42.0;
+            if installed.is_empty() {
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo.", 13.0, cw - 8.0, 80.0);
+                y += h + 16.0;
+            }
+            let main = sources::main().map(|s| s.id).unwrap_or_default();
+            for s in &installed {
+                let top = y;
+                let is_main = s.id == main;
+                let mut h = 66.0 + 44.0 + 6.0;
+                for o in &s.options {
+                    let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
+                    h += 24.0 + chip_rows(&names, x0 + 16.0, x0 + cw - 12.0) as f32 * 40.0;
+                }
+                let cr = Rect::from_min_size(Pos2::new(x0, top), Vec2::new(cw, h));
+                card(&p, cr, None, &s.name.to_uppercase());
+                let lang = if s.lang.is_empty() { String::new() } else { format!(" · {}", s.lang) };
+                p.text(Pos2::new(x0 + 16.0, top + 42.0), Align2::LEFT_TOP, format!("v{}{}", s.version, lang), body(11.0), INK);
+                let rb = Rect::from_min_size(Pos2::new(cr.right() - 96.0, top + 12.0), Vec2::new(82.0, 30.0));
+                if skew_button(ui, rb, "QUITAR", WHITE, INK, body(11.0), Id::new(("cfg_rm", &s.id))).clicked() {
+                    app.uninstall_source(&s.id);
+                    app.toast(format!("{} quitada", s.name), t);
+                }
+                let mut yy = top + 66.0;
+                if is_main {
+                    let mr = Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0));
+                    skew_box(&p, mr, 8.0, INK, Stroke::NONE);
+                    p.text(mr.center(), Align2::CENTER_CENTER, "★ PRINCIPAL", dela(12.0), ORANGE);
+                    p.text(Pos2::new(mr.right() + 10.0, mr.center().y), Align2::LEFT_CENTER, "da Populares", body(11.0), INK);
+                } else if skew_button(ui, Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0)), "USAR COMO PRINCIPAL", WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
+                    app.set_main_source(&s.id);
+                }
+                yy += 44.0;
+                for o in &s.options {
+                    p.text(Pos2::new(x0 + 16.0, yy + 8.0), Align2::LEFT_CENTER, o.name.to_uppercase(), dela(11.0), BURNT);
+                    let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
+                    let on = sources::choice_of(s, o);
+                    let mut cy = yy + 24.0;
+                    if let Some(k) = chips(ui, x0 + 16.0, &mut cy, cr.right() - 12.0, &names, on, &format!("opt_{}_{}", s.id, o.id)) {
+                        app.set_source_option(&s.id, &o.id, k);
+                    }
+                    yy = cy;
+                }
+                y = top + h + 18.0;
+            }
+
+            // ---------- sugeridas ----------
+            y += 8.0;
+            section(&p, Pos2::new(x0, y), "SUGERIDAS · UN TOQUE", false);
+            y += 42.0;
+            for (id, name, desc) in sources::SUGGESTED {
+                let have = installed.iter().any(|s| s.id == *id);
+                let cr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 76.0));
+                card(&p, cr, None, &name.to_uppercase());
+                p.text(Pos2::new(x0 + 16.0, y + 44.0), Align2::LEFT_TOP, *desc, body(11.0), INK);
+                let br = Rect::from_min_size(Pos2::new(cr.right() - 128.0, y + 20.0), Vec2::new(114.0, 36.0));
+                if have {
+                    skew_box(&p, br, 8.0, INK, Stroke::NONE);
+                    p.text(br.center(), Align2::CENTER_CENTER, "✓ LISTA", dela(12.0), WHITE);
+                } else if app.busy.as_deref() == Some(*id) {
+                    skew_box(&p, br, 8.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                    p.text(br.center(), Align2::CENTER_CENTER, "…", dela(14.0), INK);
+                    ui.ctx().request_repaint();
+                } else if skew_button(ui, br, "+ INSTALAR", ORANGE, INK, dela(12.0), Id::new(("cfg_sug", *id))).clicked() {
+                    app.install_suggested(id, t);
+                }
+                y += 92.0;
+            }
+
+            // ---------- otro repositorio ----------
+            y += 8.0;
+            section(&p, Pos2::new(x0, y), "OTRO REPOSITORIO", true);
+            y += 42.0;
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Pegá la dirección de un repositorio de fuentes para Panel (de GitHub o donde sea).", 12.0, cw - 8.0, 60.0);
+            y += h + 10.0;
+            let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 104.0, 44.0));
+            let resp = text_field(ui, fr, &mut app.repo_input, "github.com/usuario/repo", "cfg_repo");
+            let go = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(94.0, 44.0));
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (skew_button(ui, go, "VER", ORANGE, INK, dela(14.0), Id::new("cfg_repo_go")).clicked() || enter) && !app.repo_input.trim().is_empty() {
+                let loc = app.repo_input.trim().to_string();
+                app.repos.remove(&loc);
+                app.jobs.send(Job::RepoFetch { loc: loc.clone() });
+                if !app.store.src_repos.contains(&loc) {
+                    app.store.src_repos.push(loc);
+                    app.dirty = true;
+                }
+            }
+            y += 60.0;
+            let repos: Vec<(String, Result<sources::Repo, String>)> = app.repos.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            for (loc, res) in repos {
+                match res {
+                    Err(e) => {
+                        let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("{loc}: {e}"), 12.0, cw - 8.0, 60.0);
+                        y += h + 12.0;
+                    }
+                    Ok(repo) => {
+                        p.text(Pos2::new(x0 + 4.0, y), Align2::LEFT_TOP, repo.name.to_uppercase(), dela(13.0), INK);
+                        y += 26.0;
+                        for e in &repo.sources {
+                            let have = installed.iter().any(|s| s.id == e.id);
+                            let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+                            skew_box(&p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
+                            let extra = if e.nsfw { " · +18" } else { "" };
+                            p.text(Pos2::new(rr.left() + 14.0, rr.center().y), Align2::LEFT_CENTER, format!("{} · {}{extra}", e.name, e.lang), body(13.0), INK);
+                            let br = Rect::from_min_size(Pos2::new(rr.right() - 96.0, rr.top() + 7.0), Vec2::new(84.0, 32.0));
+                            if have {
+                                p.text(br.center(), Align2::CENTER_CENTER, "✓", dela(15.0), INK);
+                            } else if skew_button(ui, br, "+", ORANGE, INK, dela(15.0), Id::new(("cfg_inst", &loc, &e.id))).clicked() && app.busy.is_none() {
+                                app.busy = Some(e.id.clone());
+                                app.jobs.send(Job::Install { loc: loc.clone(), entry: e.clone() });
+                            }
+                            y += 54.0;
+                        }
+                        y += 6.0;
+                    }
+                }
+            }
+
+            // ---------- AniList ----------
+            y += 14.0;
+            section(&p, Pos2::new(x0, y), "ANILIST", false);
+            y += 42.0;
+            let connected = !app.store.anilist_token.is_empty();
+            let txt = if connected { format!("Conectado como {}. Cada capítulo que terminás se anota solo.", app.store.anilist_user) } else { "Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList.".to_string() };
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &txt, 13.0, cw - 8.0, 80.0);
+            y += h + 12.0;
+            let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+            if connected {
+                if skew_button(ui, ab, "DESCONECTAR", WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {
+                    app.store.anilist_token.clear();
+                    app.store.anilist_user.clear();
+                    app.dirty = true;
+                }
+            } else if app.ani_busy {
+                skew_box(&p, ab, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                p.text(ab.center(), Align2::CENTER_CENTER, "aceptá en el navegador y volvé…", body(13.0), INK);
+            } else if skew_button(ui, ab, "CONECTAR ANILIST", ORANGE, INK, dela(14.0), Id::new("cfg_ani")).clicked() {
+                app.ani_busy = true;
+                app.jobs.send(Job::AniLogin);
+            }
+            y += 80.0;
+            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android", env!("CARGO_PKG_VERSION")), body(11.0), alpha(INK, 0.6));
+        });
+    });
+}
+
+pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+    let w = r.width();
+    let have_src = !sources::installed().is_empty();
+    let have_series = !app.store.series.is_empty();
+    let mut close = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+        egui::ScrollArea::vertical().id_salt("guide").auto_shrink([false, false]).show(ui, |ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, 980.0), egui::Sense::hover());
+            let p = ui.painter().clone();
+            let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 40.0), Vec2::new(w * 0.86, 58.0));
+            skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
+            skew_box(&p, band, 14.0, INK, Stroke::NONE);
+            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, "PRIMEROS PASOS", dela(24.0), WHITE);
+            let x0 = area.left() + 18.0;
+            let cw = w - 36.0;
+            let mut y = band.bottom() + 24.0;
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Tres cosas y ya estás leyendo. Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
+            y += h + 22.0;
+
+            // 1. fuente
+            let c1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 272.0));
+            card(&p, c1, Some("1"), "INSTALÁ UNA FUENTE");
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Panel no trae sitios adentro: vos elegís de dónde leer. Con un toque:", 13.0, cw - 32.0, 60.0);
+            let mut by = y + 64.0 + h;
+            for (id, name, desc) in sources::SUGGESTED {
+                let have = sources::by_id(id).is_some();
+                let br = Rect::from_min_size(Pos2::new(x0 + 16.0, by), Vec2::new(cw - 32.0, 44.0));
+                if have {
+                    skew_box(&p, br, 10.0, INK, Stroke::NONE);
+                    p.text(br.center(), Align2::CENTER_CENTER, format!("✓ {} LISTA", name.to_uppercase()), dela(13.0), WHITE);
+                } else if app.busy.as_deref() == Some(*id) {
+                    skew_box(&p, br, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                    p.text(br.center(), Align2::CENTER_CENTER, "instalando…", body(13.0), INK);
+                    ui.ctx().request_repaint();
+                } else if skew_button(ui, br, &format!("+ {}", name.to_uppercase()), ORANGE, INK, dela(13.0), Id::new(("g_sug", *id))).clicked() {
+                    app.install_suggested(id, t);
+                }
+                p.text(Pos2::new(br.left() + 4.0, br.bottom() + 3.0), Align2::LEFT_TOP, *desc, body(10.0), INK);
+                by += 66.0;
+            }
+            y = c1.bottom() + 26.0;
+
+            // 2. mangas
+            let c2 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 168.0));
+            card(&p, c2, Some("2"), "AGREGÁ MANGAS");
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "En Explorar o Buscar tocá una portada y después + AGREGAR. Los que vas leyendo aparecen grandes en la Biblioteca.", 13.0, cw - 32.0, 80.0);
+            let b2 = Rect::from_min_size(Pos2::new(x0 + 16.0, y + 66.0 + h), Vec2::new(170.0, 40.0));
+            if have_series {
+                p.text(b2.left_center(), Align2::LEFT_CENTER, "✓ ya tenés mangas", dela(13.0), INK);
+            } else if skew_button(ui, b2, "EXPLORAR →", if have_src { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("g_exp")).clicked() {
+                app.store.guide_seen = true;
+                app.dirty = true;
+                app.go_tab(Screen::Explore);
+            }
+            y = c2.bottom() + 26.0;
+
+            // 3. AniList
+            let c3 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 132.0));
+            card(&p, c3, Some("3"), "ANILIST (OPCIONAL)");
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Si usás AniList, conectalo en Ajustes y cada capítulo terminado se anota solo.", 13.0, cw - 32.0, 80.0);
+            if !app.store.anilist_token.is_empty() {
+                p.text(Pos2::new(x0 + 16.0, y + 70.0 + h), Align2::LEFT_TOP, "✓ conectado", dela(13.0), INK);
+            }
+            y = c3.bottom() + 30.0;
+
+            let done = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 56.0));
+            if skew_button(ui, done, "LISTO, A LEER ▶", if have_src { ORANGE } else { WHITE }, INK, dela(17.0), Id::new("g_done")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        app.back();
+    }
+}

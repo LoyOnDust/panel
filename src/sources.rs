@@ -1,0 +1,1447 @@
+//! Fuentes de manga instalables.
+//!
+//! Panel no trae ninguna fuente adentro: cada una es un archivo .json chico que dice dónde buscar,
+//! cómo leer la lista de capítulos y de dónde sacar las páginas (con selectores CSS). Un "repositorio"
+//! es un index.json con la lista de esos archivos; se agrega pegando su dirección (o una ruta local)
+//! en F3 › Fuentes. Las fuentes instaladas quedan en %APPDATA%\Panel\fuentes\<id>.json.
+//!
+//! Fuentes HTML (format "html", lo normal): "css" toma el texto; "css@attr" un atributo; "last:css" el último;
+//! varias opciones se separan con " | " (gana la primera que dé algo). Selector vacío = el elemento mismo.
+//!
+//! Fuentes con API (format "json"): las reglas son rutas ("data", "attributes.title.en", "title.*" = el primer
+//! valor, "tags[*]" = todos, "relationships[type=cover_art]" = el que cumpla) o plantillas con rutas entre
+//! llaves: "https://sitio/{id}" ("{$.x}" lee desde la raíz de la respuesta, "{.}" es el valor mismo).
+use scraper::{ElementRef, Html, Selector};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock, RwLock};
+
+// ============================== formato ==============================
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Spec {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub lang: String,
+    #[serde(default)]
+    pub version: u32,
+    /// Dirección principal (https://sitio.com). Las series y capítulos de este sitio usan esta fuente.
+    pub base: String,
+    /// Otros sitios que también son de esta fuente (por ejemplo donde están las imágenes).
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// Espera mínima entre pedidos al sitio (sé amable: los sitios chicos lo agradecen).
+    #[serde(default)]
+    pub delay_ms: u64,
+    /// Encabezados para todos los pedidos (Referer, etc).
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    pub browse: Browse,
+    pub chapters: Chapters,
+    pub pages: Pages,
+    #[serde(default)]
+    pub details: Option<DetailsSpec>,
+    #[serde(default)]
+    pub filters: Filters,
+    /// Filas extra de Explorar: nombre y orden.
+    #[serde(default)]
+    pub rows: Vec<Row>,
+    /// Parte de la dirección que tienen las series (sirve para importar una página guardada). Ej: "/series/".
+    #[serde(default)]
+    pub series_path: String,
+    /// Si la página de la serie trae un enlace a AniList (sirve para unir tu lista sola).
+    #[serde(default)]
+    pub anilist_links: bool,
+    /// Solo para mayores (se avisa al instalar).
+    #[serde(default)]
+    pub nsfw: bool,
+    /// "html" (páginas) o "json" (API).
+    #[serde(default)]
+    pub format: String,
+    /// Opciones que elige quien la usa (por ejemplo el idioma). Cada elección define variables para las direcciones.
+    #[serde(default)]
+    pub options: Vec<SrcOption>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SrcOption {
+    pub id: String,
+    pub name: String,
+    pub choices: Vec<Choice>,
+    #[serde(default)]
+    pub default: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Choice {
+    pub name: String,
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+}
+
+impl Spec {
+    fn json(&self) -> bool {
+        self.format.eq_ignore_ascii_case("json")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Browse {
+    /// Variables: {base} {query} {sort} {order} {offset} {page} {filters} y las de `vars`.
+    pub url: String,
+    #[serde(default = "d32")]
+    pub page_size: usize,
+    /// Cada resultado.
+    pub item: String,
+    pub title: String,
+    #[serde(default = "d_href")]
+    pub link: String,
+    #[serde(default)]
+    pub cover: String,
+    /// Reemplazos en la dirección de la portada (por ejemplo miniatura → normal).
+    #[serde(default)]
+    pub cover_replace: Vec<[String; 2]>,
+    /// Caracteres que se sacan del texto buscado.
+    #[serde(default)]
+    pub query_strip: String,
+    /// Valores para {order}: [ascendente, descendente].
+    #[serde(default)]
+    pub order_values: Option<[String; 2]>,
+    /// Si se busca con texto, {query_part} queda "&<este nombre>=<texto>" (y vacío si no se busca).
+    #[serde(default)]
+    pub query_param: String,
+    /// Variables fijas extra para la dirección.
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Chapters {
+    /// Variables: {series} (dirección de la serie) y {series_id}.
+    pub url: String,
+    /// Cómo sacar {series_id} de la dirección: lo que viene después de `after` hasta la próxima "/".
+    #[serde(default)]
+    pub id_after: String,
+    pub item: String,
+    pub name: String,
+    #[serde(default = "d_href")]
+    pub link: String,
+    #[serde(default)]
+    pub date: String,
+    /// La página los lista del último al primero.
+    #[serde(default)]
+    pub newest_first: bool,
+    /// API con páginas: cuántos trae cada pedido ({offset} avanza) y dónde dice el total.
+    #[serde(default)]
+    pub page_size: usize,
+    #[serde(default)]
+    pub total: String,
+    /// Se saltean los que tengan algo en esta regla (por ejemplo capítulos que están en otro sitio).
+    #[serde(default)]
+    pub skip_if: String,
+    /// Si dos traen lo mismo en esta regla (el número), queda el primero.
+    #[serde(default)]
+    pub dedupe: String,
+    /// Ordenar por el número de `dedupe`.
+    #[serde(default)]
+    pub sort_by_number: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pages {
+    /// Variables: {chapter} y {chapter_id}.
+    pub url: String,
+    #[serde(default)]
+    pub id_after: String,
+    /// JSON: la lista de imágenes y cómo armar cada dirección.
+    #[serde(default)]
+    pub item: String,
+    #[serde(default)]
+    pub image: String,
+    /// Se prueban en orden; gana el primero que encuentre 2 o más imágenes.
+    #[serde(default)]
+    pub images: Vec<String>,
+    /// Atributos donde puede estar la imagen (las páginas con carga diferida usan data-src).
+    #[serde(default = "d_img_attrs")]
+    pub attrs: Vec<String>,
+    /// Si no aparece nada, se pide de nuevo con estos encabezados.
+    #[serde(default)]
+    pub retry_headers: BTreeMap<String, String>,
+    /// Último recurso: imágenes cuya dirección contenga alguna de estas palabras.
+    #[serde(default)]
+    pub fallback_contains: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DetailsSpec {
+    /// Dirección de la ficha (si no es la de la serie). Variables: {series} {series_id}.
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub id_after: String,
+    /// Regla para el número de AniList de la serie.
+    #[serde(default)]
+    pub anilist: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub synopsis: String,
+    #[serde(default)]
+    pub genres: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub year: String,
+    /// Para fichas armadas como "Etiqueta: valor": cada `item` tiene un `label`;
+    /// `fields` dice qué campo es cada etiqueta ("synopsis=p", "genres=a"...).
+    #[serde(default)]
+    pub labeled: Option<Labeled>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Labeled {
+    pub item: String,
+    pub label: String,
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Filters {
+    /// Órdenes (nombre visible, valor). El primero es "Populares".
+    #[serde(default)]
+    pub sorts: Vec<[String; 2]>,
+    /// Orden al buscar con texto.
+    #[serde(default)]
+    pub search_sort: String,
+    #[serde(default)]
+    pub types: Option<Group>,
+    #[serde(default)]
+    pub tags: Option<Group>,
+    #[serde(default)]
+    pub status: Option<Group>,
+    /// Etiquetas que siempre se excluyen.
+    #[serde(default)]
+    pub always_exclude: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Group {
+    pub param: String,
+    #[serde(default)]
+    pub exclude_param: String,
+    /// (nombre visible, valor)
+    #[serde(default)]
+    pub options: Vec<[String; 2]>,
+    /// O pedirlas al sitio (por ejemplo los géneros de una API).
+    #[serde(default)]
+    pub options_from: Option<OptionsFrom>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OptionsFrom {
+    pub url: String,
+    pub item: String,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Row {
+    pub name: String,
+    pub sort: String,
+}
+
+fn d32() -> usize {
+    32
+}
+fn d_href() -> String {
+    "@href".into()
+}
+fn d_img_attrs() -> Vec<String> {
+    vec!["src".into(), "data-src".into(), "data-lazy-src".into()]
+}
+
+/// index.json de un repositorio.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Repo {
+    pub name: String,
+    #[serde(default)]
+    pub sources: Vec<RepoEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub lang: String,
+    #[serde(default)]
+    pub version: u32,
+    /// Archivo de la fuente, relativo al index.json (o dirección completa).
+    pub file: String,
+    #[serde(default)]
+    pub nsfw: bool,
+}
+
+/// Lo que se le pide a una fuente (sirve igual para buscar y para el catálogo con filtros).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Query {
+    /// Id de la fuente; vacío = la principal.
+    pub src: String,
+    pub text: String,
+    pub sort: String,
+    pub ascending: bool,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub status: Vec<String>,
+    pub types: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub title: String,
+    pub url: String,
+    pub cover: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChapterRef {
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub date: String,
+}
+
+// ============================== sugeridas ==============================
+
+/// Repositorio oficial de fuentes de Panel (completalo al publicar, por ejemplo
+/// "https://github.com/usuario/panel-fuentes"). Vacío = se busca una carpeta panel-fuentes junto al programa.
+pub const PANEL_REPO: &str = "";
+
+/// Fuentes que se ofrecen con un clic: (id, nombre, de qué se trata).
+pub const SUGGESTED: &[(&str, &str, &str)] = &[
+    ("mangadex", "MangaDex", "Español, inglés y más · elegís el idioma"),
+    ("weebcentral", "WeebCentral", "Inglés · catálogo enorme y al día"),
+];
+
+/// Dónde está el repositorio de Panel (vacío si no hay).
+pub fn panel_repo() -> String {
+    if !PANEL_REPO.is_empty() {
+        return PANEL_REPO.to_string();
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    for dir in exe.ancestors().skip(1).take(4) {
+        let d = dir.join("panel-fuentes");
+        if d.join("index.json").exists() {
+            return d.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
+pub fn suggested_entry(id: &str) -> Option<RepoEntry> {
+    SUGGESTED.iter().find(|s| s.0 == id).map(|s| RepoEntry { id: s.0.into(), name: s.1.into(), lang: String::new(), version: 0, file: format!("{}.json", s.0), nsfw: false })
+}
+
+// ============================== instaladas ==============================
+
+pub fn dir() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into()).join("Panel").join("fuentes")
+}
+
+fn cache() -> &'static RwLock<Vec<Spec>> {
+    static C: OnceLock<RwLock<Vec<Spec>>> = OnceLock::new();
+    C.get_or_init(|| RwLock::new(load_dir()))
+}
+
+fn main_id() -> &'static RwLock<String> {
+    static M: OnceLock<RwLock<String>> = OnceLock::new();
+    M.get_or_init(|| RwLock::new(String::new()))
+}
+
+fn load_dir() -> Vec<Spec> {
+    let mut v: Vec<Spec> = std::fs::read_dir(dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|s| serde_json::from_str::<Spec>(&s).ok())
+        .collect();
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v
+}
+
+pub fn reload() {
+    *cache().write().unwrap_or_else(|e| e.into_inner()) = load_dir();
+}
+
+pub fn installed() -> Vec<Spec> {
+    cache().read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Lo elegido en las opciones de cada fuente: id de fuente → id de opción → elección.
+fn chosen() -> &'static RwLock<BTreeMap<String, BTreeMap<String, usize>>> {
+    static O: OnceLock<RwLock<BTreeMap<String, BTreeMap<String, usize>>>> = OnceLock::new();
+    O.get_or_init(Default::default)
+}
+
+pub fn set_options(m: &BTreeMap<String, BTreeMap<String, usize>>) {
+    *chosen().write().unwrap_or_else(|e| e.into_inner()) = m.clone();
+}
+
+/// Qué elección está activa en una opción (la guardada o la de fábrica).
+pub fn choice_of(spec: &Spec, opt: &SrcOption) -> usize {
+    let m = chosen().read().unwrap_or_else(|e| e.into_inner());
+    m.get(&spec.id).and_then(|o| o.get(&opt.id)).copied().unwrap_or(opt.default).min(opt.choices.len().saturating_sub(1))
+}
+
+/// Variables fijas de la fuente: {base} y las de las opciones elegidas.
+fn spec_vars(spec: &Spec) -> Vec<(String, String)> {
+    let mut v = vec![("base".to_string(), spec.base.trim_end_matches('/').to_string())];
+    for o in &spec.options {
+        if let Some(c) = o.choices.get(choice_of(spec, o)) {
+            v.extend(c.vars.clone());
+        }
+    }
+    v
+}
+
+/// Arma una dirección: variables propias + las de la fuente. En las API, los [] van codificados.
+fn url_of(spec: &Spec, tpl: &str, own: &[(&str, String)]) -> String {
+    let mut s = fill(tpl, own);
+    for (k, v) in spec_vars(spec) {
+        s = s.replace(&format!("{{{k}}}"), &v);
+    }
+    if spec.json() {
+        if let Some((a, q)) = s.split_once('?') {
+            s = format!("{a}?{}", q.replace('[', "%5B").replace(']', "%5D"));
+        }
+    }
+    s
+}
+
+fn id_from(url: &str, after: &str) -> String {
+    if after.is_empty() {
+        return String::new();
+    }
+    url.split(after).nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("").to_string()
+}
+
+/// La fuente que alimenta Populares y las filas de Explorar (la elegís en F3 › Fuentes).
+pub fn set_main(id: &str) {
+    *main_id().write().unwrap_or_else(|e| e.into_inner()) = id.to_string();
+}
+
+pub fn main() -> Option<Spec> {
+    let id = main_id().read().unwrap_or_else(|e| e.into_inner()).clone();
+    let all = cache().read().unwrap_or_else(|e| e.into_inner());
+    all.iter().find(|s| s.id == id).or_else(|| all.first()).cloned()
+}
+
+pub fn by_id(id: &str) -> Option<Spec> {
+    if id.is_empty() {
+        return main();
+    }
+    cache().read().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.id == id).cloned()
+}
+
+fn host(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let h = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    h.strip_prefix("www.").map(String::from).unwrap_or(h)
+}
+
+/// Hosts de imágenes que aparecieron en cada fuente (para mandar sus encabezados al bajar).
+fn seen_hosts() -> &'static Mutex<HashMap<String, String>> {
+    static H: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    H.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_hosts<'a>(spec: &Spec, urls: impl Iterator<Item = &'a String>) {
+    let mut m = seen_hosts().lock().unwrap_or_else(|e| e.into_inner());
+    for u in urls {
+        let h = host(u);
+        if !h.is_empty() {
+            m.entry(h).or_insert_with(|| spec.id.clone());
+        }
+    }
+}
+
+/// La fuente a la que pertenece una dirección (serie, capítulo o imagen).
+pub fn for_url(url: &str) -> Option<Spec> {
+    let h = host(url);
+    if h.is_empty() {
+        return None;
+    }
+    let all = cache().read().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = all.iter().find(|s| host(&s.base) == h || s.hosts.iter().any(|x| host(x) == h || h.ends_with(&format!(".{}", host(x))))) {
+        return Some(s.clone());
+    }
+    let id = seen_hosts().lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned()?;
+    all.iter().find(|s| s.id == id).cloned()
+}
+
+/// Encabezados para bajar algo de esa dirección (vacío si no es de ninguna fuente).
+pub fn headers_for(url: &str) -> Vec<(String, String)> {
+    for_url(url).map(|s| s.headers.into_iter().collect()).unwrap_or_default()
+}
+
+/// Nombre de la fuente de una serie ("WeebCentral"), para los textos.
+pub fn name_for(url: &str) -> String {
+    for_url(url).map(|s| s.name).unwrap_or_else(|| "la fuente".into())
+}
+
+pub fn main_name() -> String {
+    main().map(|s| s.name).unwrap_or_else(|| "tus fuentes".into())
+}
+
+/// Títulos que no son títulos: a veces una página trae el texto de la imagen ("cover") en vez del nombre.
+const GENERIC: [&str; 9] = ["cover", "portada", "tapa", "image", "imagen", "thumbnail", "thumb", "poster", "img"];
+
+/// Arregla un título raro: le saca un " cover" del final y, si queda una palabra genérica o nada,
+/// usa el nombre que figura en la dirección de la serie (en WeebCentral es el título real).
+pub fn clean_title(title: &str, url: &str) -> String {
+    let mut t = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    for g in GENERIC {
+        let low = t.to_lowercase();
+        for suf in [format!(" {g}"), format!(" - {g}"), format!(" · {g}")] {
+            if low.ends_with(&suf) && t.len() > suf.len() {
+                t.truncate(t.len() - suf.len());
+                t = t.trim().to_string();
+            }
+        }
+    }
+    let low = t.to_lowercase();
+    if t.is_empty() || GENERIC.contains(&low.as_str()) || t.starts_with("http") {
+        if let Some(s) = slug_title(url) {
+            return s;
+        }
+    }
+    t
+}
+
+/// "https://sitio/series/01ABC/Zetman" → "Zetman" (si el final de la dirección es un nombre y no un código).
+pub fn slug_title(url: &str) -> Option<String> {
+    let path = url.split("://").nth(1).unwrap_or(url).split(['?', '#']).next().unwrap_or("");
+    let last = path.split('/').filter(|s| !s.is_empty()).skip(1).last()?;
+    let letters = last.chars().filter(|c| c.is_alphabetic()).count();
+    let digits = last.chars().filter(|c| c.is_ascii_digit()).count();
+    // un código (01J7…, uuid) no sirve como título
+    if letters < 2 || digits > letters || (last.len() >= 20 && !last.contains(['-', '_', '%'])) {
+        return None;
+    }
+    let dec = last.replace("%20", " ").replace("%27", "'").replace("%3A", ":").replace("%2C", ",");
+    Some(dec.replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+// ============================== repositorios ==============================
+
+fn read_any(loc: &str) -> Result<String, String> {
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        crate::net::get_text(loc)
+    } else {
+        let p = loc.strip_prefix("file:").unwrap_or(loc);
+        std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))
+    }
+}
+
+/// Dirección completa del index.json (se acepta la carpeta o el repo de GitHub).
+pub fn repo_index(loc: &str) -> String {
+    let l = loc.trim().trim_end_matches('/');
+    if l.ends_with(".json") {
+        return l.to_string();
+    }
+    // github.com/usuario/repo → raw.githubusercontent.com/usuario/repo/HEAD/index.json
+    if let Some(rest) = l.strip_prefix("https://github.com/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        if parts.len() >= 2 {
+            let sub = if parts.len() > 4 && parts[2] == "tree" { format!("{}/{}", parts[3], parts[4..].join("/")) } else { "HEAD".to_string() };
+            return format!("https://raw.githubusercontent.com/{}/{}/{}/index.json", parts[0], parts[1], sub);
+        }
+    }
+    if l.starts_with("http") {
+        format!("{l}/index.json")
+    } else {
+        PathBuf::from(l).join("index.json").to_string_lossy().into_owned()
+    }
+}
+
+pub fn fetch_repo(loc: &str) -> Result<Repo, String> {
+    let idx = repo_index(loc);
+    let txt = read_any(&idx)?;
+    serde_json::from_str::<Repo>(&txt).map_err(|e| format!("el index.json no se entiende: {e}"))
+}
+
+fn sibling(index: &str, file: &str) -> String {
+    if file.starts_with("http") || PathBuf::from(file).is_absolute() {
+        return file.to_string();
+    }
+    if index.starts_with("http") {
+        let base = index.rsplit_once('/').map(|(a, _)| a).unwrap_or(index);
+        format!("{base}/{file}")
+    } else {
+        PathBuf::from(index).with_file_name(file).to_string_lossy().into_owned()
+    }
+}
+
+/// Baja una fuente del repositorio, revisa que se entienda y la deja instalada.
+pub fn install(repo_loc: &str, entry: &RepoEntry) -> Result<Spec, String> {
+    let idx = repo_index(repo_loc);
+    let txt = read_any(&sibling(&idx, &entry.file))?;
+    let spec: Spec = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", entry.file))?;
+    validate(&spec)?;
+    std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    std::fs::write(dir().join(format!("{}.json", safe_id(&spec.id))), txt).map_err(|e| e.to_string())?;
+    reload();
+    Ok(spec)
+}
+
+pub fn uninstall(id: &str) {
+    let _ = std::fs::remove_file(dir().join(format!("{}.json", safe_id(id))));
+    reload();
+}
+
+fn safe_id(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
+}
+
+pub fn validate(s: &Spec) -> Result<(), String> {
+    if s.id.is_empty() || safe_id(&s.id) != s.id {
+        return Err("el id tiene que ser letras, números, - o _".into());
+    }
+    if !s.base.starts_with("http") {
+        return Err("base tiene que ser una dirección http(s)".into());
+    }
+    for (what, q) in [("browse.item", &s.browse.item), ("chapters.item", &s.chapters.item)] {
+        Selector::parse(q).map_err(|e| format!("{what}: selector inválido ({e:?})"))?;
+    }
+    for q in &s.pages.images {
+        Selector::parse(q).map_err(|e| format!("pages.images: selector inválido ({e:?})"))?;
+    }
+    Ok(())
+}
+
+// ============================== lectura ==============================
+
+fn sel(s: &str) -> Option<Selector> {
+    Selector::parse(s).ok()
+}
+
+fn text_of(e: ElementRef) -> String {
+    e.text().collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Aplica una regla "css@attr" / "last:css" / "a | b" sobre un elemento.
+fn pick(el: ElementRef, rule: &str) -> Option<String> {
+    for alt in rule.split(" | ") {
+        let mut r = alt.trim();
+        let last = r.starts_with("last:");
+        if last {
+            r = &r[5..];
+        }
+        let (q, attr) = match r.rsplit_once('@') {
+            Some((q, a)) => (q.trim(), Some(a.trim())),
+            None => (r, None),
+        };
+        let found: Option<ElementRef> = if q.is_empty() {
+            Some(el)
+        } else {
+            let s = sel(q)?;
+            if last {
+                el.select(&s).last()
+            } else {
+                el.select(&s).next()
+            }
+        };
+        let Some(f) = found else { continue };
+        let v = match attr {
+            Some(a) => f.value().attr(a).map(|x| x.trim().to_string()),
+            None => Some(text_of(f)),
+        };
+        if let Some(v) = v.filter(|v| !v.is_empty()) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn abs(spec: &Spec, href: &str) -> String {
+    let h = href.trim();
+    if h.starts_with("http") {
+        h.to_string()
+    } else if let Some(r) = h.strip_prefix("//") {
+        format!("https://{r}")
+    } else {
+        let base = spec.base.trim_end_matches('/');
+        format!("{base}{}", if h.starts_with('/') { h.to_string() } else { format!("/{h}") })
+    }
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn fill(tpl: &str, vars: &[(&str, String)]) -> String {
+    let mut s = tpl.to_string();
+    for (k, v) in vars {
+        s = s.replace(&format!("{{{k}}}"), v);
+    }
+    s
+}
+
+fn get(spec: &Spec, url: &str, extra: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut h: Vec<(String, String)> = spec.headers.clone().into_iter().collect();
+    h.extend(extra.clone());
+    crate::net::get_text_with(url, &h, spec.delay_ms)
+}
+
+pub fn browse_url(spec: &Spec, q: &Query, offset: usize) -> String {
+    let b = &spec.browse;
+    let clean: String = q.text.chars().map(|c| if b.query_strip.contains(c) { ' ' } else { c }).collect();
+    let f = &spec.filters;
+    let sort = if !q.sort.is_empty() {
+        q.sort.clone()
+    } else if !q.text.trim().is_empty() && !f.search_sort.is_empty() {
+        f.search_sort.clone()
+    } else {
+        f.sorts.first().map(|s| s[1].clone()).unwrap_or_default()
+    };
+    let order = b.order_values.clone().map(|o| if q.ascending { o[0].clone() } else { o[1].clone() }).unwrap_or_default();
+    let mut filt = String::new();
+    let mut add = |param: &str, vals: &[String]| {
+        if param.is_empty() {
+            return;
+        }
+        for v in vals {
+            filt += &format!("&{param}={}", enc(v));
+        }
+    };
+    if let Some(g) = &f.types {
+        add(&g.param, &q.types);
+    }
+    if let Some(g) = &f.status {
+        add(&g.param, &q.status);
+    }
+    if let Some(g) = &f.tags {
+        add(&g.param, &q.include);
+        let ex: Vec<String> = q.exclude.iter().cloned().chain(f.always_exclude.iter().cloned()).collect();
+        add(&g.exclude_param, &ex);
+    }
+    let ps = b.page_size.max(1);
+    let query_part = if clean.trim().is_empty() || b.query_param.is_empty() { String::new() } else { format!("&{}={}", b.query_param, enc(clean.trim())) };
+    let mut vars: Vec<(&str, String)> = vec![
+        ("query", enc(clean.trim())),
+        ("query_part", query_part),
+        ("sort", enc(&sort)),
+        ("sort_raw", sort.clone()),
+        ("order", order),
+        ("offset", offset.to_string()),
+        ("page", (offset / ps + 1).to_string()),
+        ("filters", filt),
+    ];
+    for (k, v) in &b.vars {
+        vars.push((k.as_str(), v.clone()));
+    }
+    url_of(spec, &b.url, &vars)
+}
+
+/// Una tanda del catálogo o de una búsqueda.
+pub fn browse(q: &Query, offset: usize) -> Result<Vec<Item>, String> {
+    let spec = by_id(&q.src).ok_or("no hay fuentes instaladas: agregá una en F3 › Fuentes")?;
+    browse_with(&spec, q, offset)
+}
+
+pub fn browse_with(spec: &Spec, q: &Query, offset: usize) -> Result<Vec<Item>, String> {
+    load_group_options(spec);
+    let html = get(spec, &browse_url(spec, q, offset), &BTreeMap::new())?;
+    let out = if spec.json() { parse_browse_json(spec, &html)? } else { parse_browse(spec, &html) };
+    remember_hosts(spec, out.iter().map(|i| &i.cover));
+    Ok(out)
+}
+
+pub fn parse_browse(spec: &Spec, html: &str) -> Vec<Item> {
+    let b = &spec.browse;
+    let doc = Html::parse_document(html);
+    let Some(item) = sel(&b.item) else { return vec![] };
+    let mut out = vec![];
+    for el in doc.select(&item) {
+        let Some(href) = pick(el, &b.link) else { continue };
+        let title = pick(el, &b.title).unwrap_or_default();
+        let mut cover = if b.cover.is_empty() { String::new() } else { pick(el, &b.cover).unwrap_or_default() };
+        // srcset: "url 1x, url2 2x" → la primera
+        if let Some(first) = cover.split(',').next() {
+            cover = first.split_whitespace().next().unwrap_or("").to_string();
+        }
+        for [a, z] in &b.cover_replace {
+            cover = cover.replace(a, z);
+        }
+        if !cover.is_empty() {
+            cover = abs(spec, &cover);
+        }
+        let url = abs(spec, &href);
+        let title = clean_title(&title, &url);
+        if !title.is_empty() {
+            out.push(Item { title, url, cover });
+        }
+    }
+    out
+}
+
+fn series_id(spec: &Spec, series_url: &str) -> String {
+    id_from(series_url, &spec.chapters.id_after)
+}
+
+/// Capítulos de una serie, del primero al último.
+pub fn chapters(series_url: &str) -> Result<Vec<ChapterRef>, String> {
+    let spec = for_url(series_url).ok_or_else(|| format!("ninguna fuente instalada lee {}", host(series_url)))?;
+    let c = &spec.chapters;
+    let id = series_id(&spec, series_url);
+    if !c.id_after.is_empty() && id.is_empty() {
+        return Err("dirección de serie rara".into());
+    }
+    let own = |off: usize| vec![("series", series_url.trim_end_matches('/').to_string()), ("series_id", id.clone()), ("offset", off.to_string())];
+    let out = if spec.json() {
+        let mut all = vec![];
+        let mut off = 0;
+        for _ in 0..40 {
+            let txt = get(&spec, &url_of(&spec, &c.url, &own(off)), &BTreeMap::new())?;
+            let (mut part, total) = parse_chapters_json(&spec, &txt)?;
+            let n = part.len();
+            all.append(&mut part);
+            off += c.page_size;
+            if c.page_size == 0 || n == 0 || off >= total {
+                break;
+            }
+        }
+        finish_json_chapters(&spec, all)
+    } else {
+        let html = get(&spec, &url_of(&spec, &c.url, &own(0)), &BTreeMap::new())?;
+        parse_chapters(&spec, &html)
+    };
+    if out.is_empty() {
+        return Err("no encontré capítulos (¿cambió la página o no hay en tu idioma?)".into());
+    }
+    Ok(out)
+}
+
+pub fn parse_chapters(spec: &Spec, html: &str) -> Vec<ChapterRef> {
+    let c = &spec.chapters;
+    let doc = Html::parse_document(html);
+    let Some(item) = sel(&c.item) else { return vec![] };
+    let mut out: Vec<ChapterRef> = doc
+        .select(&item)
+        .filter_map(|el| {
+            let href = pick(el, &c.link)?;
+            let name = pick(el, &c.name)?;
+            let date = if c.date.is_empty() { String::new() } else { pick(el, &c.date).unwrap_or_default() };
+            Some(ChapterRef { name, url: abs(spec, &href), date })
+        })
+        .collect();
+    if c.newest_first {
+        out.reverse();
+    }
+    out
+}
+
+/// Direcciones de las imágenes de un capítulo.
+pub fn pages(chapter_url: &str) -> Result<Vec<String>, String> {
+    let spec = for_url(chapter_url).ok_or_else(|| format!("ninguna fuente instalada lee {}", host(chapter_url)))?;
+    let own = vec![("chapter", chapter_url.trim_end_matches('/').to_string()), ("chapter_id", id_from(chapter_url, &spec.pages.id_after))];
+    let url = url_of(&spec, &spec.pages.url, &own);
+    let html = get(&spec, &url, &BTreeMap::new())?;
+    let mut out = if spec.json() { parse_pages_json(&spec, &html)? } else { parse_pages(&spec, &html) };
+    let mut html2 = String::new();
+    if out.is_empty() && !spec.pages.retry_headers.is_empty() {
+        html2 = get(&spec, &url, &spec.pages.retry_headers)?;
+        out = if spec.json() { parse_pages_json(&spec, &html2)? } else { parse_pages(&spec, &html2) };
+    }
+    if out.is_empty() {
+        let dump = crate::store::Store::path().with_file_name("debug_paginas.html");
+        let _ = std::fs::write(&dump, format!("<!-- {url} -->\n{html}\n<!-- reintento -->\n{html2}"));
+        return Err(format!("no encontré páginas · guardé lo que llegó en {}", dump.display()));
+    }
+    remember_hosts(&spec, out.iter());
+    Ok(out)
+}
+
+pub fn parse_pages(spec: &Spec, html: &str) -> Vec<String> {
+    let doc = Html::parse_document(html);
+    let src = |e: ElementRef| -> Option<String> { spec.pages.attrs.iter().find_map(|a| e.value().attr(a).filter(|s| !s.trim().is_empty() && !s.starts_with("data:"))).map(|s| abs(spec, s)) };
+    for q in &spec.pages.images {
+        let Some(s) = sel(q) else { continue };
+        let v: Vec<String> = doc.select(&s).filter_map(src).collect();
+        if v.len() >= 2 {
+            return dedup(v);
+        }
+    }
+    if !spec.pages.fallback_contains.is_empty() {
+        let v: Vec<String> = doc
+            .select(&sel("img").expect("img"))
+            .filter_map(src)
+            .filter(|s| {
+                let l = s.to_lowercase();
+                spec.pages.fallback_contains.iter().any(|w| l.contains(&w.to_lowercase())) && !l.contains("cover") && !l.contains("logo") && !l.contains("avatar")
+            })
+            .collect();
+        if v.len() >= 2 {
+            return dedup(v);
+        }
+    }
+    vec![]
+}
+
+fn dedup(v: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    v.into_iter().filter(|x| seen.insert(x.clone())).collect()
+}
+
+/// Ficha desde la página de la serie (por si no está en AniList).
+pub fn details(series_url: &str) -> Result<crate::net::Details, String> {
+    let spec = for_url(series_url).ok_or("sin fuente")?;
+    if spec.json() {
+        return details_json(&spec, series_url);
+    }
+    let html = get(&spec, series_url, &BTreeMap::new())?;
+    let mut d = crate::net::Details { ani_id: if spec.anilist_links { find_anilist_id(&html) } else { None }, ..Default::default() };
+    let Some(ds) = spec.details.clone() else {
+        return if d.ani_id.is_some() { Ok(d) } else { Err("esta fuente no tiene ficha".into()) };
+    };
+    let doc = Html::parse_document(&html);
+    let root = doc.root_element();
+    let one = |r: &str| if r.is_empty() { None } else { pick(root, r) };
+    if let Some(v) = one(&ds.title) {
+        d.title = v;
+    }
+    if let Some(v) = one(&ds.synopsis) {
+        d.synopsis = v;
+    }
+    if !ds.genres.is_empty() {
+        if let Some(s) = sel(&ds.genres) {
+            d.genres = root.select(&s).map(text_of).filter(|x| !x.is_empty()).collect();
+        }
+    }
+    if let Some(v) = one(&ds.status) {
+        d.status = crate::net::estado_es(&v);
+    }
+    if let Some(v) = one(&ds.kind) {
+        d.kind = v;
+    }
+    if let Some(v) = one(&ds.year) {
+        d.year = v.trim().parse().ok();
+    }
+    if let Some(l) = &ds.labeled {
+        if let (Some(item), Some(label)) = (sel(&l.item), sel(&l.label)) {
+            for it in root.select(&item) {
+                let Some(lab) = it.select(&label).next().map(text_of) else { continue };
+                for (key, rule) in &l.fields {
+                    if !lab.starts_with(key.as_str()) {
+                        continue;
+                    }
+                    let (field, q) = rule.split_once('=').unwrap_or((rule.as_str(), ""));
+                    let Some(qs) = sel(if q.is_empty() { "*" } else { q }) else { continue };
+                    match field {
+                        "genres" => d.genres = it.select(&qs).map(text_of).filter(|x| !x.is_empty()).collect(),
+                        _ => {
+                            let v = it.select(&qs).next().map(text_of).unwrap_or_default();
+                            match field {
+                                "synopsis" => d.synopsis = v,
+                                "status" => d.status = crate::net::estado_es(&v),
+                                "kind" => d.kind = v,
+                                "year" => d.year = v.trim().parse().ok(),
+                                "title" => d.title = v,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if d.synopsis.is_empty() && d.title.is_empty() && d.ani_id.is_none() {
+        return Err("no pude leer la ficha".into());
+    }
+    Ok(d)
+}
+
+/// El enlace a AniList que trae la página de la serie (si la fuente lo tiene).
+pub fn anilist_id(series_url: &str) -> Result<Option<i64>, String> {
+    let spec = for_url(series_url).ok_or("sin fuente")?;
+    if spec.json() {
+        return Ok(if spec.details.as_ref().is_some_and(|d| !d.anilist.is_empty()) { details_json(&spec, series_url)?.ani_id } else { None });
+    }
+    if !spec.anilist_links {
+        return Ok(None);
+    }
+    let html = get(&spec, series_url, &BTreeMap::new())?;
+    Ok(find_anilist_id(&html))
+}
+
+pub fn find_anilist_id(html: &str) -> Option<i64> {
+    let mut rest = html;
+    while let Some(pos) = rest.find("anilist.co/manga/") {
+        let after = &rest[pos + "anilist.co/manga/".len()..];
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(id) = digits.parse::<i64>() {
+            return Some(id);
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Series de una página guardada con Ctrl+S, de cualquier fuente instalada que la reconozca.
+pub fn series_from_saved_page(html: &str) -> Vec<Item> {
+    let doc = Html::parse_document(html);
+    let (img_sel, src_sel) = (sel("img").expect("img"), sel("source").expect("source"));
+    let mut out: Vec<Item> = vec![];
+    for spec in installed().into_iter().filter(|s| !s.series_path.is_empty()) {
+        let Some(a_sel) = sel(&format!("a[href*=\"{}\"]", spec.series_path)) else { continue };
+        for a in doc.select(&a_sel) {
+            let Some(href) = a.value().attr("href") else { continue };
+            let full = abs(&spec, href);
+            if host(&full) != host(&spec.base) {
+                continue;
+            }
+            let Some(rest) = full.split(spec.series_path.as_str()).nth(1) else { continue };
+            let parts: Vec<&str> = rest.split(['/', '?', '#']).collect();
+            if parts.is_empty() || parts[0].is_empty() {
+                continue;
+            }
+            let tail = parts.get(1).filter(|s| !s.is_empty()).map(|s| format!("/{s}")).unwrap_or_default();
+            let url = format!("{}{}{}{}", spec.base.trim_end_matches('/'), spec.series_path, parts[0], tail);
+            let mut title = clean_title(&text_of(a), &url);
+            if title.is_empty() {
+                title = clean_title(a.select(&img_sel).next().and_then(|i| i.value().attr("alt")).unwrap_or(""), &url);
+            }
+            if title.is_empty() {
+                title = parts.get(1).unwrap_or(&parts[0]).replace('-', " ");
+            }
+            let mut cover = a
+                .select(&src_sel)
+                .next()
+                .and_then(|s| s.value().attr("srcset"))
+                .or_else(|| a.select(&img_sel).next().and_then(|i| i.value().attr("src")).filter(|s| s.starts_with("http")))
+                .unwrap_or("")
+                .to_string();
+            for [x, z] in &spec.browse.cover_replace {
+                cover = cover.replace(x, z);
+            }
+            if let Some(prev) = out.iter_mut().find(|w| w.url == url) {
+                if prev.cover.is_empty() {
+                    prev.cover = cover;
+                }
+                if prev.title.len() < title.len() && title.len() < 120 {
+                    prev.title = title;
+                }
+            } else {
+                out.push(Item { title: title.chars().take(120).collect(), url, cover });
+            }
+        }
+    }
+    out
+}
+
+// ============================== API (JSON) ==============================
+
+use serde_json::Value;
+
+#[derive(Debug, Clone)]
+enum Seg {
+    Key(String),
+    All,
+    Values,
+    Index(usize),
+    Filter(String, String),
+}
+
+fn jparse(path: &str) -> Vec<Seg> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut chars = path.trim().chars().peekable();
+    let push = |cur: &mut String, out: &mut Vec<Seg>| {
+        if cur == "*" {
+            out.push(Seg::Values);
+        } else if !cur.is_empty() {
+            out.push(Seg::Key(cur.clone()));
+        }
+        cur.clear();
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '.' => push(&mut cur, &mut out),
+            '[' => {
+                push(&mut cur, &mut out);
+                let mut inside = String::new();
+                for d in chars.by_ref() {
+                    if d == ']' {
+                        break;
+                    }
+                    inside.push(d);
+                }
+                let inside = inside.trim();
+                if inside == "*" || inside.is_empty() {
+                    out.push(Seg::All);
+                } else if let Ok(n) = inside.parse::<usize>() {
+                    out.push(Seg::Index(n));
+                } else if let Some((k, v)) = inside.split_once('=') {
+                    out.push(Seg::Filter(k.trim().to_string(), v.trim().to_string()));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    push(&mut cur, &mut out);
+    out
+}
+
+fn jget<'a>(v: &'a Value, path: &str) -> Vec<&'a Value> {
+    let mut cur: Vec<&Value> = vec![v];
+    for seg in jparse(path) {
+        let mut next = vec![];
+        for x in cur {
+            match &seg {
+                Seg::Key(k) => {
+                    if let Some(y) = x.get(k.as_str()) {
+                        next.push(y);
+                    }
+                }
+                Seg::All => {
+                    if let Some(a) = x.as_array() {
+                        next.extend(a.iter());
+                    }
+                }
+                Seg::Values => match x {
+                    Value::Object(m) => next.extend(m.values()),
+                    Value::Array(a) => next.extend(a.iter()),
+                    _ => {}
+                },
+                Seg::Index(n) => {
+                    if let Some(y) = x.get(*n) {
+                        next.push(y);
+                    }
+                }
+                Seg::Filter(k, want) => {
+                    if let Some(a) = x.as_array() {
+                        next.extend(a.iter().filter(|e| jget(e, k).first().and_then(|z| jstr(z)).is_some_and(|z| z == *want)));
+                    }
+                }
+            }
+        }
+        cur = next;
+    }
+    cur
+}
+
+fn jstr(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// Una regla sobre un elemento: ruta o plantilla, con alternativas " | ".
+fn jpick(item: &Value, root: &Value, rule: &str) -> Option<String> {
+    for alt in rule.split(" | ") {
+        let alt = alt.trim();
+        if alt.is_empty() {
+            continue;
+        }
+        if alt.contains('{') {
+            let mut out = String::new();
+            let mut rest = alt;
+            let mut ok = true;
+            while let Some(a) = rest.find('{') {
+                out.push_str(&rest[..a]);
+                let Some(b) = rest[a..].find('}') else { break };
+                let path = &rest[a + 1..a + b];
+                let val = if path == "." {
+                    jstr(item)
+                } else if let Some(p) = path.strip_prefix("$.") {
+                    jget(root, p).into_iter().find_map(jstr)
+                } else {
+                    jget(item, path).into_iter().find_map(jstr)
+                };
+                match val {
+                    Some(v) => out.push_str(&v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+                rest = &rest[a + b + 1..];
+            }
+            if ok {
+                out.push_str(rest);
+                return Some(out);
+            }
+        } else if let Some(v) = jget(item, alt).into_iter().find_map(jstr) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn jall(item: &Value, rule: &str) -> Vec<String> {
+    jget(item, rule).into_iter().filter_map(jstr).collect()
+}
+
+/// Los elementos de una lista (si la ruta da una lista, sus elementos).
+fn jitems<'a>(root: &'a Value, path: &str) -> Vec<&'a Value> {
+    jget(root, path).into_iter().flat_map(|v| match v.as_array() {
+        Some(a) => a.iter().collect::<Vec<_>>(),
+        None => vec![v],
+    }).collect()
+}
+
+fn jroot(txt: &str) -> Result<Value, String> {
+    serde_json::from_str(txt).map_err(|_| {
+        let head: String = txt.chars().take(120).collect();
+        format!("la API no devolvió datos ({head}…)")
+    })
+}
+
+pub fn parse_browse_json(spec: &Spec, txt: &str) -> Result<Vec<Item>, String> {
+    let root = jroot(txt)?;
+    let b = &spec.browse;
+    Ok(jitems(&root, &b.item)
+        .into_iter()
+        .filter_map(|el| {
+            let url = abs(spec, &jpick(el, &root, &b.link)?);
+            let title = clean_title(&jpick(el, &root, &b.title)?, &url);
+            let mut cover = if b.cover.is_empty() { String::new() } else { jpick(el, &root, &b.cover).unwrap_or_default() };
+            for [a, z] in &b.cover_replace {
+                cover = cover.replace(a, z);
+            }
+            Some(Item { title, url, cover })
+        })
+        .collect())
+}
+
+/// Una tanda de capítulos y el total que dice la API.
+pub fn parse_chapters_json(spec: &Spec, txt: &str) -> Result<(Vec<(ChapterRef, String)>, usize), String> {
+    let root = jroot(txt)?;
+    let c = &spec.chapters;
+    let total = if c.total.is_empty() { 0 } else { jpick(&root, &root, &c.total).and_then(|t| t.parse().ok()).unwrap_or(0) };
+    let v = jitems(&root, &c.item)
+        .into_iter()
+        .filter(|el| c.skip_if.is_empty() || jpick(el, &root, &c.skip_if).is_none())
+        .filter_map(|el| {
+            let name = jpick(el, &root, &c.name)?;
+            let url = abs(spec, &jpick(el, &root, &c.link)?);
+            let date = if c.date.is_empty() { String::new() } else { jpick(el, &root, &c.date).unwrap_or_default() };
+            let key = if c.dedupe.is_empty() { String::new() } else { jpick(el, &root, &c.dedupe).unwrap_or_default() };
+            Some((ChapterRef { name, url, date }, key))
+        })
+        .collect();
+    Ok((v, total))
+}
+
+fn finish_json_chapters(spec: &Spec, v: Vec<(ChapterRef, String)>) -> Vec<ChapterRef> {
+    let c = &spec.chapters;
+    let mut seen = std::collections::HashSet::new();
+    let mut v: Vec<(ChapterRef, String)> = v.into_iter().filter(|(_, k)| k.is_empty() || seen.insert(k.clone())).collect();
+    if c.sort_by_number {
+        v.sort_by(|a, b| {
+            let (x, y) = (a.1.parse::<f64>().unwrap_or(-1.0), b.1.parse::<f64>().unwrap_or(-1.0));
+            x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    let mut out: Vec<ChapterRef> = v.into_iter().map(|(c, _)| c).collect();
+    if c.newest_first {
+        out.reverse();
+    }
+    out
+}
+
+pub fn parse_pages_json(spec: &Spec, txt: &str) -> Result<Vec<String>, String> {
+    let root = jroot(txt)?;
+    let p = &spec.pages;
+    Ok(jitems(&root, &p.item).into_iter().filter_map(|el| jpick(el, &root, &p.image)).map(|u| abs(spec, &u)).collect())
+}
+
+fn details_json(spec: &Spec, series_url: &str) -> Result<crate::net::Details, String> {
+    let ds = spec.details.clone().ok_or("esta fuente no tiene ficha")?;
+    let id = id_from(series_url, if ds.id_after.is_empty() { &spec.chapters.id_after } else { &ds.id_after });
+    let url = if ds.url.is_empty() { series_url.to_string() } else { url_of(spec, &ds.url, &[("series", series_url.to_string()), ("series_id", id)]) };
+    let root = jroot(&get(spec, &url, &BTreeMap::new())?)?;
+    // las reglas también pueden usar las variables de las opciones (por ejemplo la sinopsis en tu idioma)
+    let vars = spec_vars(spec);
+    let with_vars = |r: &str| vars.iter().fold(r.to_string(), |acc, (k, v)| acc.replace(&format!("{{{k}}}"), v));
+    let one = |r: &str| if r.is_empty() { None } else { jpick(&root, &root, &with_vars(r)) };
+    let mut d = crate::net::Details { ..Default::default() };
+    d.title = one(&ds.title).unwrap_or_default();
+    d.synopsis = one(&ds.synopsis).unwrap_or_default();
+    if !ds.genres.is_empty() {
+        d.genres = jall(&root, &ds.genres);
+    }
+    if let Some(v) = one(&ds.status) {
+        d.status = crate::net::estado_es(&v);
+    }
+    d.kind = one(&ds.kind).unwrap_or_default();
+    d.year = one(&ds.year).and_then(|y| y.parse().ok());
+    d.ani_id = one(&ds.anilist).and_then(|a| a.parse().ok());
+    Ok(d)
+}
+
+/// Opciones de filtro que se piden al sitio (se guardan mientras Panel está abierto).
+fn fetched_opts() -> &'static Mutex<HashMap<String, Vec<(String, String)>>> {
+    static F: OnceLock<Mutex<HashMap<String, Vec<(String, String)>>>> = OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+fn load_group_options(spec: &Spec) {
+    for (which, g) in [("types", &spec.filters.types), ("tags", &spec.filters.tags), ("status", &spec.filters.status)] {
+        let Some(from) = g.as_ref().and_then(|g| g.options_from.clone()) else { continue };
+        let key = format!("{}/{which}", spec.id);
+        if fetched_opts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key) {
+            continue;
+        }
+        let Ok(txt) = get(spec, &url_of(spec, &from.url, &[]), &BTreeMap::new()) else { continue };
+        let Ok(root) = jroot(&txt) else { continue };
+        let mut v: Vec<(String, String)> = jitems(&root, &from.item).into_iter().filter_map(|el| Some((jpick(el, &root, &from.name)?, jpick(el, &root, &from.value)?))).collect();
+        v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        fetched_opts().lock().unwrap_or_else(|e| e.into_inner()).insert(key, v);
+    }
+}
+
+/// Opciones de un grupo de filtros ("types", "tags", "status"): las escritas o las que se pidieron al sitio.
+pub fn group_options(spec: &Spec, which: &str) -> Vec<(String, String)> {
+    let g = match which {
+        "types" => &spec.filters.types,
+        "tags" => &spec.filters.tags,
+        _ => &spec.filters.status,
+    };
+    let Some(g) = g else { return vec![] };
+    if !g.options.is_empty() {
+        return g.options.iter().map(|o| (o[0].clone(), o[1].clone())).collect();
+    }
+    fetched_opts().lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{}/{which}", spec.id)).cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wc() -> Spec {
+        serde_json::from_str(include_str!("../../panel-fuentes/weebcentral.json")).expect("weebcentral.json")
+    }
+
+    #[test]
+    fn weebcentral_se_entiende() {
+        let s = wc();
+        validate(&s).unwrap();
+        let u = browse_url(&s, &Query { text: "one: piece".into(), include: vec!["Action".into()], ..Default::default() }, 32);
+        assert!(u.starts_with("https://weebcentral.com/search/data?text=one++piece&sort=Best+Match&order=Descending"), "{u}");
+        assert!(u.contains("&included_tag=Action") && u.contains("&excluded_tag=Lolicon") && u.ends_with("&limit=32&offset=32"), "{u}");
+        assert_eq!(browse_url(&s, &Query::default(), 0).contains("sort=Popularity"), true);
+    }
+
+    #[test]
+    fn lee_catalogo_capitulos_y_paginas() {
+        let s = wc();
+        let html = r#"<article><section><a href="/series/01ABC/Marea-Lenta"><picture><source srcset="https://temp.compsci88.com/cover/small/01ABC.webp"></picture><div class="x">x</div><div>Marea Lenta</div></a></section></article>"#;
+        let v = parse_browse(&s, html);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].title, "Marea Lenta");
+        assert_eq!(v[0].url, "https://weebcentral.com/series/01ABC/Marea-Lenta");
+        assert_eq!(v[0].cover, "https://temp.compsci88.com/cover/normal/01ABC.webp");
+        let ch = r#"<div x-data><a href="/chapters/2"><span class="flex"><span>Chapter 2</span></span><time datetime="2024-02-02"></time></a></div><div x-data><a href="/chapters/1"><span class="flex"><span>Chapter 1</span></span></a></div>"#;
+        let c = parse_chapters(&s, ch);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].name, "Chapter 1");
+        assert_eq!(c[1].date, "2024-02-02");
+        let pg = r#"<section x-data="{ scroll: 1 }"><img src="https://x.com/manga/a/1.png"><img src="https://x.com/manga/a/2.png"></section>"#;
+        assert_eq!(parse_pages(&s, pg).len(), 2);
+        assert_eq!(series_id(&s, "https://weebcentral.com/series/01ABC/Marea-Lenta"), "01ABC");
+        let html = r#"<section x-data="{ scrolling: true }" class="flex"><img src="https://hot.planeptune.us/manga/X/0014-001.png" alt="Page 1"><img src="https://hot.planeptune.us/manga/X/0014-002.png" alt="Page 2"></section><img src="/static/logo.png">"#;
+        assert_eq!(parse_pages(&s, html).len(), 2);
+        let html2 = r#"<div><img alt="Gannibal Page 1" src="https://x.y/manga/G/1.png"><img alt="Gannibal Page 2" src="https://x.y/manga/G/2.png"></div>"#;
+        assert_eq!(parse_pages(&s, html2).len(), 2);
+        assert_eq!(find_anilist_id(r#"<a href="https://anilist.co/manga/12345/x">"#), Some(12345));
+    }
+
+    #[test]
+    fn repo_de_github() {
+        assert_eq!(repo_index("https://github.com/loy/panel-fuentes"), "https://raw.githubusercontent.com/loy/panel-fuentes/HEAD/index.json");
+        assert_eq!(repo_index("https://github.com/loy/panel/tree/main/fuentes"), "https://raw.githubusercontent.com/loy/panel/main/fuentes/index.json");
+        assert_eq!(sibling("https://x.com/a/index.json", "wc.json"), "https://x.com/a/wc.json");
+    }
+
+    fn md() -> Spec {
+        serde_json::from_str(include_str!("../../panel-fuentes/mangadex.json")).expect("mangadex.json")
+    }
+
+    #[test]
+    fn mangadex_direcciones() {
+        let s = md();
+        validate(&s).unwrap();
+        let u = browse_url(&s, &Query { text: "one piece".into(), include: vec!["391b0423-d847-456f-aff0-8b0cfc03066b".into()], ..Default::default() }, 64);
+        assert!(u.starts_with("https://api.mangadex.org/manga?limit=32&offset=64&includes%5B%5D=cover_art&order%5Brelevance%5D=desc&title=one+piece&availableTranslatedLanguage%5B%5D=es-la&availableTranslatedLanguage%5B%5D=es"), "{u}");
+        assert!(u.ends_with("&includedTags%5B%5D=391b0423-d847-456f-aff0-8b0cfc03066b"), "{u}");
+        let pop = browse_url(&s, &Query::default(), 0);
+        assert!(pop.contains("order%5BfollowedCount%5D=desc") && !pop.contains("title="), "{pop}");
+        assert!(!pop.contains('{'), "quedó una variable sin llenar: {pop}");
+        assert_eq!(id_from("https://mangadex.org/title/abc-123/one-piece", "/title/"), "abc-123");
+    }
+
+    #[test]
+    fn mangadex_lee_la_api() {
+        let s = md();
+        let list = r#"{"result":"ok","data":[{"id":"m1","type":"manga","attributes":{"title":{"ja-ro":"Chainsaw Man"}},"relationships":[{"id":"a1","type":"author"},{"id":"c1","type":"cover_art","attributes":{"fileName":"tapa.jpg"}}]}],"limit":32,"offset":0,"total":1}"#;
+        let v = parse_browse_json(&s, list).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].title, "Chainsaw Man");
+        assert_eq!(v[0].url, "https://mangadex.org/title/m1");
+        assert_eq!(v[0].cover, "https://uploads.mangadex.org/covers/m1/tapa.jpg.512.jpg");
+        let feed = r#"{"result":"ok","data":[
+            {"id":"c2","attributes":{"chapter":"2","title":"","translatedLanguage":"es-la","externalUrl":null,"publishAt":"2024-01-02"}},
+            {"id":"c1","attributes":{"chapter":"1","title":"Inicio","translatedLanguage":"es-la","externalUrl":null}},
+            {"id":"c1b","attributes":{"chapter":"1","title":"Inicio","translatedLanguage":"es","externalUrl":null}},
+            {"id":"x","attributes":{"chapter":"3","externalUrl":"https://mangaplus.shueisha.co.jp/x"}},
+            {"id":"c10","attributes":{"chapter":"10","title":null}}],"limit":500,"offset":0,"total":5}"#;
+        let (part, total) = parse_chapters_json(&s, feed).unwrap();
+        assert_eq!(total, 5);
+        let c = finish_json_chapters(&s, part);
+        let names: Vec<&str> = c.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, vec!["Cap. 1 · Inicio", "Cap. 2", "Cap. 10"]);
+        assert_eq!(c[0].url, "https://mangadex.org/chapter/c1");
+        let home = r#"{"result":"ok","baseUrl":"https://xyz.mangadex.network","chapter":{"hash":"h1","data":["1.png","2.png"],"dataSaver":["1.jpg"]}}"#;
+        assert_eq!(parse_pages_json(&s, home).unwrap(), vec!["https://xyz.mangadex.network/data/h1/1.png", "https://xyz.mangadex.network/data/h1/2.png"]);
+        let tags = r#"{"data":[{"id":"t1","attributes":{"name":{"en":"Action"},"group":"genre"}},{"id":"t2","attributes":{"name":{"en":"Isekai"},"group":"theme"}}]}"#;
+        let root = jroot(tags).unwrap();
+        let from = s.filters.tags.as_ref().unwrap().options_from.clone().unwrap();
+        let got: Vec<(String, String)> = jitems(&root, &from.item).into_iter().filter_map(|el| Some((jpick(el, &root, &from.name)?, jpick(el, &root, &from.value)?))).collect();
+        assert_eq!(got, vec![("Action".to_string(), "t1".to_string())]);
+        let vars = spec_vars(&s);
+        let rule = vars.iter().fold(s.details.as_ref().unwrap().synopsis.clone(), |acc, (k, v)| acc.replace(&format!("{{{k}}}"), v));
+        let det = jroot(r#"{"data":{"attributes":{"description":{"en":"Hello","es":"Hola"},"links":{"al":"105778"}}}}"#).unwrap();
+        assert_eq!(jpick(&det, &det, &rule).as_deref(), Some("Hola"));
+        assert_eq!(jpick(&det, &det, &s.details.as_ref().unwrap().anilist).as_deref(), Some("105778"));
+    }
+
+    #[test]
+    fn arregla_titulos_raros() {
+        let u = "https://weebcentral.com/series/01J76XYCERXE60T7FKXVCCAQ0H/Zetman";
+        assert_eq!(clean_title("cover", u), "Zetman");
+        assert_eq!(clean_title("  Cover ", u), "Zetman");
+        assert_eq!(clean_title("Zetman cover", u), "Zetman");
+        assert_eq!(clean_title("One Piece", u), "One Piece");
+        assert_eq!(clean_title("", "https://weebcentral.com/series/01ABC/Kimetsu-no-Yaiba"), "Kimetsu no Yaiba");
+        // MangaDex termina en un código: no se inventa nada
+        assert_eq!(clean_title("cover", "https://mangadex.org/title/a96676e5-8ae2-425e-b549-7f15dd34a6d8"), "cover");
+        assert_eq!(slug_title("https://weebcentral.com/series/01J76XYCERXE60T7FKXVCCAQ0H"), None);
+    }
+}

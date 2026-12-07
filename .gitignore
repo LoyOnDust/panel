@@ -1,0 +1,7 @@
+/target
+/movil/target
+*.keystore
+*.jks
+/fuentes
+datos.json
+youtube-sesion.txt

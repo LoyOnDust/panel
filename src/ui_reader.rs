@@ -1,0 +1,2158 @@
+//! Lector: doble o simple página (derecha a izquierda), pase con flash,
+//! placa de título al abrir y cierre "FIN DEL EP." al terminar.
+use crate::loader::Job;
+use crate::store;
+use crate::theme::*;
+use crate::App;
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, TextureHandle, Vec2};
+use std::collections::{HashMap, HashSet};
+
+pub struct Reader {
+    pub series: usize,
+    pub chapter: usize,
+    pub page: usize,
+    pub token: u64,
+    pub pages: Option<Result<Vec<String>, String>>,
+    pub tex: HashMap<usize, TextureHandle>,
+    pub requested: HashSet<usize>,
+    pub failed: HashMap<usize, String>,
+    turn_time: f64,
+    turn_dir: f32,
+    card_time: f64,
+    ended: Option<f64>,
+    wheel: f32,
+    /// Modo vertical: posición como "página + fracción".
+    pub vpos: f32,
+    pub aspects: HashMap<usize, f32>,
+    pub auto: bool,
+    vanim: Option<(f64, f32, f32)>,
+    pub timer_next: f64,
+    last_t: f64,
+    overscroll: f32,
+    hud_time: f64,
+    /// Desplazamiento de la página cuando hay zoom (simple/doble).
+    pan: Vec2,
+    pan_max: Vec2,
+    zoom_time: f64,
+    /// Vertical: píxeles bajados dentro de la placa final (después de la última página).
+    extra: f32,
+    finished_mark: bool,
+    end_wait: Option<f64>,
+    pub mouse_time: f64,
+    pub scroll_time: f64,
+    /// Interfaz flotante: qué se ve ahora (cada cosa aparece al acercar el mouse a su borde).
+    pub vis_meter: bool,
+    pub vis_bar: bool,
+    aside_open: bool,
+    meter_drag: bool,
+    pub auto_time: f64,
+    /// Al venir del capítulo siguiente subiendo: arrancar desde abajo.
+    pub start_at_end: bool,
+    over_up: f32,
+    /// Para las estadísticas: página más lejana vista y cuándo se terminó (animación del combo).
+    max_page: usize,
+    finish_t: f64,
+    stat_t: f64,
+    /// Lector P: dónde está la columna de páginas (x izq., x der.) y si se ve la placa final.
+    pub col_x: (f32, f32),
+    pub card_vis: bool,
+    /// Menú P: mostrar la lista de episodios en vez de la música.
+    pub menu_eps: bool,
+    zacc: f32,
+    wacc: f32,
+    /// Lector P: globito abierto de los señaladores (0 nada · 1 zoom · 3 modo · 4 capítulos; la música usa music_open).
+    pub pop: u8,
+    /// Número gigante y botón AUTO (para la rueda y el relleno).
+    pub num_rect: Rect,
+    pub auto_rect: Rect,
+    /// Globito abierto (para que la rueda ahí no mueva la página) y cuánto del capítulo llevás.
+    pub pop_rect: Rect,
+    pub pct: f32,
+}
+
+impl Reader {
+    pub fn new(series: usize, chapter: usize, page: usize, token: u64, now: f64) -> Self {
+        Reader {
+            series,
+            chapter,
+            page,
+            token,
+            pages: None,
+            tex: HashMap::new(),
+            requested: HashSet::new(),
+            failed: HashMap::new(),
+            turn_time: now,
+            turn_dir: 1.0,
+            card_time: now,
+            ended: None,
+            wheel: 0.0,
+            vpos: page as f32,
+            aspects: HashMap::new(),
+            auto: false,
+            vanim: None,
+            timer_next: 0.0,
+            last_t: now,
+            overscroll: 0.0,
+            hud_time: now,
+            pan: Vec2::new(0.0, 1e6),
+            pan_max: Vec2::ZERO,
+            zoom_time: -10.0,
+            extra: 0.0,
+            finished_mark: false,
+            end_wait: None,
+            mouse_time: now,
+            scroll_time: -10.0,
+            vis_meter: true,
+            vis_bar: true,
+            aside_open: false,
+            meter_drag: false,
+            auto_time: -10.0,
+            start_at_end: false,
+            over_up: 0.0,
+            max_page: page,
+            finish_t: -10.0,
+            stat_t: now,
+            col_x: (0.0, 0.0),
+            card_vis: false,
+            menu_eps: false,
+            zacc: 0.0,
+            wacc: 0.0,
+            pop: 0,
+            num_rect: Rect::NOTHING,
+            auto_rect: Rect::NOTHING,
+            pop_rect: Rect::NOTHING,
+            pct: 0.0,
+        }
+    }
+
+    pub fn set_pages(&mut self, r: Result<Vec<String>, String>) {
+        if let Ok(p) = &r {
+            if self.page >= p.len() {
+                self.page = 0;
+            }
+        }
+        self.pages = Some(r);
+    }
+
+    pub fn len(&self) -> usize {
+        match &self.pages {
+            Some(Ok(p)) => p.len(),
+            _ => 0,
+        }
+    }
+
+    fn first(&self, dbl: bool) -> usize {
+        if dbl {
+            self.page - self.page % 2
+        } else {
+            self.page
+        }
+    }
+
+    fn view(&self, dbl: bool) -> Vec<usize> {
+        let f = self.first(dbl);
+        let n = self.len();
+        if dbl {
+            (f..(f + 2).min(n)).collect()
+        } else if f < n {
+            vec![f]
+        } else {
+            vec![]
+        }
+    }
+}
+
+enum Act {
+    None,
+    Next,
+    Prev,
+    Library,
+    Open(usize, usize),
+    ToggleDouble,
+    Fav,
+    Restart,
+}
+
+impl App {
+    pub fn reader_ui(&mut self, ui: &mut egui::Ui) {
+        let t = self.time();
+        let vertical = self.store.vertical;
+        // lector P (número, franja, señaladores): con la interfaz flotante, en todos los modos
+        let pmode = self.store.ui_float;
+        let dbl = self.store.double_page && !vertical;
+        let Some(rd) = self.reader.as_ref() else {
+            self.screen = crate::Screen::Library;
+            return;
+        };
+        let (si, ci) = (rd.series, rd.chapter);
+        // pedir páginas de la vista + las que siguen
+        if let Some(rd) = self.reader.as_mut() {
+            let n = rd.len();
+            if n > 0 {
+                let f = if vertical { (rd.vpos.floor().max(0.0) as usize).min(n - 1) } else { rd.first(dbl) };
+                let lo = f.saturating_sub(2);
+                let hi = (f + if vertical { 7 } else { 8 }).min(n);
+                let ch = self.series[si].chapters[ci].clone();
+                let names = rd.pages.as_ref().and_then(|p| p.as_ref().ok()).cloned().unwrap_or_default();
+                for idx in lo..hi {
+                    if rd.requested.insert(idx) {
+                        self.loader.send(Job::Page { chapter: ch.clone(), name: names[idx].clone(), index: idx, token: rd.token });
+                    }
+                }
+                // liberar memoria de páginas lejanas
+                let far: Vec<usize> = rd.tex.keys().copied().filter(|&k| k + 12 < f || k > f + 16).collect();
+                for k in far {
+                    rd.tex.remove(&k);
+                    rd.requested.remove(&k);
+                }
+            }
+        }
+
+        let full = ui.max_rect();
+        // mouse que se mueve: vuelve la interfaz
+        let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
+        let hk = ui.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.ctrl);
+        if let Some(rd) = self.reader.as_mut() {
+            if moved {
+                rd.mouse_time = t;
+            }
+        }
+        if hk {
+            self.store.hide_ui = !self.store.hide_ui;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.mouse_time = t - 10.0;
+            }
+            self.mark_dirty();
+        }
+        let mut chrome = self.chrome_visible(t);
+        // Interfaz flotante: el manga ocupa toda la ventana y cada cosa aparece al acercar el mouse a su borde
+        // (menú: borde derecho · barrita: borde izquierdo · lectura automática: abajo · título: arriba).
+        let float = self.store.ui_float;
+        let ptr = ui.input(|i| i.pointer.hover_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        let panel_w = if pmode { 430.0 } else if self.music_open { 420.0 } else { 300.0 };
+        let mut show_head = chrome;
+        if float && !self.store.hide_ui {
+            let rd = self.reader.as_mut().unwrap();
+            let fresh = t - rd.mouse_time < 2.5;
+            if let Some(q) = ptr {
+                if q.x > full.right() - 26.0 {
+                    rd.aside_open = true;
+                } else if rd.aside_open && q.x < full.right() - panel_w - 30.0 && !down {
+                    rd.aside_open = false;
+                }
+                if !down {
+                    rd.meter_drag = false;
+                }
+                // vertical: la barrita va pegada al borde izquierdo de la página (no tapa el número)
+                let near_left = if pmode {
+                    (q.x - (rd.col_x.0.max(full.left() + 32.0) - 14.0)).abs() < 26.0
+                } else {
+                    q.x < full.left() + 150.0 && q.y > full.top() + 70.0
+                };
+                if near_left && down {
+                    rd.meter_drag = true;
+                }
+                rd.vis_meter = near_left || rd.meter_drag;
+                rd.vis_bar = q.y > full.bottom() - 140.0 && q.x < full.right() - panel_w || (rd.auto && t - rd.auto_time < 2.5);
+                show_head = q.y < full.top() + 100.0 && fresh;
+            } else {
+                rd.vis_meter = rd.meter_drag;
+                rd.vis_bar = rd.auto && t - rd.auto_time < 2.5;
+                show_head = false;
+            }
+            if self.music_open {
+                rd.aside_open = true;
+            }
+            // lector P: sin panel lateral ni barra de abajo (señaladores + controles bajo el número)
+            if pmode {
+                rd.aside_open = false;
+                rd.vis_bar = false;
+            }
+            if !vertical {
+                rd.card_vis = false;
+            }
+            chrome = true;
+        } else if let Some(rd) = self.reader.as_mut() {
+            rd.vis_meter = chrome;
+            rd.vis_bar = chrome;
+            rd.aside_open = chrome;
+        }
+        let aside_open = self.reader.as_ref().is_some_and(|r| r.aside_open);
+        let aside_target = if float {
+            if aside_open && !self.store.hide_ui { panel_w } else { 0.0 }
+        } else if !chrome {
+            0.0
+        } else if self.music_open {
+            420.0
+        } else if self.store.menu_open {
+            300.0
+        } else {
+            48.0
+        };
+        let aside_w = ui.ctx().animate_value_with_time(Id::new("aside_w"), aside_target, 0.3);
+        if !chrome || (aside_w - aside_target).abs() > 1.0 || float {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let main = if float { full } else { Rect::from_min_max(full.min, Pos2::new(full.right() - aside_w, full.bottom())) };
+        animated_bg(&ui.painter_at(main), main, t as f32, self.cover_color(si));
+        // Lector P: número gigante + franja diagonal con el reproductor (solo en vertical)
+        let band_on = pmode && !self.store.hide_ui && self.reader.as_ref().is_some_and(|r| r.ended.is_none() && !r.card_vis && r.pages.as_ref().is_some_and(|p| p.is_ok()));
+        let band_over = band_on && self.band_hovered(ui, main, aside_w);
+        let band_hov = ui.ctx().animate_bool_with_time(Id::new("band_hov"), band_over, 0.18);
+        if band_on {
+            self.band_back(ui, main, band_hov);
+        }
+        // F1 menú · M pausa música · N siguiente tema
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (f1, mk, nk) = ui.input(|i| (i.key_pressed(egui::Key::F1), i.key_pressed(egui::Key::M) && !i.modifiers.ctrl, i.key_pressed(egui::Key::N) && !i.modifiers.ctrl));
+        if !typing {
+            let br = self.store.yt_browser.clone();
+            if f1 {
+                self.music_open = !self.music_open;
+                self.ficha = None;
+                if !self.music.queue.is_empty() && self.music.results.is_empty() {
+                    self.music.tab = 1;
+                }
+            }
+            if mk {
+                self.music.toggle(&br);
+            }
+            if nk {
+                self.music.next(&br);
+            }
+        }
+        // minutos de lectura: cuentan mientras hay actividad (mouse, rueda o automático)
+        if let Some(rd) = self.reader.as_mut() {
+            let dt = (t - rd.stat_t).clamp(0.0, 1.0) as f32;
+            rd.stat_t = t;
+            let active = rd.auto || t - rd.mouse_time < 90.0 || t - rd.scroll_time < 90.0;
+            if active {
+                self.store.day().secs += dt;
+            }
+        }
+        let mut act = Act::None;
+
+        // teclado y ruedita
+        let (next_k, prev_k, esc_handled, v, f, wheel) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::PageDown),
+                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageUp) || i.key_pressed(egui::Key::Backspace),
+                false,
+                i.key_pressed(egui::Key::V),
+                i.key_pressed(egui::Key::F) && !i.modifiers.ctrl,
+                i.smooth_scroll_delta.y,
+            )
+        });
+        let _ = esc_handled;
+        // Ctrl + rueda: zoom (todos los modos) · Ctrl+0 vuelve al tamaño normal · A: lectura automática
+        let (zd, reset_zoom, auto_k) = ui.input(|i| (i.zoom_delta(), i.modifiers.ctrl && (i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Escape) && false), i.key_pressed(egui::Key::A) && !i.modifiers.ctrl));
+        let _ = zd;
+        // Ctrl + rueda: un clic de la rueda = un paso de 10%. Se leen los eventos crudos de la rueda
+        // (cada clic llega una sola vez); con touchpad se junta el desplazamiento hasta ~1 clic.
+        let steps: i32 = ui.input(|i| {
+            let mut s = 0;
+            for e in &i.raw.events {
+                if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = e {
+                    if !modifiers.ctrl && !modifiers.command {
+                        continue;
+                    }
+                    match unit {
+                        egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                            if delta.y > 0.0 {
+                                s += 1;
+                            } else if delta.y < 0.0 {
+                                s -= 1;
+                            }
+                        }
+                        egui::MouseWheelUnit::Point => s += (delta.y * 1000.0) as i32, // se junta abajo
+                    }
+                }
+            }
+            s
+        });
+        if steps != 0 && ui.rect_contains_pointer(main) {
+            if let Some(rd) = self.reader.as_mut() {
+                let step = if steps.abs() >= 1000 {
+                    // touchpad: juntamos puntos hasta ~50 px
+                    rd.zacc += steps as f32 / 1000.0;
+                    if rd.zacc.abs() >= 50.0 {
+                        let s = rd.zacc.signum();
+                        rd.zacc = 0.0;
+                        s as i32
+                    } else {
+                        0
+                    }
+                } else {
+                    steps.signum()
+                };
+                if step != 0 {
+                    self.store.zoom = ((self.store.zoom * 10.0).round() + step as f32).clamp(5.0, 50.0) / 10.0;
+                }
+                rd.zoom_time = t;
+            }
+            self.mark_dirty();
+        }
+        if reset_zoom {
+            self.store.zoom = 1.0;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.zoom_time = t;
+            }
+            self.mark_dirty();
+        }
+        if auto_k {
+            let secs = self.store.timer_secs.max(1.0) as f64;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto = !rd.auto;
+                rd.auto_time = t;
+                rd.timer_next = t + secs;
+            }
+        }
+        let zoom = self.store.zoom;
+        if next_k && !vertical {
+            act = Act::Next;
+        }
+        if prev_k && !vertical {
+            act = Act::Prev;
+        }
+        if v {
+            act = Act::ToggleDouble;
+        }
+        if f {
+            act = Act::Fav;
+        }
+        let over_auto = band_on && self.reader.as_ref().is_some_and(|r| ui.rect_contains_pointer(r.auto_rect));
+        let pop_open = band_on && (self.music_open || self.reader.as_ref().is_some_and(|r| r.pop != 0));
+        let over_pop = pop_open && ptr.is_some_and(|q| self.reader.as_ref().is_some_and(|r| r.pop_rect.expand(8.0).contains(q)));
+        if over_auto && wheel != 0.0 {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.wacc += wheel;
+                if rd.wacc.abs() > 40.0 {
+                    let up = rd.wacc > 0.0;
+                    rd.wacc = 0.0;
+                    if self.store.auto_timer || !vertical {
+                        self.store.timer_secs = (self.store.timer_secs + if up { -1.0 } else { 1.0 }).clamp(2.0, 60.0);
+                    } else {
+                        self.store.auto_speed = if up { (self.store.auto_speed + 1).min(10) } else { self.store.auto_speed.saturating_sub(1).max(1) };
+                    }
+                    self.mark_dirty();
+                }
+            }
+        }
+        let in_main = ui.rect_contains_pointer(main) && !band_over && !over_auto && !over_pop;
+        if band_over && wheel != 0.0 {
+            self.store.music_volume = (self.store.music_volume + wheel / 600.0).clamp(0.0, 2.0);
+            self.music.set_volume(self.store.music_volume);
+            self.mark_dirty();
+        }
+        let mut v_finished = false;
+        let mut v_go: Option<Act> = None;
+        if vertical {
+            (v_finished, v_go) = self.vertical_ui(ui, main, t, if in_main { wheel } else { 0.0 });
+        }
+        if let Some(rd) = self.reader.as_mut().filter(|_| !vertical) {
+            if in_main && wheel != 0.0 {
+                rd.scroll_time = t;
+            }
+            if in_main && wheel != 0.0 {
+                if zoom > 1.01 && rd.pan_max.y > 0.0 {
+                    // la página nueva llega con pan ±1e6 ("pegada arriba/abajo"): primero se acota,
+                    // si no el exceso se tomaba como ruedita y pasaba de página en bucle
+                    let lim = rd.pan_max.y;
+                    rd.pan.y = rd.pan.y.clamp(-lim, lim);
+                    let want = rd.pan.y + wheel;
+                    if want > lim {
+                        rd.pan.y = lim;
+                        rd.wheel += want - lim;
+                    } else if want < -lim {
+                        rd.pan.y = -lim;
+                        rd.wheel += want + lim;
+                    } else {
+                        rd.pan.y = want;
+                    }
+                } else {
+                    rd.wheel += wheel;
+                }
+            }
+            // lectura automática en simple/doble: pasa de página cada X segundos
+            if rd.auto && rd.ended.is_none() && t >= rd.timer_next && rd.pages.as_ref().is_some_and(|p| p.is_ok()) {
+                rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
+                act = Act::Next;
+            }
+            if rd.ended.is_some() {
+                rd.auto = false;
+            }
+            if rd.wheel < -70.0 {
+                rd.wheel = 0.0;
+                act = Act::Next;
+            } else if rd.wheel > 70.0 {
+                rd.wheel = 0.0;
+                act = Act::Prev;
+            }
+        }
+
+        let rd = self.reader.as_ref().unwrap();
+        let p = ui.painter_at(main);
+        let series = &self.series[si];
+        let chapter = &series.chapters[ci];
+        let epn = chapter.number(ci);
+        let n = rd.len();
+        let view = rd.view(dbl);
+
+        // la página no tiene zonas de clic (se pasa con la ruedita, las flechas o la barrita):
+        // así un clic nunca hace algo distinto según dónde caiga. Con zoom se arrastra para moverla.
+        let zsense = if vertical { egui::Sense::hover() } else { egui::Sense::drag() };
+        let rm = ui.interact(main, Id::new("zone_m"), zsense);
+        if zoom > 1.01 && rm.drag_delta() != Vec2::ZERO && !vertical {
+            if let Some(r) = self.reader.as_mut() {
+                r.pan += rm.drag_delta();
+            }
+        }
+        if rm.dragged() && zoom > 1.01 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if rm.hovered() && zoom > 1.01 && !vertical {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let rd = self.reader.as_ref().unwrap();
+
+        // páginas
+        let mut paged_pan: Option<(Vec2, Vec2)> = None;
+        let mut paged_col: Option<(f32, f32)> = None;
+        let hide_ui = !chrome;
+        match &rd.pages {
+            None => {
+                text(&p, main.center(), Align2::CENTER_CENTER, "abriendo…", dela(28.0), INK);
+            }
+            Some(Err(e)) => {
+                let bar = Rect::from_center_size(main.center(), Vec2::new(main.width() + 80.0, 110.0));
+                skew_box(&p, bar, 40.0, INK, Stroke::NONE);
+                text(&p, bar.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, "NO SE PUDO ABRIR", dela(40.0), WHITE);
+                text(&p, bar.center() + Vec2::new(0.0, 30.0), Align2::CENTER_CENTER, e, body(15.0), ORANGE);
+            }
+            Some(Ok(_)) if rd.ended.is_none() && !vertical => {
+                let avail = main.shrink2(Vec2::new(60.0, 50.0));
+                let sizes: Vec<Vec2> = view.iter().map(|i| rd.tex.get(i).map(|t| t.size_vec2()).unwrap_or(Vec2::new(1000.0, 1450.0))).collect();
+                let h_fit = avail.height();
+                let total_w: f32 = sizes.iter().map(|s| s.x / s.y * h_fit).sum::<f32>() + 4.0 * (sizes.len() as f32 - 1.0);
+                let scale = if total_w > avail.width() { avail.width() / total_w } else { 1.0 };
+                let h = h_fit * scale * zoom;
+                let widths: Vec<f32> = sizes.iter().map(|s| s.x / s.y * h).collect();
+                let tw: f32 = widths.iter().sum::<f32>() + 4.0 * (widths.len() as f32 - 1.0);
+                let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), ((h - main.height()) / 2.0 + 40.0).max(0.0));
+                let pan = Vec2::new(rd.pan.x.clamp(-pan_max.x, pan_max.x), rd.pan.y.clamp(-pan_max.y, pan_max.y));
+                let a = ((t - rd.turn_time) / 0.45) as f32;
+                // mientras dura el cambio de página hay que seguir dibujando (si no, queda congelado en blanco
+                // hasta que muevas el mouse)
+                if a < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let slide = (1.0 - ease_out(a)) * -80.0 * rd.turn_dir;
+                let op = ease_out(a * 1.6);
+                let mut x = main.center().x - tw / 2.0 + slide + pan.x;
+                let xs = main.center().x - tw / 2.0 + pan.x;
+                paged_col = Some(((xs - 4.0).max(main.left()), (xs + tw + 12.0).min(main.right())));
+                let y = main.center().y - h / 2.0 + pan.y;
+                // derecha a izquierda: la primera página va a la derecha
+                let order: Vec<(usize, f32)> = view.iter().copied().zip(widths.iter().copied()).rev().collect();
+                let shadow = Rect::from_min_size(Pos2::new(x, y), Vec2::new(tw, h)).translate(Vec2::splat(12.0));
+                p.rect_filled(shadow, 0.0, alpha(INK, op));
+                for (idx, w) in order {
+                    let pr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
+                    match rd.tex.get(&idx) {
+                        Some(tx) => {
+                            p.image(tx.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), alpha(WHITE, op));
+                        }
+                        None => {
+                            p.rect_filled(pr, 0.0, alpha(Color32::from_rgb(0xff, 0xfe, 0xfb), op));
+                            let msg = rd.failed.get(&idx).map(|e| format!("no se pudo leer: {e}")).unwrap_or_else(|| "cargando…".into());
+                            text(&p, pr.center(), Align2::CENTER_CENTER, &msg, body(15.0), INK);
+                        }
+                    }
+                    x += w + 4.0;
+                }
+                if a < 0.55 {
+                    p.rect_filled(main, 0.0, alpha(WHITE, 0.85 * (1.0 - a / 0.55)));
+                }
+                paged_pan = Some((pan, pan_max));
+            }
+            _ => {}
+        }
+
+        if let Some((pan, pan_max)) = paged_pan {
+            if let Some(r) = self.reader.as_mut() {
+                r.pan = pan;
+                r.pan_max = pan_max;
+            }
+        }
+        if let (Some(c), Some(r)) = (paged_col, self.reader.as_mut()) {
+            r.col_x = c;
+            let last = *view.last().unwrap_or(&0);
+            r.pct = ((last + 1) as f32 / r.len().max(1) as f32).clamp(0.0, 1.0);
+        }
+        let rd = self.reader.as_ref().unwrap();
+        // simple/doble: barrita con porcentaje (clic o arrastre para saltar) y lectura automática
+        let (vis_meter, vis_bar) = (rd.vis_meter, rd.vis_bar);
+        if !vertical && rd.ended.is_none() && rd.pages.as_ref().is_some_and(|p| p.is_ok()) && n > 0 && !hide_ui && (vis_meter || vis_bar) {
+            let last = *view.last().unwrap_or(&0);
+            let colx = rd.col_x.0;
+            let slim = pmode;
+            let meter = if slim { meter_rect_v(main, colx.max(main.left() + 32.0)) } else { meter_rect(main) };
+            let mresp = ui.interact(meter.expand2(Vec2::new(18.0, 6.0)), Id::new("p_meter"), if vis_meter { egui::Sense::click_and_drag() } else { egui::Sense::hover() });
+            if mresp.hovered() || mresp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            }
+            let dragging = mresp.dragged() || mresp.is_pointer_button_down_on();
+            let mut shown = last;
+            if let Some(q) = mresp.interact_pointer_pos().filter(|_| dragging || mresp.clicked()) {
+                let f = ((q.y - meter.top()) / meter.height()).clamp(0.0, 1.0);
+                let target = ((f * n as f32).ceil() as usize).clamp(1, n) - 1;
+                shown = target;
+                if let Some(r) = self.reader.as_mut() {
+                    if r.page != target {
+                        r.page = target;
+                        r.pan = Vec2::new(0.0, 1e6);
+                    }
+                }
+                if mresp.drag_stopped() || mresp.clicked() {
+                    self.save_progress();
+                }
+            }
+            if vis_meter {
+                if slim {
+                    draw_meter_v(&p, meter, (shown + 1) as f32 / n as f32, shown, n, dragging);
+                } else {
+                    draw_meter(&p, main, (shown + 1) as f32 / n as f32, shown, n, dragging);
+                }
+            }
+            if vis_bar {
+                self.auto_bar(ui, &p, main, t, true);
+            }
+        }
+        if band_on {
+            self.band_front(ui, main, t, band_hov, aside_w);
+            if let Some(a) = self.p_number_ctl(ui, main, t) {
+                v_go = Some(a);
+            }
+            if let Some(a) = self.p_tabs(ui, main, t, band_over) {
+                v_go = Some(a);
+            }
+        }
+        if zoom != 1.0 {
+            let zt = self.reader.as_ref().map(|r| r.zoom_time).unwrap_or(-10.0);
+            let za = (1.0 - ((t - zt) as f32 - 1.0).max(0.0)).clamp(0.0, 1.0);
+            if za > 0.0 {
+                let zr = Rect::from_center_size(main.center_top() + Vec2::new(0.0, 90.0), Vec2::new(150.0, 36.0));
+                skew_box(&p, zr, 10.0, alpha(INK, za), Stroke::NONE);
+                p.text(zr.center(), Align2::CENTER_CENTER, format!("zoom {}%", (zoom * 100.0).round()), body(15.0), alpha(WHITE, za));
+                ui.ctx().request_repaint();
+            }
+        }
+        let rd = self.reader.as_ref().unwrap();
+        let series = &self.series[si];
+        let chapter = &series.chapters[ci];
+
+        // encabezado
+        let mut show_ui = false;
+        let tag = Rect::from_min_size(main.min + Vec2::new(30.0, 24.0), Vec2::new(90.0, 30.0));
+        // siempre, aunque esté todo escondido: una línea finita de progreso a la izquierda y una pestañita del menú
+        if float && !self.store.hide_ui {
+            let rd = self.reader.as_ref().unwrap();
+            let n = rd.len().max(1);
+            let f = if vertical { (rd.vpos / n as f32).clamp(0.0, 1.0) } else { ((rd.page + 1) as f32 / n as f32).clamp(0.0, 1.0) };
+            let line = Rect::from_min_size(Pos2::new(main.left(), main.top()), Vec2::new(5.0, main.height()));
+            if !pmode {
+                p.rect_filled(line, 0.0, alpha(INK, 0.25));
+                p.rect_filled(Rect::from_min_size(line.min, Vec2::new(5.0, line.height() * f)), 0.0, ORANGE);
+            }
+            let auto_idle = rd.auto && t - rd.mouse_time > 2.5;
+            if aside_w < 5.0 && !auto_idle && !pmode {
+                let tab = Rect::from_min_size(Pos2::new(main.right() - 14.0, main.center().y - 40.0), Vec2::new(14.0, 80.0));
+                p.rect_filled(tab, 0.0, alpha(INK, 0.55));
+                p.text(tab.center(), Align2::CENTER_CENTER, "‹", body(14.0), WHITE);
+            }
+        }
+        if show_head {
+        if vertical {
+            let tw = p.layout_no_wrap(series.title.clone(), dela(22.0), INK).size().x;
+            let back = Rect::from_min_max(tag.min - Vec2::new(14.0, 8.0), Pos2::new(tag.right() + 30.0 + tw, tag.bottom() + 8.0));
+            skew_box(&p, back, 12.0, BG, Stroke::new(2.0, INK));
+        }
+        skew_box(&p, tag, 10.0, INK, Stroke::NONE);
+        text(&p, tag.center(), Align2::CENTER_CENTER, &format!("EP.{epn}"), body(14.0), WHITE);
+        let tr = text(&p, Pos2::new(tag.right() + 14.0, tag.center().y), Align2::LEFT_CENTER, &series.title, dela(22.0), INK);
+        {
+            let d = self.store.stats.get(&crate::store::today()).cloned().unwrap_or_default();
+            let st = format!("{} min hoy · {} págs · racha {}", (d.secs / 60.0).round(), d.pages, self.store.streak());
+            let sr = Rect::from_min_size(Pos2::new(tr.right() + 30.0, tag.top() + 2.0), Vec2::new(st.chars().count() as f32 * 7.6 + 24.0, 26.0));
+            skew_box(&p, sr, 8.0, INK, Stroke::NONE);
+            p.text(sr.center(), Align2::CENTER_CENTER, st, body(12.0), WHITE);
+        }
+        if !vertical {
+            text(&p, Pos2::new(main.right() - 26.0, main.bottom() - 26.0), Align2::RIGHT_BOTTOM, "← sig · ant → · rueda · V modo · A auto · H ocultar", body(12.0), INK);
+        }
+        } else if self.store.hide_ui && self.reader.as_ref().is_some_and(|r| t - r.mouse_time < 1.5) {
+            // interfaz escondida con H: al mover el mouse aparece cómo volver
+            let pr = Rect::from_min_size(Pos2::new(main.right() - 230.0, main.top() + 18.0), Vec2::new(210.0, 34.0));
+            if skew_button(ui, pr, "MOSTRAR INTERFAZ (H)", INK, WHITE, body(13.0), Id::new("show_ui")).clicked() {
+                show_ui = true;
+            }
+        }
+        if matches!(chapter.kind, crate::library::Kind::Web) && rd.pages.is_none() {
+            text(&p, main.center() + Vec2::new(0.0, 40.0), Align2::CENTER_CENTER, "trayendo las páginas…", body(15.0), INK);
+        }
+
+        // placa de título al abrir el capítulo
+        let mut skip_card = false;
+        let ca = (t - rd.card_time) as f32;
+        if self.store.title_card && ca < 2.5 && rd.ended.is_none() {
+            let fade = if ca > 2.1 { 1.0 - (ca - 2.1) / 0.4 } else { 1.0 };
+            let skip = ui.interact(main, Id::new("card_skip"), egui::Sense::click());
+            self.title_card(&p, main, ca, fade, &epn, &series.title, &chapter.name);
+            if skip.clicked() {
+                skip_card = true;
+                act = Act::None;
+            }
+        }
+
+        // cierre al terminar
+        if let Some(et) = rd.ended {
+            let has_next = ci + 1 < series.chapters.len();
+            let next_n = if has_next { series.chapters[ci + 1].number(ci + 1) } else { String::new() };
+            let e = (t - et) as f32;
+            self.eyecatch(&p, main, e, &epn);
+            if e > 1.1 {
+                let base = Pos2::new(main.left() + 90.0, main.bottom() - 110.0);
+                if has_next {
+                    let b = Rect::from_min_size(base, Vec2::new(300.0, 58.0));
+                    if skew_button(ui, b, &format!("SIGUIENTE → EP.{next_n}"), ORANGE, INK, dela(20.0), Id::new("next_ep")).clicked() {
+                        act = Act::Open(si, ci + 1);
+                    }
+                }
+                let b2 = Rect::from_min_size(base + Vec2::new(if has_next { 320.0 } else { 0.0 }, 0.0), Vec2::new(200.0, 58.0));
+                if skew_button(ui, b2, "BIBLIOTECA", WHITE, INK, dela(18.0), Id::new("to_lib")).clicked() {
+                    act = Act::Library;
+                }
+                let b3 = Rect::from_min_size(base + Vec2::new(if has_next { 540.0 } else { 220.0 }, 0.0), Vec2::new(200.0, 58.0));
+                if skew_button(ui, b3, "volver a la pág 1", INK, WHITE, body(15.0), Id::new("restart")).clicked() {
+                    act = Act::Restart;
+                }
+            }
+        }
+
+        if show_ui {
+            self.store.hide_ui = false;
+            self.mark_dirty();
+        }
+        let aside = Rect::from_min_max(Pos2::new(full.right() - aside_w, full.top()), full.max);
+        if aside.width() > 4.0 {
+            if float {
+                ui.painter().rect_filled(aside.translate(Vec2::new(-8.0, 0.0)), 0.0, alpha(INK, 0.25));
+            }
+            if let Some(a2) = self.reader_aside(ui, aside, t, si, ci) {
+                act = a2;
+            }
+        }
+        if skip_card {
+            if let Some(r) = self.reader.as_mut() {
+                r.card_time -= 10.0;
+            }
+        }
+        if v_finished {
+            self.finish_chapter();
+        }
+        if let Some(g) = v_go {
+            act = g;
+        }
+        if let Act::Open(_, c) = act {
+            // la lectura automática sigue en el capítulo siguiente
+            self.carry_auto = self.reader.as_ref().is_some_and(|r| r.auto);
+            // volver al anterior subiendo: arranca desde abajo
+            self.open_at_end = vertical && c < ci;
+        }
+        self.apply(act, t);
+    }
+
+    /// Modo vertical: scroll continuo, bajada automática con velocidad y timer.
+    /// Después de la última página hay una placa "FIN · CONTINUAR": bajando más se pasa al siguiente.
+    /// Devuelve (capítulo terminado recién, acción).
+    fn vertical_ui(&mut self, ui: &mut egui::Ui, main: Rect, t: f64, wheel: f32) -> (bool, Option<Act>) {
+        const SPEEDS: [f32; 11] = [0.0, 25.0, 45.0, 70.0, 100.0, 140.0, 190.0, 250.0, 330.0, 430.0, 560.0];
+        let (space, down, up, faster, slower, timer_k) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::PageDown) || i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::PageUp) || i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                i.key_pressed(egui::Key::Minus),
+                i.key_pressed(egui::Key::T),
+            )
+        });
+        let speed = self.store.auto_speed.clamp(1, 10);
+        let (timer, secs) = (self.store.auto_timer, self.store.timer_secs.max(1.0));
+        let Some(rd) = self.reader.as_mut() else { return (false, None) };
+        let n = rd.len();
+        if n == 0 || rd.ended.is_some() {
+            if rd.ended.is_some() && (up || wheel > 30.0) {
+                rd.ended = None;
+                rd.overscroll = 0.0;
+                rd.turn_time = t;
+            }
+            rd.last_t = t;
+            return (false, None);
+        }
+        let gutter = if self.store.ui_float { 40.0 } else { 150.0 };
+        // hasta 500%: si la página queda más ancha que la ventana, se mueve de costado
+        // (arrastrando la página)
+        let colw = (main.width() - gutter - 60.0).clamp(300.0, 820.0) * self.store.zoom;
+        let over = (colw - (main.width() - 40.0)).max(0.0);
+        let avg = if rd.aspects.is_empty() { 1.45 } else { rd.aspects.values().sum::<f32>() / rd.aspects.len() as f32 };
+        let heights: Vec<f32> = (0..n).map(|i| colw * rd.aspects.get(&i).copied().unwrap_or(avg)).collect();
+        let total: f32 = heights.iter().sum::<f32>() + 4.0 * (n as f32 - 1.0);
+        let vh = main.height() - 40.0;
+        let px_of = |v: f32| -> f32 {
+            let v = v.clamp(0.0, n as f32);
+            let i = (v.floor() as usize).min(n - 1);
+            heights[..i].iter().sum::<f32>() + 4.0 * i as f32 + (v - i as f32) * heights[i]
+        };
+        let vpos_of = |px: f32| -> f32 {
+            let mut acc = 0.0;
+            for (i, h) in heights.iter().enumerate() {
+                if px < acc + h + 4.0 {
+                    return i as f32 + ((px - acc) / h).clamp(0.0, 1.0);
+                }
+                acc += h + 4.0;
+            }
+            n as f32
+        };
+        let dt = (t - rd.last_t).clamp(0.0, 0.1) as f32;
+        rd.last_t = t;
+        let endh = vh;
+        let max_px = (total + 40.0 + endh - vh).max(0.0);
+        if rd.start_at_end && rd.aspects.len() >= n.min(3) {
+            // llegaste subiendo desde el capítulo siguiente: empezás por la última página, abajo de todo
+            rd.start_at_end = false;
+            let bottom = (total + 20.0 - vh).max(0.0);
+            rd.vpos = vpos_of(bottom);
+            rd.extra = 0.0;
+        }
+        let mut px = px_of(rd.vpos) + if rd.vpos >= n as f32 - 0.0001 { rd.extra } else { 0.0 };
+        if space {
+            rd.auto_time = t;
+            rd.auto = !rd.auto;
+            rd.timer_next = t + secs as f64;
+            rd.hud_time = t;
+        }
+        let mut changed_settings = None;
+        if faster {
+            changed_settings = Some(((speed + 1).min(10), timer));
+        }
+        if slower {
+            changed_settings = Some(((speed.saturating_sub(1)).max(1), timer));
+        }
+        if timer_k {
+            changed_settings = Some((speed, !timer));
+        }
+        let screen = vh * 0.85;
+        if down {
+            rd.vanim = Some((t, px, (px + screen).min(max_px + 1.0)));
+        }
+        if up {
+            rd.vanim = Some((t, px, (px - screen).max(0.0)));
+        }
+        if rd.auto && timer && t >= rd.timer_next && rd.vanim.is_none() {
+            rd.vanim = Some((t, px, (px + screen).min(max_px + 1.0)));
+            rd.timer_next = t + secs as f64;
+        }
+        let mut delta = -wheel;
+        if rd.auto && !timer {
+            delta += SPEEDS[speed as usize] * dt;
+        }
+        if let Some((t0, a, b)) = rd.vanim {
+            let k = ease_out(((t - t0) / 0.4) as f32);
+            px = a + (b - a) * k;
+            if k >= 1.0 {
+                rd.vanim = None;
+            }
+        }
+        px += delta;
+        let mut end = false;
+        if px >= max_px - 0.5 {
+            rd.overscroll += (px - max_px).max(0.0);
+            px = max_px;
+            // abajo de todo: seguir bajando pasa al siguiente; en automático, espera 3 s
+            if rd.overscroll > 260.0 {
+                end = true;
+            }
+            if rd.auto && rd.end_wait.is_none() {
+                rd.end_wait = Some(t);
+            }
+            if rd.end_wait.is_some_and(|w| t - w > 3.0) && rd.auto {
+                end = true;
+            }
+        } else {
+            rd.end_wait = None;
+            if delta < 0.0 {
+                rd.overscroll = 0.0;
+            }
+        }
+        if wheel != 0.0 {
+            rd.scroll_time = t;
+        }
+        // arriba de todo: seguir subiendo vuelve al capítulo anterior (y arranca desde abajo)
+        let mut go_prev = false;
+        if px < 0.0 {
+            rd.over_up += -px;
+            px = 0.0;
+            if rd.over_up > 260.0 && rd.chapter > 0 {
+                go_prev = true;
+                rd.over_up = 0.0;
+            }
+        } else if delta > 0.0 || px > 4.0 {
+            rd.over_up = (rd.over_up - 600.0 * dt).max(0.0);
+        }
+        px = px.max(0.0);
+        // barra de progreso: clic o arrastre para ir rápido a cualquier parte del capítulo
+        let pm = self.store.ui_float;
+        let meter = if pm { meter_rect_v(main, rd.col_x.0.max(main.left() + 32.0)) } else { meter_rect(main) };
+        let vis_meter = rd.vis_meter;
+        let mresp = ui.interact(meter.expand2(Vec2::new(14.0, 6.0)), Id::new("v_meter"), if vis_meter { egui::Sense::click_and_drag() } else { egui::Sense::hover() });
+        if mresp.hovered() || mresp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        if let Some(q) = mresp.interact_pointer_pos().filter(|_| mresp.dragged() || mresp.clicked() || mresp.is_pointer_button_down_on()) {
+            let f = ((q.y - meter.top()) / meter.height()).clamp(0.0, 1.0);
+            // la barrita es el recorrido: arriba de todo = 0 %, abajo de todo = 100 %
+            px = (f * max_px).clamp(0.0, max_px);
+            rd.vanim = None;
+            rd.overscroll = 0.0;
+            end = false;
+        }
+        let dragging = mresp.dragged() || mresp.is_pointer_button_down_on();
+        if px > total {
+            rd.extra = px - total;
+            rd.vpos = n as f32;
+        } else {
+            rd.extra = 0.0;
+            rd.vpos = vpos_of(px);
+        }
+        // la placa final ya se ve: el capítulo cuenta como leído
+        let card_top = main.top() + 20.0 - px + total + 40.0;
+        let mut just_finished = false;
+        if card_top < main.bottom() - vh * 0.5 && !rd.finished_mark {
+            rd.finished_mark = true;
+            just_finished = true;
+        }
+        let page_now = (rd.vpos.floor() as usize).min(n - 1);
+        let page_changed = page_now != rd.page;
+        rd.page = page_now;
+        let new_pages = page_now.saturating_sub(rd.max_page);
+        if page_now > rd.max_page {
+            rd.max_page = page_now;
+        }
+
+        // dibujo
+        let p = ui.painter_at(main);
+        if over > 0.0 {
+            let drag = ui.interact(main.shrink2(Vec2::new(40.0, 0.0)), Id::new("v_hpan"), egui::Sense::drag());
+            if drag.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            rd.pan.x = (rd.pan.x + drag.drag_delta().x).clamp(-over / 2.0, over / 2.0);
+        } else {
+            rd.pan.x = 0.0;
+        }
+        let x0 = if over > 0.0 { main.center().x - colw / 2.0 + rd.pan.x } else { main.left() + gutter + (main.width() - gutter - colw) / 2.0 };
+        rd.col_x = (x0 - 4.0, x0 + colw + 12.0);
+        rd.card_vis = card_top < main.bottom() + 40.0;
+        let mut y = main.top() + 20.0 - px;
+        let mut first = true;
+        for i in 0..n {
+            let h = heights[i];
+            if y + h >= main.top() && y <= main.bottom() {
+                let r = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(colw, h));
+                if first {
+                    // bordes de la columna, solo donde hay páginas (no sobre la placa final)
+                    let col_top = (main.top() + 20.0 - px).max(main.top());
+                    let col_bot = (main.top() + 20.0 - px + total).min(main.bottom());
+                    p.rect_filled(Rect::from_min_max(Pos2::new(r.right(), col_top), Pos2::new(r.right() + 12.0, col_bot)), 0.0, INK);
+                    p.rect_filled(Rect::from_min_max(Pos2::new(r.left() - 4.0, col_top), Pos2::new(r.left(), col_bot)), 0.0, INK);
+                    first = false;
+                }
+                match rd.tex.get(&i) {
+                    Some(tx) => {
+                        p.image(tx.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                    }
+                    None => {
+                        p.rect_filled(r, 0.0, Color32::from_rgb(0xff, 0xfe, 0xfb));
+                        let msg = rd.failed.get(&i).map(|e| format!("no se pudo leer: {e}")).unwrap_or_else(|| format!("cargando página {}…", i + 1));
+                        p.text(Pos2::new(r.center().x, r.top().max(main.top()) + 60.0), Align2::CENTER_CENTER, msg, body(15.0), INK);
+                    }
+                }
+            }
+            y += h + 4.0;
+        }
+        // placa final: FIN DEL EP. / CONTINUAR
+        let mut go: Option<Act> = None;
+        // arriba: tirón para volver al anterior
+        let over_up = rd.over_up;
+        if go_prev {
+            go = Some(Act::Open(rd.series, rd.chapter - 1));
+        }
+        if over_up > 1.0 || (px < 2.0 && rd.chapter > 0 && wheel > 0.0) {
+            let (si, ci) = (rd.series, rd.chapter);
+            let f = (over_up / 260.0).min(1.0);
+            let drop = ease_out(f.max(0.15)) * 150.0;
+            let band = Rect::from_min_size(Pos2::new(main.left() - 30.0, main.top() - 150.0 + drop), Vec2::new(main.width() + 60.0, 120.0));
+            skew_box(&p, band.translate(Vec2::splat(7.0)), 36.0, ORANGE, Stroke::NONE);
+            skew_box(&p, band, 36.0, INK, Stroke::NONE);
+            let label = if ci > 0 {
+                let chs = &self.series[si].chapters;
+                format!("↑ VOLVER AL EP.{}", chs[ci - 1].number(ci - 1))
+            } else {
+                "ES EL PRIMER CAPÍTULO".to_string()
+            };
+            text(&p, band.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, &label, dela(40.0), WHITE);
+            if ci > 0 {
+                let pr = Rect::from_center_size(band.center() + Vec2::new(0.0, 34.0), Vec2::new(300.0, 8.0));
+                p.rect_filled(pr, 0.0, WHITE);
+                p.rect_filled(Rect::from_min_size(pr.min, Vec2::new(pr.width() * f, pr.height())), 0.0, ORANGE);
+                p.text(pr.center_bottom() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "seguí subiendo", body(12.0), WHITE);
+            }
+            ui.ctx().request_repaint();
+        }
+        if card_top < main.bottom() {
+            let (si, ci) = (rd.series, rd.chapter);
+            let chs = &self.series[si].chapters;
+            let epn = chs[ci].number(ci);
+            let next = (ci + 1 < chs.len()).then(|| chs[ci + 1].number(ci + 1));
+            let cr = Rect::from_min_size(Pos2::new(main.left() + gutter - 30.0, card_top), Vec2::new(main.width() - gutter, vh - 30.0));
+            let band = Rect::from_center_size(cr.center() - Vec2::new(0.0, 80.0), Vec2::new(cr.width() + 60.0, 130.0));
+            skew_box(&p, band.translate(Vec2::splat(8.0)), 40.0, ORANGE, Stroke::NONE);
+            skew_box(&p, band, 40.0, INK, Stroke::NONE);
+            text(&p, band.center(), Align2::CENTER_CENTER, &format!("FIN DEL EP.{epn}"), dela(64.0), WHITE);
+            outlined(&p, Pos2::new(band.right() - 120.0, band.bottom() + 34.0), Align2::RIGHT_CENTER, "つづく…", sfx(34.0), ORANGE, INK, 2.0);
+            // COMBO: aparece de golpe con rebote cuando terminás el capítulo
+            let combo = self.store.combo_now();
+            if combo >= 1 && rd.finish_t > 0.0 {
+                let a = ((t - rd.finish_t) / 0.6) as f32;
+                let sc = ease_out_back(a.clamp(0.0, 1.0));
+                if a < 1.2 {
+                    ui.ctx().request_repaint();
+                }
+                let c = Pos2::new(band.left() + 190.0, band.top() - 40.0);
+                let size = 70.0 * sc.max(0.05);
+                outlined(&p, c, Align2::CENTER_CENTER, &format!("×{combo}"), sfx(size), ORANGE, INK, 3.0);
+                if sc > 0.5 {
+                    text(&p, c + Vec2::new(size * 0.9 + 10.0, -6.0), Align2::LEFT_CENTER, "COMBO", dela(26.0 * sc), INK);
+                    let d = self.store.stats.get(&crate::store::today()).cloned().unwrap_or_default();
+                    let line = format!("{} min · {} páginas · {} caps hoy · racha {} días", (d.secs / 60.0).round(), d.pages, d.chapters, self.store.streak());
+                    text(&p, c + Vec2::new(size * 0.9 + 10.0, 20.0), Align2::LEFT_CENTER, &line, body(13.0), INK);
+                }
+            }
+            let br = Rect::from_center_size(cr.center() + Vec2::new(0.0, 70.0), Vec2::new(420.0, 66.0));
+            skew_box(&p, br.translate(Vec2::splat(7.0)), 18.0, INK, Stroke::NONE);
+            match &next {
+                Some(nn) => {
+                    if skew_button(ui, br, &format!("CONTINUAR → EP.{nn}"), ORANGE, INK, dela(22.0), Id::new("v_next")).clicked() {
+                        go = Some(Act::Open(si, ci + 1));
+                    }
+                }
+                None => {
+                    if skew_button(ui, br, "ÚLTIMO CAPÍTULO · BIBLIOTECA", WHITE, INK, dela(18.0), Id::new("v_lib")).clicked() {
+                        go = Some(Act::Library);
+                    }
+                }
+            }
+            let hint = match (rd.auto, rd.end_wait, &next) {
+                (true, Some(w), Some(_)) => format!("sigue solo en {:.0} s · subí para volver", (3.0 - (t - w)).max(0.0).ceil()),
+                (_, _, Some(_)) => "seguí bajando para pasar al siguiente · subí con la rueda para volver".to_string(),
+                _ => "no hay más capítulos por ahora · subí con la rueda para volver".to_string(),
+            };
+            p.text(br.center_bottom() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, hint, body(14.0), INK);
+            // barrita de "seguí bajando"
+            if next.is_some() && rd.overscroll > 0.0 {
+                let f = (rd.overscroll / 260.0).min(1.0);
+                let pr = Rect::from_center_size(br.center_bottom() + Vec2::new(0.0, 62.0), Vec2::new(300.0, 8.0));
+                p.rect_filled(pr, 0.0, WHITE);
+                p.rect_filled(Rect::from_min_size(pr.min, Vec2::new(pr.width() * f, pr.height())), 0.0, ORANGE);
+                p.rect_stroke(pr, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Outside);
+            }
+            if end {
+                go = Some(match next {
+                    Some(_) => Act::Open(si, ci + 1),
+                    None => Act::None,
+                });
+            }
+        }
+        // cuánto bajaste del capítulo: 0 % arriba de todo, 100 % al final
+        let pct = if max_px <= 1.0 { 1.0 } else { (px / max_px).clamp(0.0, 1.0) };
+        if let Some(r) = self.reader.as_mut() {
+            r.pct = pct;
+        }
+        let (show_meter, show_bar) = self.reader.as_ref().map(|r| (r.vis_meter, r.vis_bar)).unwrap_or((true, true));
+        let colx = self.reader.as_ref().map(|r| r.col_x.0).unwrap_or(0.0).max(main.left() + 32.0);
+        if show_meter {
+            if self.store.ui_float {
+                draw_meter_v(&p, meter_rect_v(main, colx), pct, page_now, n, dragging);
+            } else {
+                draw_meter(&p, main, pct, page_now, n, dragging);
+            }
+        }
+        if let Some((sp, tm)) = changed_settings {
+            self.store.auto_speed = sp;
+            self.store.auto_timer = tm;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.timer_next = t + self.store.timer_secs as f64;
+            }
+            self.mark_dirty();
+        }
+        if show_bar {
+            self.auto_bar(ui, &p, main, t, false);
+        }
+        if new_pages > 0 {
+            self.store.day().pages += new_pages as u32;
+        }
+        if page_changed {
+            self.save_progress();
+        }
+        (just_finished, go)
+    }
+
+    /// Barra de la lectura automática (la misma en todos los modos).
+    /// En vertical: continuo o timer. En simple/doble: pasa de página cada X segundos.
+    fn auto_bar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, main: Rect, t: f64, paged: bool) {
+        let Some(rd) = self.reader.as_ref() else { return };
+        let auto = rd.auto;
+        let next_in = (rd.timer_next - t).max(0.0);
+        let speed = self.store.auto_speed.clamp(1, 10);
+        let secs = self.store.timer_secs.max(1.0);
+        let timer = self.store.auto_timer || paged;
+        let w = if paged { 400.0 } else { 560.0 };
+        let bar = Rect::from_center_size(Pos2::new(main.center().x, main.bottom() - 42.0), Vec2::new(w, 52.0));
+        skew_box(p, bar.translate(Vec2::splat(6.0)), 18.0, INK, Stroke::NONE);
+        skew_box(p, bar, 18.0, WHITE, Stroke::new(3.0, INK));
+        let mut cx = bar.left() + 18.0;
+        let mut toggle_auto = false;
+        let b1 = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(118.0, 34.0));
+        if skew_button(ui, b1, if auto { "⏸ PAUSA" } else { "▶ AUTO" }, if auto { INK } else { ORANGE }, if auto { WHITE } else { INK }, body(14.0), Id::new("v_auto")).clicked() {
+            toggle_auto = true;
+        }
+        cx += 132.0;
+        let mut changed = false;
+        let bm = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(34.0, 34.0));
+        if skew_button(ui, bm, "−", WHITE, INK, dela(16.0), Id::new("v_slow")).clicked() {
+            if timer {
+                self.store.timer_secs = (secs + 1.0).min(60.0);
+            } else {
+                self.store.auto_speed = speed.saturating_sub(1).max(1);
+            }
+            changed = true;
+        }
+        let label = if timer { format!("cada {secs:.0} s") } else { format!("velocidad {speed}") };
+        p.text(Pos2::new(cx + 96.0, bar.center().y), Align2::CENTER_CENTER, label, body(14.0), INK);
+        let bp = Rect::from_min_size(Pos2::new(cx + 158.0, bar.top() + 9.0), Vec2::new(34.0, 34.0));
+        if skew_button(ui, bp, "+", WHITE, INK, dela(16.0), Id::new("v_fast")).clicked() {
+            if timer {
+                self.store.timer_secs = (secs - 1.0).max(2.0);
+            } else {
+                self.store.auto_speed = (speed + 1).min(10);
+            }
+            changed = true;
+        }
+        if !paged {
+            cx += 210.0;
+            let bt = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(150.0, 34.0));
+            if skew_button(ui, bt, if timer { "TIMER ⏱" } else { "CONTINUO ↓" }, MENU2, INK, body(13.0), Id::new("v_mode")).clicked() {
+                self.store.auto_timer = !self.store.auto_timer;
+                changed = true;
+            }
+        }
+        let hint = if auto && timer {
+            format!("{} en {next_in:.0} s", if paged { "próxima página" } else { "próxima pantalla" })
+        } else if paged {
+            "A auto · +/− segundos · Ctrl+rueda zoom".to_string()
+        } else {
+            "Espacio auto · ↑↓ pantalla · T timer · +/− · Ctrl+rueda zoom".to_string()
+        };
+        let hb = Rect::from_center_size(Pos2::new(bar.center().x, bar.top() - 16.0), Vec2::new(hint.chars().count() as f32 * 7.4 + 24.0, 22.0));
+        p.rect_filled(hb, 0.0, alpha(INK, 0.85));
+        p.text(hb.center(), Align2::CENTER_CENTER, &hint, body(12.0), WHITE);
+        if toggle_auto {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto = !rd.auto;
+                rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
+            }
+        }
+        if changed {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
+            }
+            self.mark_dirty();
+        }
+    }
+
+    fn title_card(&self, p: &egui::Painter, main: Rect, ca: f32, fade: f32, epn: &str, series: &str, chname: &str) {
+        let k1 = ease_out(ca / 0.4);
+        let k2 = ease_out((ca - 0.1) / 0.4);
+        let y0 = main.top() + main.height() * 0.24;
+        let w = main.width() + 400.0;
+        let b1 = Rect::from_min_size(Pos2::new(main.left() - 200.0 - (1.0 - k1) * w, y0), Vec2::new(w, 220.0));
+        skew_box(p, b1, 80.0, alpha(INK, fade), Stroke::NONE);
+        let b2 = Rect::from_min_size(Pos2::new(main.left() - 200.0 + (1.0 - k2) * w, y0 + 220.0), Vec2::new(w, 36.0));
+        skew_box(p, b2, 14.0, alpha(ORANGE, fade), Stroke::NONE);
+        let b3 = Rect::from_min_size(Pos2::new(main.left() - 200.0 + (1.0 - k2) * w, y0 + 256.0), Vec2::new(w, 150.0));
+        skew_box(p, b3, 56.0, alpha(WHITE, fade), Stroke::NONE);
+        let s = 1.0 + 1.4 * (1.0 - ease_out_back(((ca - 0.35) / 0.6).max(0.0)));
+        let ta = ((ca - 0.35) / 0.15).clamp(0.0, 1.0) * fade;
+        if ta > 0.0 {
+            text(p, Pos2::new(main.left() + 110.0, y0 + 26.0), Align2::LEFT_TOP, &series.to_uppercase(), body(16.0), alpha(ORANGE, ta));
+            text(p, Pos2::new(main.left() + 106.0, y0 + 46.0), Align2::LEFT_TOP, &format!("EP.{epn}"), dela(130.0 * s), alpha(WHITE, ta));
+        }
+        let ta2 = ((ca - 0.6) / 0.15).clamp(0.0, 1.0) * fade;
+        if ta2 > 0.0 {
+            text(p, Pos2::new(main.left() + 140.0, y0 + 330.0), Align2::LEFT_CENTER, &format!("「{chname}」"), dela(44.0), alpha(INK, ta2));
+        }
+        let ta3 = ((ca - 0.8) / 0.15).clamp(0.0, 1.0) * fade;
+        if ta3 > 0.0 {
+            let sc = 1.0 + 0.6 * (1.0 - ease_out_back(((ca - 0.8) / 0.5).max(0.0)));
+            outlined(p, Pos2::new(main.right() - 80.0, y0 + 20.0), Align2::RIGHT_TOP, "ゴゴゴ", sfx(100.0 * sc), alpha(ORANGE, ta3), alpha(INK, ta3), 3.0);
+        }
+    }
+
+    fn eyecatch(&self, p: &egui::Painter, main: Rect, e: f32, epn: &str) {
+        let k1 = ease_out(e / 0.45);
+        let k2 = ease_out((e - 0.08) / 0.45);
+        let w = main.width() * 0.95;
+        let o = Rect::from_min_size(Pos2::new(main.left() - 250.0 - (1.0 - k1) * (w + 300.0), main.top() - 120.0), Vec2::new(w + 250.0, main.height() * 0.75));
+        skew_box(p, o, 260.0, ORANGE, Stroke::NONE);
+        let b = Rect::from_min_size(Pos2::new(main.right() - w + 300.0 + (1.0 - k2) * (w + 300.0), main.top() + main.height() * 0.45), Vec2::new(w + 300.0, main.height() * 0.7));
+        skew_box(p, b, 260.0, INK, Stroke::NONE);
+        let ta = ((e - 0.3) / 0.15).clamp(0.0, 1.0);
+        let s = 1.0 + 1.4 * (1.0 - ease_out_back(((e - 0.3) / 0.6).max(0.0)));
+        if ta > 0.0 {
+            text(p, Pos2::new(main.left() + 92.0, main.top() + 150.0), Align2::LEFT_TOP, "FIN DEL", body(18.0), alpha(INK, ta));
+            text(p, Pos2::new(main.left() + 98.0, main.top() + 182.0), Align2::LEFT_TOP, &format!("EP.{epn}"), dela(120.0 * s), alpha(INK, ta));
+            text(p, Pos2::new(main.left() + 90.0, main.top() + 176.0), Align2::LEFT_TOP, &format!("EP.{epn}"), dela(120.0 * s), alpha(WHITE, ta));
+        }
+        let sa = ((e - 0.8) / 0.2).clamp(0.0, 1.0);
+        if sa > 0.0 {
+            let sc = 1.0 + 1.5 * (1.0 - ease_out_back((e - 0.8) / 0.45));
+            let c = Pos2::new(main.right() - 220.0, main.top() + 210.0);
+            p.circle(c, 100.0 * sc, alpha(WHITE, sa), Stroke::new(8.0, alpha(INK, sa)));
+            text(p, c - Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, "PROGRESO", body(16.0), alpha(INK, sa));
+            text(p, c + Vec2::new(0.0, 6.0), Align2::CENTER_CENTER, epn, dela(52.0), alpha(INK, sa));
+            text(p, c + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, "✓ guardado", body(14.0), alpha(INK, sa));
+        }
+        let ua = ((e - 1.1) / 0.4).clamp(0.0, 1.0);
+        if ua > 0.0 {
+            outlined(p, Pos2::new(main.left() + 90.0, main.bottom() - 130.0 - (1.0 - ua) * 30.0), Align2::LEFT_BOTTOM, "つづく…", sfx(46.0), alpha(WHITE, ua), alpha(INK, ua), 2.5);
+        }
+    }
+
+    fn reader_aside(&mut self, ui: &mut egui::Ui, r: Rect, t: f64, si: usize, ci: usize) -> Option<Act> {
+        let p = ui.painter_at(r);
+        p.rect_filled(r, 0.0, MENU);
+        p.rect_filled(Rect::from_min_size(r.min, Vec2::new(6.0, r.height())), 0.0, INK);
+        let mut out = None;
+        let rd = self.reader.as_ref()?;
+        let label = {
+            let v = if self.store.vertical { vec![(rd.vpos.floor().max(0.0) as usize).min(rd.len().saturating_sub(1))] } else { rd.view(self.store.double_page) };
+            if v.len() == 2 { format!("{}–{}", v[0] + 1, v[1] + 1) } else { v.first().map(|x| (x + 1).to_string()).unwrap_or_default() }
+        };
+        let n = rd.len();
+        let series = &self.series[si].clone();
+        if r.width() < 200.0 {
+            let resp = ui.interact(r, Id::new("aside_open_r"), egui::Sense::click());
+            text(&p, Pos2::new(r.center().x + 3.0, r.top() + 34.0), Align2::CENTER_CENTER, "«", dela(20.0), INK);
+            vertical_text(&p, Pos2::new(r.center().x + 10.0, r.top() + 64.0), &format!("EP.{} · {}/{} · CTRL+R", series.chapters[ci].number(ci), label, n), dela(14.0), INK);
+            if resp.clicked() {
+                self.store.menu_open = true;
+            }
+            return None;
+        }
+        let inner = Rect::from_min_max(r.min + Vec2::new(24.0, 20.0), r.max - Vec2::new(18.0, 16.0));
+        if self.store.vertical {
+            return self.menu_p(ui, &p, inner, t, si, ci);
+        }
+        if self.music_open {
+            self.music_panel(ui, &p, inner, t);
+            return None;
+        }
+        let back = Rect::from_min_size(inner.min, Vec2::new(inner.width() - 50.0, 40.0));
+        if skew_button(ui, back, "‹ Biblioteca", MENU2, INK, body(15.0), Id::new("back")).clicked() {
+            out = Some(Act::Library);
+        }
+        let hb = Rect::from_min_size(Pos2::new(inner.right() - 40.0, inner.top()), Vec2::splat(40.0));
+        let hresp = ui.interact(hb, Id::new("aside_close_r"), egui::Sense::click());
+        p.rect_filled(hb, 0.0, INK);
+        p.text(hb.center(), Align2::CENTER_CENTER, "»", dela(20.0), WHITE);
+        if hresp.clicked() {
+            self.store.menu_open = false;
+        }
+        let mut y = inner.top() + 60.0;
+        let title_rect = text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, &series.title, dela(22.0), INK);
+        let fav = self.store.is_fav(&series.key);
+        let hc = Pos2::new(inner.right() - 18.0, y + 14.0);
+        let fr = ui.interact(Rect::from_center_size(hc, Vec2::splat(34.0)), Id::new("fav_r"), egui::Sense::click());
+        p.circle(hc, 17.0, if fav { ORANGE } else { WHITE }, Stroke::new(2.0, INK));
+        p.text(hc, Align2::CENTER_CENTER, if fav { "♥" } else { "♡" }, body(18.0), INK);
+        if fr.clicked() {
+            out = Some(Act::Fav);
+        }
+        y = title_rect.bottom().max(y + 30.0) + 6.0;
+        let ani = if !self.ani_logged() {
+            "AniList: conectá tu cuenta en F3".to_string()
+        } else {
+            match self.ani_entry(&series.key) {
+                Some(e) => format!("AniList: progreso {} · nota {}", e.progress, if e.score > 0 { e.score.to_string() } else { "—".into() }),
+                None if self.ani_id(&series.key).is_some() => "AniList: se agrega al terminar el capítulo".into(),
+                None => "AniList: buscando este manga…".into(),
+            }
+        };
+        text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, &ani, body(12.0), INK);
+        y += 28.0;
+        // modos
+        let bw = (inner.width() - 20.0) / 3.0;
+        let cur_mode = if self.store.vertical { 2 } else if self.store.double_page { 1 } else { 0 };
+        for (k, name) in ["SIMPLE", "DOBLE", "VERTICAL"].iter().enumerate() {
+            let on = k == cur_mode;
+            let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 10.0), y), Vec2::new(bw, 32.0));
+            if skew_button(ui, br, name, if on { INK } else { WHITE }, if on { WHITE } else { INK }, body(12.0), Id::new(("mode", k))).clicked() && !on {
+                self.store.vertical = k == 2;
+                if k < 2 {
+                    self.store.double_page = k == 1;
+                }
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.vpos = rd.page as f32;
+                }
+                self.mark_dirty();
+            }
+        }
+        y += 44.0;
+        let hb = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 30.0));
+        if skew_button(ui, hb, "◐ OCULTAR INTERFAZ (H)", MENU2, INK, body(12.0), Id::new("hide_ui")).clicked() {
+            self.store.hide_ui = true;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.mouse_time = t - 10.0;
+            }
+            self.mark_dirty();
+        }
+        y += 44.0;
+        text(&p, Pos2::new(inner.left(), y), Align2::LEFT_TOP, "EPISODIOS", dela(15.0), INK);
+        y += 26.0;
+        let list_rect = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - 166.0));
+        let finished: Vec<usize> = self.store.progress.get(&series.key).map(|p| p.finished.clone()).unwrap_or_default();
+        let chapters = series.chapters.clone();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            egui::ScrollArea::vertical().id_salt("eps").show(ui, |ui| {
+                ui.set_width(list_rect.width() - 10.0);
+                for (k, ch) in chapters.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(list_rect.width() - 10.0, 34.0), egui::Sense::click());
+                    let pp = ui.painter();
+                    let cur = k == ci;
+                    let done = finished.contains(&k);
+                    let fill = if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT };
+                    pp.rect_filled(rect, 0.0, fill);
+                    let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
+                    let name = format!("EP.{}{}", ch.number(k), if cur { "  ◀ acá" } else { "" });
+                    pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, dela(15.0), fg);
+                    let meta = match ch.kind {
+                        crate::library::Kind::Pending(f) => format!("{f} pronto"),
+                        _ if cur => format!("{label}/{n}"),
+                        _ if done => "visto ✓".into(),
+                        _ => String::new(),
+                    };
+                    pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, meta, body(11.0), fg);
+                    if resp.clicked() && !cur {
+                        out = Some(Act::Open(si, k));
+                    }
+                    if cur && ui.ctx().animate_bool(Id::new(("scrolled", si, ci)), true) < 0.5 {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                    }
+                }
+            });
+        });
+        self.player_box(ui, &p, Rect::from_min_max(Pos2::new(inner.left(), inner.bottom() - 150.0), inner.max), t);
+        out
+    }
+
+    /// Menú del lector P (Ronda 19): blanco, entra desde la derecha.
+    /// Arriba lo del lector (automático, zoom, capítulos, modo) y abajo la música (o la lista de episodios).
+    fn menu_p(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, t: f64, si: usize, ci: usize) -> Option<Act> {
+        let full = p.clip_rect();
+        p.rect_filled(full, 0.0, WHITE);
+        p.rect_filled(Rect::from_min_size(full.min, Vec2::new(5.0, full.height())), 0.0, INK);
+        let mut out = None;
+        let series = self.series[si].clone();
+        let epn = series.chapters[ci].number(ci);
+        // encabezado
+        text(p, r.left_top(), Align2::LEFT_TOP, "MENÚ", dela(30.0), INK);
+        let xb = Rect::from_min_size(Pos2::new(r.right() - 70.0, r.top() + 4.0), Vec2::new(70.0, 30.0));
+        let xr = ui.interact(xb, Id::new("p_close"), egui::Sense::click());
+        p.text(xb.right_center(), Align2::RIGHT_CENTER, "ESC ✕", body(13.0), if xr.hovered() { ORANGE } else { INK });
+        if xr.clicked() {
+            self.music_open = false;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.aside_open = false;
+                rd.mouse_time = t - 10.0;
+            }
+        }
+        let mut y = r.top() + 50.0;
+        let back = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(150.0, 30.0));
+        if skew_button(ui, back, "‹ Biblioteca", MENU2, INK, body(13.0), Id::new("p_back")).clicked() {
+            out = Some(Act::Library);
+        }
+        let fav = self.store.is_fav(&series.key);
+        let fb = Rect::from_min_size(Pos2::new(r.left() + 164.0, y), Vec2::new(44.0, 30.0));
+        if skew_button(ui, fb, if fav { "♥" } else { "♡" }, if fav { ORANGE } else { WHITE }, INK, body(15.0), Id::new("p_fav")).clicked() {
+            out = Some(Act::Fav);
+        }
+        y += 44.0;
+        // LECTOR · EP.x
+        let lab = format!("LECTOR · EP.{epn}");
+        let lw = p.layout_no_wrap(lab.clone(), dela(15.0), WHITE).size().x + 28.0;
+        let lr = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(lw.min(r.width()), 28.0));
+        skew_box(p, lr, 10.0, INK, Stroke::NONE);
+        p.text(lr.center(), Align2::CENTER_CENTER, lab, dela(15.0), WHITE);
+        y += 40.0;
+        let row_lab = |y: f32, s: &str| {
+            p.text(Pos2::new(r.left(), y + 15.0), Align2::LEFT_CENTER, s, body(13.0), INK);
+        };
+        let x0 = r.left() + 96.0;
+        let chip = |ui: &mut egui::Ui, x: f32, y: f32, w: f32, s: &str, on: bool, id: (&str, usize)| -> bool {
+            skew_button(ui, Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 30.0)), s, if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(id)).clicked()
+        };
+        // automático
+        let auto = self.reader.as_ref().is_some_and(|r| r.auto);
+        let timer = self.store.auto_timer;
+        row_lab(y, "Automático");
+        let mut reset = false;
+        if chip(ui, x0, y, 58.0, if auto { "ON" } else { "OFF" }, auto, ("p_auto", 0)) {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto = !rd.auto;
+                rd.auto_time = t;
+            }
+            reset = true;
+        }
+        if chip(ui, x0 + 68.0, y, 100.0, "CONTINUO", !timer, ("p_auto", 1)) && timer {
+            self.store.auto_timer = false;
+            reset = true;
+        }
+        if chip(ui, x0 + 178.0, y, 80.0, "TIMER", timer, ("p_auto", 2)) && !timer {
+            self.store.auto_timer = true;
+            reset = true;
+        }
+        y += 40.0;
+        row_lab(y, if timer { "Cada" } else { "Velocidad" });
+        if chip(ui, x0, y, 34.0, "−", false, ("p_sp", 0)) {
+            if timer {
+                self.store.timer_secs = (self.store.timer_secs + 1.0).min(60.0);
+            } else {
+                self.store.auto_speed = self.store.auto_speed.saturating_sub(1).max(1);
+            }
+            reset = true;
+        }
+        let v = if timer { format!("{:.0} s", self.store.timer_secs) } else { format!("{} / 10", self.store.auto_speed) };
+        p.text(Pos2::new(x0 + 76.0, y + 15.0), Align2::CENTER_CENTER, v, dela(15.0), INK);
+        if chip(ui, x0 + 118.0, y, 34.0, "+", false, ("p_sp", 1)) {
+            if timer {
+                self.store.timer_secs = (self.store.timer_secs - 1.0).max(2.0);
+            } else {
+                self.store.auto_speed = (self.store.auto_speed + 1).min(10);
+            }
+            reset = true;
+        }
+        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, "Espacio · + / −", body(11.0), alpha(INK, 0.55));
+        if reset {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
+            }
+            self.mark_dirty();
+        }
+        y += 40.0;
+        // zoom
+        row_lab(y, "Zoom");
+        let z = self.store.zoom;
+        if chip(ui, x0, y, 34.0, "−", false, ("p_z", 0)) {
+            self.store.zoom = ((z - 0.1) * 10.0).round().clamp(5.0, 50.0) / 10.0;
+            self.mark_dirty();
+        }
+        p.text(Pos2::new(x0 + 76.0, y + 15.0), Align2::CENTER_CENTER, format!("{}%", (z * 100.0).round()), dela(15.0), INK);
+        if chip(ui, x0 + 118.0, y, 34.0, "+", false, ("p_z", 1)) {
+            self.store.zoom = ((z + 0.1) * 10.0).round().clamp(5.0, 50.0) / 10.0;
+            self.mark_dirty();
+        }
+        p.text(Pos2::new(x0 + 164.0, y + 15.0), Align2::LEFT_CENTER, "Ctrl + rueda", body(11.0), alpha(INK, 0.55));
+        y += 40.0;
+        // capítulos
+        row_lab(y, "Capítulos");
+        let chs = &series.chapters;
+        if ci > 0 && chip(ui, x0, y, 70.0, &format!("◀ {}", chs[ci - 1].number(ci - 1)), false, ("p_ch", 0)) {
+            out = Some(Act::Open(si, ci - 1));
+        }
+        p.text(Pos2::new(x0 + 104.0, y + 15.0), Align2::CENTER_CENTER, &epn, dela(20.0), ORANGE);
+        if ci + 1 < chs.len() && chip(ui, x0 + 138.0, y, 70.0, &format!("{} ▶", chs[ci + 1].number(ci + 1)), false, ("p_ch", 1)) {
+            out = Some(Act::Open(si, ci + 1));
+        }
+        let eps = self.reader.as_ref().is_some_and(|r| r.menu_eps);
+        if chip(ui, x0 + 218.0, y, 74.0, "LISTA", eps, ("p_ch", 2)) {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.menu_eps = !rd.menu_eps;
+            }
+        }
+        y += 40.0;
+        // modo + ocultar
+        row_lab(y, "Modo");
+        for (k, name) in ["SIMPLE", "DOBLE"].iter().enumerate() {
+            if chip(ui, x0 + k as f32 * 82.0, y, 74.0, name, false, ("p_mode", k)) {
+                self.store.vertical = false;
+                self.store.double_page = k == 1;
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.page = (rd.vpos.floor().max(0.0) as usize).min(rd.len().saturating_sub(1));
+                }
+                self.mark_dirty();
+            }
+        }
+        if chip(ui, x0 + 164.0, y, 128.0, "◐ OCULTAR (H)", false, ("p_mode", 9)) {
+            self.store.hide_ui = true;
+            self.music_open = false;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.mouse_time = t - 10.0;
+            }
+            self.mark_dirty();
+        }
+        y += 44.0;
+        p.rect_filled(Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width(), 3.0)), 0.0, INK);
+        y += 14.0;
+        // abajo: música o lista de episodios; al pie, los atajos
+        let foot = r.bottom() - 44.0;
+        let low = Rect::from_min_max(Pos2::new(r.left(), y), Pos2::new(r.right(), foot - 10.0));
+        if eps {
+            text(p, low.left_top(), Align2::LEFT_TOP, "EPISODIOS", dela(15.0), INK);
+            let list_rect = Rect::from_min_max(low.min + Vec2::new(0.0, 28.0), low.max);
+            let finished: Vec<usize> = self.store.progress.get(&series.key).map(|p| p.finished.clone()).unwrap_or_default();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+                egui::ScrollArea::vertical().id_salt("p_eps").show(ui, |ui| {
+                    ui.set_width(list_rect.width() - 10.0);
+                    for (k, ch) in chs.iter().enumerate() {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(list_rect.width() - 10.0, 32.0), egui::Sense::click());
+                        let pp = ui.painter();
+                        let cur = k == ci;
+                        let done = finished.contains(&k);
+                        pp.rect_filled(rect, 0.0, if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT });
+                        let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
+                        pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}{}", ch.number(k), if cur { "  ◀ acá" } else { "" }), dela(14.0), fg);
+                        if done && !cur {
+                            pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, "visto ✓", body(11.0), fg);
+                        }
+                        if resp.clicked() && !cur {
+                            out = Some(Act::Open(si, k));
+                        }
+                        if cur && ui.ctx().animate_bool(Id::new(("p_scrolled", si, ci)), true) < 0.5 {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                        }
+                    }
+                });
+            });
+        } else {
+            self.music_panel(ui, p, low, t);
+        }
+        p.rect_filled(Rect::from_min_size(Pos2::new(r.left(), foot), Vec2::new(r.width(), 3.0)), 0.0, INK);
+        let mut x = r.left();
+        let mut fy = foot + 10.0;
+        for (k, d) in [("F1", "menú"), ("ESPACIO", "auto"), ("M", "pausa música"), ("N", "siguiente tema"), ("H", "ocultar"), ("F3", "ajustes")] {
+            let kw = p.layout_no_wrap(k.to_string(), body(10.5), WHITE).size().x + 10.0;
+            let dw = p.layout_no_wrap(d.to_string(), body(10.5), INK).size().x;
+            if x + kw + dw + 6.0 > r.right() {
+                x = r.left();
+                fy += 18.0;
+            }
+            let kr = Rect::from_min_size(Pos2::new(x, fy), Vec2::new(kw, 15.0));
+            p.rect_filled(kr, 0.0, INK);
+            p.text(kr.center(), Align2::CENTER_CENTER, k, body(10.5), WHITE);
+            p.text(Pos2::new(kr.right() + 4.0, kr.center().y), Align2::LEFT_CENTER, d, body(10.5), INK);
+            x = kr.right() + 4.0 + dw + 12.0;
+        }
+        out
+    }
+
+    /// Lector P (Repartido 4): debajo del número gigante, ◀ anterior · AUTO · siguiente ▶.
+    /// La rueda sobre AUTO cambia la velocidad; clic derecho alterna continuo / timer.
+    fn p_number_ctl(&mut self, ui: &mut egui::Ui, main: Rect, t: f64) -> Option<Act> {
+        let rd = self.reader.as_ref()?;
+        let (si, ci, auto, nr) = (rd.series, rd.chapter, rd.auto, rd.num_rect);
+        let fresh = t - rd.mouse_time < 2.5;
+        let near = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| q.x < rd.col_x.0 && q.y > nr.top() - 20.0 && q.y < nr.bottom() + 90.0);
+        if nr == Rect::NOTHING {
+            return None;
+        }
+        let chs = self.series[si].chapters.clone();
+        let y = nr.bottom() + 10.0;
+        fn rd_colx(a: &App) -> f32 {
+            a.reader.as_ref().map(|r| r.col_x.0).unwrap_or(0.0)
+        }
+        let mut out = None;
+        // sin automático, los botones aparecen solo con el mouse cerca; con automático queda AUTO a la vista
+        let _ = fresh;
+        let show_all = near;
+        if !near && !auto {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto_rect = Rect::NOTHING;
+            }
+            let nresp = ui.interact(nr, Id::new("p_num"), egui::Sense::click());
+            if nresp.clicked() {
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.pop = if rd.pop == 4 { 0 } else { 4 };
+                }
+                self.music_open = false;
+            }
+            return None;
+        }
+        // el hueco entre el borde de la ventana y la página (menos el carril de la barrita)
+        let lane_r = if rd_colx(self) > main.left() { rd_colx(self) - 34.0 } else { main.right() };
+        let avail = lane_r - (main.left() + 12.0);
+        let timer = self.store.auto_timer || !self.store.vertical;
+        let full = if timer { format!("AUTO · {:.0} s", self.store.timer_secs) } else { format!("AUTO · vel {}", self.store.auto_speed) };
+        let aw_full = p_text_w(ui, &full, dela(15.0)) + 34.0;
+        let row_w = 86.0 + 12.0 + aw_full + 12.0 + 86.0;
+        // (x, y, ancho) de anterior · auto · siguiente, y la letra
+        let (pb, ab, nb, font, lab) = if avail >= row_w {
+            let x = (main.left() + 46.0).min(lane_r - row_w);
+            (
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(86.0, 36.0)),
+                Rect::from_min_size(Pos2::new(x + 98.0, y), Vec2::new(aw_full, 36.0)),
+                Rect::from_min_size(Pos2::new(x + 110.0 + aw_full, y), Vec2::new(86.0, 36.0)),
+                dela(15.0),
+                full.clone(),
+            )
+        } else if avail >= 110.0 {
+            // apilados: AUTO arriba, anterior / siguiente abajo
+            let w = avail.min(220.0);
+            let x = main.left() + 12.0;
+            let short = if p_text_w(ui, &full, dela(13.0)) + 30.0 <= w { full.clone() } else if timer { format!("AUTO {:.0}s", self.store.timer_secs) } else { format!("AUTO {}", self.store.auto_speed) };
+            (
+                Rect::from_min_size(Pos2::new(x, y + 40.0), Vec2::new((w - 8.0) / 2.0, 32.0)),
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 32.0)),
+                Rect::from_min_size(Pos2::new(x + (w + 8.0) / 2.0, y + 40.0), Vec2::new((w - 8.0) / 2.0, 32.0)),
+                dela(13.0),
+                short,
+            )
+        } else {
+            // no entra: sin botones (Espacio = automático, clic en el número = capítulos)
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto_rect = Rect::NOTHING;
+            }
+            return self.p_number_click(ui, nr, out);
+        };
+        if show_all && ci > 0 {
+            if skew_button(ui, pb, &format!("◀ {}", chs[ci - 1].number(ci - 1)), WHITE, INK, font.clone(), Id::new("p_prev")).clicked() {
+                out = Some(Act::Open(si, ci - 1));
+            }
+        }
+        let resp = skew_button(ui, ab, &lab, if auto { ORANGE } else { WHITE }, INK, font.clone(), Id::new("p_auto"));
+        if resp.clicked() {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.auto = !rd.auto;
+                rd.auto_time = t;
+                rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
+            }
+        }
+        if resp.secondary_clicked() {
+            self.store.auto_timer = !self.store.auto_timer;
+            self.toast(if self.store.auto_timer { "Automático: timer (pasa de pantalla cada tanto)" } else { "Automático: continuo" });
+            self.mark_dirty();
+        }
+        if resp.hovered() && avail >= row_w {
+            let p = ui.painter_at(Rect::from_min_max(main.min, Pos2::new(lane_r, main.bottom())));
+            p.text(ab.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, "rueda = velocidad · clic der. = timer", body(11.0), INK);
+        }
+        if let Some(rd) = self.reader.as_mut() {
+            rd.auto_rect = ab;
+        }
+        if show_all && ci + 1 < chs.len() {
+            if skew_button(ui, nb, &format!("{} ▶", chs[ci + 1].number(ci + 1)), WHITE, INK, font, Id::new("p_next")).clicked() {
+                out = Some(Act::Open(si, ci + 1));
+            }
+        }
+        self.p_number_click(ui, nr, out)
+    }
+
+    /// Clic en el número gigante: lista de capítulos.
+    fn p_number_click(&mut self, ui: &mut egui::Ui, nr: Rect, out: Option<Act>) -> Option<Act> {
+        // clic en el número: lista de capítulos
+        let nresp = ui.interact(nr, Id::new("p_num"), egui::Sense::click());
+        if nresp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if nresp.clicked() {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.pop = if rd.pop == 4 { 0 } else { 4 };
+            }
+            self.music_open = false;
+        }
+        out
+    }
+
+    /// Lector P: señaladores blancos al costado de la página (zoom · música · modo · ocultar);
+    /// el que está abierto se pinta naranja y abre su globito al lado.
+    fn p_tabs(&mut self, ui: &mut egui::Ui, main: Rect, t: f64, band_over: bool) -> Option<Act> {
+        let rd = self.reader.as_ref()?;
+        let (si, ci, colr, pop, nr) = (rd.series, rd.chapter, rd.col_x.1, rd.pop, rd.num_rect);
+        let fresh = t - rd.mouse_time < 2.5;
+        let ptr = ui.input(|i| i.pointer.hover_pos());
+        let open = pop != 0 || self.music_open;
+        let near = ptr.is_some_and(|q| q.x > colr - 20.0 && q.x < colr + 120.0 && q.y < main.top() + 450.0);
+        let show = open || near || (fresh && !rd.auto);
+        let k_show = ui.ctx().animate_bool_with_time(Id::new("p_tabs"), show, 0.2);
+        let p = ui.painter_at(main);
+        let mut out = None;
+        let x = colr.min(main.right() - 70.0);
+        let y0 = main.top() + 150.0;
+        let mut pop_anchor = None;
+        if k_show > 0.01 {
+            let icons = ["caps", "music", "mode", "hide", "gear"];
+            for (k, name) in icons.iter().enumerate() {
+                let active = (k == 0 && pop == 4) || (k == 1 && self.music_open) || (k == 2 && pop == 3);
+                let r = Rect::from_min_size(Pos2::new(x - (1.0 - k_show) * 50.0, y0 + k as f32 * 50.0), Vec2::new(if active { 60.0 } else { 46.0 }, 40.0));
+                let resp = ui.interact(r, Id::new(("p_tab", k)), egui::Sense::click());
+                let w = if resp.hovered() && !active { 54.0 } else { r.width() };
+                let rr = Rect::from_min_size(r.min, Vec2::new(w, 40.0));
+                p.rect_filled(rr.translate(Vec2::splat(4.0)), 0.0, INK);
+                p.rect_filled(rr, 0.0, if active { ORANGE } else { WHITE });
+                p.rect_stroke(rr, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
+                draw_icon(&p, Pos2::new(rr.right() - 19.0, rr.center().y), name);
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if active {
+                    pop_anchor = Some(rr.right_top());
+                }
+                if resp.clicked() {
+                    let rd = self.reader.as_mut().unwrap();
+                    match k {
+                        0 => {
+                            rd.pop = if pop == 4 { 0 } else { 4 };
+                            self.music_open = false;
+                        }
+                        1 => {
+                            rd.pop = 0;
+                            self.music_open = !self.music_open;
+                            if !self.music.queue.is_empty() && self.music.results.is_empty() {
+                                self.music.tab = 1;
+                            }
+                        }
+                        2 => {
+                            rd.pop = if pop == 3 { 0 } else { 3 };
+                            self.music_open = false;
+                        }
+                        4 => {
+                            // ajustes (F3)
+                            rd.pop = 0;
+                            self.music_open = false;
+                            self.settings_open = true;
+                            self.settings_time = t;
+                        }
+                        _ => {
+                            rd.pop = 0;
+                            self.music_open = false;
+                            self.store.hide_ui = true;
+                            rd.mouse_time = t - 10.0;
+                            self.mark_dirty();
+                        }
+                    }
+                }
+            }
+        }
+        // globito
+        let pop = self.reader.as_ref().map(|r| r.pop).unwrap_or(0);
+        let (w, h) = match (pop, self.music_open) {
+            (_, true) => (380.0, (main.height() - 120.0).min(560.0)),
+            (1, _) => (220.0, 110.0),
+            (3, _) => (220.0, 150.0),
+            (4, _) => (240.0, (self.series[si].chapters.len() as f32 * 28.0 + 62.0).min((main.height() - 200.0).clamp(220.0, 420.0))),
+            _ => (0.0, 0.0),
+        };
+        if w <= 0.0 {
+            if let Some(rd) = self.reader.as_mut() {
+                rd.pop_rect = Rect::NOTHING;
+            }
+        }
+        if w > 0.0 {
+            let a = { pop_anchor.map(|q| q + Vec2::new(14.0, 0.0)).unwrap_or(Pos2::new(x + 74.0, y0)) };
+            let mut r = Rect::from_min_size(a, Vec2::new(w, h));
+            if r.right() > main.right() - 10.0 {
+                // no entra a la derecha: se abre a la izquierda de los señaladores
+                let left = x - 12.0 - w;
+                r = r.translate(Vec2::new(left - r.left(), 0.0));
+            }
+            if r.bottom() > main.bottom() - 10.0 {
+                r = r.translate(Vec2::new(0.0, main.bottom() - 10.0 - r.bottom()));
+            }
+            // tapa los clics de lo que haya debajo (y la rueda ahí no mueve la página)
+            let _ = ui.interact(r, Id::new("p_pop_bg"), egui::Sense::click());
+            if let Some(rd) = self.reader.as_mut() {
+                rd.pop_rect = r;
+            }
+            let pp = ui.painter_at(r.expand(8.0));
+            pp.rect_filled(r.translate(Vec2::splat(6.0)), 0.0, ORANGE);
+            pp.rect_filled(r, 0.0, WHITE);
+            pp.rect_stroke(r, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
+            let inner = r.shrink(16.0);
+            let pp = ui.painter_at(r);
+            if self.music_open {
+                self.music_panel(ui, &pp, inner, t);
+            } else {
+                match pop {
+                    1 => {
+                        text(&pp, inner.left_top(), Align2::LEFT_TOP, "ZOOM", dela(14.0), INK);
+                        let y = inner.top() + 34.0;
+                        let z = self.store.zoom;
+                        if skew_button(ui, Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(40.0, 34.0)), "−", WHITE, INK, dela(16.0), Id::new("pz_m")).clicked() {
+                            self.store.zoom = ((z - 0.1) * 10.0).round().clamp(5.0, 50.0) / 10.0;
+                            self.mark_dirty();
+                        }
+                        pp.text(Pos2::new(inner.center().x, y + 17.0), Align2::CENTER_CENTER, format!("{}%", (z * 100.0).round()), dela(24.0), INK);
+                        if skew_button(ui, Rect::from_min_size(Pos2::new(inner.right() - 40.0, y), Vec2::new(40.0, 34.0)), "+", WHITE, INK, dela(16.0), Id::new("pz_p")).clicked() {
+                            self.store.zoom = ((z + 0.1) * 10.0).round().clamp(5.0, 50.0) / 10.0;
+                            self.mark_dirty();
+                        }
+                    }
+                    3 => {
+                        text(&pp, inner.left_top(), Align2::LEFT_TOP, "MODO", dela(14.0), INK);
+                        let cur = if self.store.vertical { 0 } else if self.store.double_page { 2 } else { 1 };
+                        for (k, name) in ["VERTICAL", "SIMPLE", "DOBLE"].iter().enumerate() {
+                            let b = Rect::from_min_size(Pos2::new(inner.left(), inner.top() + 28.0 + k as f32 * 34.0), Vec2::new(inner.width(), 28.0));
+                            if skew_button(ui, b, name, if k == cur { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("pm", k))).clicked() && k != cur {
+                                let was_v = self.store.vertical;
+                                self.store.vertical = k == 0;
+                                if k > 0 {
+                                    self.store.double_page = k == 2;
+                                }
+                                if let Some(rd) = self.reader.as_mut() {
+                                    if k == 0 && !was_v {
+                                        rd.vpos = rd.page as f32;
+                                    }
+                                }
+                                if let Some(rd) = self.reader.as_mut() {
+                                    rd.page = (rd.vpos.floor().max(0.0) as usize).min(rd.len().saturating_sub(1));
+                                    rd.pop = 0;
+                                }
+                                self.mark_dirty();
+                            }
+                        }
+                    }
+                    4 => {
+                        text(&pp, inner.left_top(), Align2::LEFT_TOP, "CAPÍTULOS", dela(14.0), INK);
+                        let lr = Rect::from_min_max(inner.min + Vec2::new(0.0, 26.0), inner.max);
+                        let chs = self.series[si].chapters.clone();
+                        let key = self.series[si].key.clone();
+                        let finished: Vec<usize> = self.store.progress.get(&key).map(|p| p.finished.clone()).unwrap_or_default();
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(lr), |ui| {
+                            egui::ScrollArea::vertical().id_salt("p_caps").show(ui, |ui| {
+                                ui.set_width(lr.width() - 8.0);
+                                for (k, ch) in chs.iter().enumerate() {
+                                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(lr.width() - 8.0, 28.0), egui::Sense::click());
+                                    let cur = k == ci;
+                                    let q = ui.painter();
+                                    q.rect_filled(rect, 0.0, if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT });
+                                    let fg = if resp.hovered() && !cur { WHITE } else { INK };
+                                    q.text(rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}", ch.number(k)), body(13.0), fg);
+                                    let meta = if cur { "acá" } else if finished.contains(&k) { "✓" } else { "" };
+                                    q.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, meta, body(11.0), fg);
+                                    if resp.clicked() && !cur {
+                                        out = Some(Act::Open(si, k));
+                                    }
+                                    if cur && ui.ctx().animate_bool(Id::new(("p_caps_s", si, ci)), true) < 0.5 {
+                                        resp.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            // clic afuera: se cierra (la franja abre la música, así que no cuenta)
+            let clicked_out = ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|q| !r.contains(q) && !(q.x > x - 4.0 && q.x < x + 70.0 && q.y > y0 && q.y < y0 + 250.0) && !nr.contains(q)));
+            if clicked_out && !band_over {
+                self.music_open = false;
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.pop = 0;
+                }
+            }
+        }
+        out
+    }
+
+    fn apply(&mut self, act: Act, t: f64) {
+        let dbl = self.store.double_page && !self.store.vertical;
+        match act {
+            Act::None => {}
+            Act::Library => self.close_reader(),
+            Act::Open(s, c) => self.open(s, c, 0),
+            Act::Fav => {
+                if let Some(rd) = &self.reader {
+                    let key = self.series[rd.series].key.clone();
+                    self.toggle_fav(&key);
+                }
+            }
+            Act::ToggleDouble => {
+                // simple → doble → vertical → simple
+                if self.store.vertical {
+                    self.store.vertical = false;
+                    self.store.double_page = false;
+                } else if self.store.double_page {
+                    self.store.vertical = true;
+                } else {
+                    self.store.double_page = true;
+                }
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.vpos = rd.page as f32;
+                }
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.turn_time = t;
+                }
+                self.mark_dirty();
+            }
+            Act::Restart => {
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.ended = None;
+                    rd.page = 0;
+                    rd.vpos = 0.0;
+                    rd.overscroll = 0.0;
+                    rd.turn_time = t;
+                }
+                self.save_progress();
+            }
+            Act::Next | Act::Prev => {
+                let Some(rd) = self.reader.as_mut() else { return };
+                if rd.card_time + 2.5 > t {
+                    rd.card_time = t - 10.0;
+                }
+                let n = rd.len();
+                if n == 0 {
+                    return;
+                }
+                let step = if dbl { 2 } else { 1 };
+                let f = rd.first(dbl);
+                if matches!(act, Act::Next) {
+                    if rd.ended.is_some() {
+                        return;
+                    }
+                    if f + step >= n {
+                        rd.ended = Some(t);
+                        self.finish_chapter();
+                        return;
+                    }
+                    rd.page = f + step;
+                    rd.turn_dir = 1.0;
+                    rd.pan = Vec2::new(0.0, 1e6);
+                } else {
+                    if rd.ended.is_some() {
+                        rd.ended = None;
+                        rd.overscroll = 0.0;
+                        rd.turn_time = t;
+                        return;
+                    }
+                    if f == 0 {
+                        return;
+                    }
+                    rd.page = f.saturating_sub(step);
+                    rd.turn_dir = -1.0;
+                    rd.pan = Vec2::new(0.0, -1e6);
+                }
+                rd.turn_time = t;
+                self.save_progress();
+            }
+        }
+    }
+
+    /// Marca el capítulo como leído (y sube el progreso a AniList).
+    fn finish_chapter(&mut self) {
+        let t = self.time();
+        let Some(rd) = self.reader.as_mut() else { return };
+        rd.finish_t = t;
+        let (s, c) = (rd.series, rd.chapter);
+        let now = crate::store::now();
+        self.store.combo = if now.saturating_sub(self.store.combo_last) < 20 * 60 { self.store.combo + 1 } else { 1 };
+        self.store.combo_last = now;
+        self.store.day().chapters += 1;
+        let key = self.series[s].key.clone();
+        let pr = self.store.progress.entry(key.clone()).or_default();
+        if !pr.finished.contains(&c) {
+            pr.finished.push(c);
+        }
+        self.save_now();
+        let num = self.series[s].chapters[c].number(c).split('.').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(c as i64 + 1);
+        let prev = self.ani_entry(&key).map(|e| e.progress).unwrap_or(0);
+        if num > prev {
+            self.ani_update(&key, None, Some(num), None);
+        }
+    }
+
+    /// ¿Se muestra la interfaz? Se esconde con H, y sola cuando leés en automático o scrolleás sin mover el mouse.
+    pub fn chrome_visible(&self, t: f64) -> bool {
+        if self.store.hide_ui {
+            return false;
+        }
+        let Some(rd) = self.reader.as_ref() else { return true };
+        let idle = t - rd.mouse_time > 1.8;
+        let busy = rd.auto || t - rd.scroll_time < 1.5;
+        !(idle && busy && self.store.auto_hide)
+    }
+
+    fn save_progress(&mut self) {
+        if let Some(rd) = &self.reader {
+            let key = self.series[rd.series].key.clone();
+            let name = self.series[rd.series].chapters.get(rd.chapter).map(|c| c.name.clone()).unwrap_or_default();
+            let pr = self.store.progress.entry(key).or_default();
+            pr.chapter = rd.chapter;
+            pr.chapter_name = name;
+            pr.page = rd.page;
+            pr.last_read = store::now();
+            self.mark_dirty();
+        }
+    }
+}
+
+/// Barrita de completado con porcentaje (la misma en todos los modos).
+fn draw_meter(p: &egui::Painter, main: Rect, pct: f32, page_now: usize, n: usize, dragging: bool) {
+    let meter = meter_rect(main);
+    let meter = if dragging { meter.expand2(Vec2::new(4.0, 0.0)) } else { meter };
+    p.rect_filled(meter, 0.0, WHITE);
+    p.rect_filled(Rect::from_min_max(meter.min, Pos2::new(meter.right(), meter.top() + meter.height() * pct)), 0.0, ORANGE);
+    p.rect_stroke(meter, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Outside);
+    let hy = meter.top() + meter.height() * pct;
+    let handle = Rect::from_center_size(Pos2::new(meter.center().x, hy), Vec2::new(meter.width() + 16.0, 12.0));
+    p.rect_filled(handle, 0.0, INK);
+    if dragging {
+        let tip = Rect::from_min_size(Pos2::new(meter.right() + 14.0, hy - 14.0), Vec2::new(86.0, 28.0));
+        skew_box(p, tip, 8.0, INK, Stroke::NONE);
+        p.text(tip.center(), Align2::CENTER_CENTER, format!("pág {}", page_now + 1), body(13.0), WHITE);
+    }
+    let pr = outlined(p, Pos2::new(main.left() + 26.0, main.bottom() - 40.0), Align2::LEFT_BOTTOM, &format!("{}", (pct * 100.0).round()), dela(48.0), ORANGE, INK, 3.0);
+    text(p, Pos2::new(pr.right() + 2.0, main.bottom() - 48.0), Align2::LEFT_BOTTOM, "%", dela(18.0), INK);
+    text(p, Pos2::new(main.left() + 28.0, main.bottom() - 18.0), Align2::LEFT_BOTTOM, &format!("pág {}/{n}", page_now + 1), body(14.0), INK);
+}
+
+/// Vertical (lector P): barrita finita pegada al borde izquierdo de la página, de arriba a abajo.
+fn meter_rect_v(main: Rect, colx: f32) -> Rect {
+    // arranca debajo del encabezado (EP · título) para no chocar con él
+    Rect::from_min_max(Pos2::new(colx - 18.0, main.top() + 76.0), Pos2::new(colx - 10.0, main.bottom() - 24.0))
+}
+
+fn draw_meter_v(p: &egui::Painter, m: Rect, pct: f32, page_now: usize, n: usize, dragging: bool) {
+    let m = if dragging { m.expand2(Vec2::new(2.0, 0.0)) } else { m };
+    p.rect_filled(m, 0.0, WHITE);
+    p.rect_filled(Rect::from_min_max(m.min, Pos2::new(m.right(), m.top() + m.height() * pct)), 0.0, ORANGE);
+    p.rect_stroke(m, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Outside);
+    let hy = m.top() + m.height() * pct;
+    let k = Rect::from_center_size(Pos2::new(m.center().x, hy), Vec2::splat(14.0));
+    p.add(egui::Shape::convex_polygon(vec![k.center_top(), k.right_center(), k.center_bottom(), k.left_center()], ORANGE, Stroke::new(2.5, INK)));
+    // cartelito a la izquierda de la barrita: página y porcentaje
+    let lab = format!("pág {}/{n} · {}%", page_now + 1, (pct * 100.0).round());
+    let w = lab.chars().count() as f32 * 7.4 + 22.0;
+    // si a la izquierda no entra (ventana angosta), va a la derecha, sobre la página
+    let left_x = m.left() - 14.0 - w;
+    let x = if left_x >= p.clip_rect().left() + 4.0 { left_x } else { m.right() + 14.0 };
+    let tip = Rect::from_min_size(Pos2::new(x, hy - 13.0), Vec2::new(w, 26.0));
+    skew_box(p, tip, 8.0, if dragging { ORANGE } else { INK }, Stroke::NONE);
+    p.text(tip.center(), Align2::CENTER_CENTER, lab, body(12.0), if dragging { INK } else { WHITE });
+}
+
+fn meter_rect(main: Rect) -> Rect {
+    Rect::from_min_max(Pos2::new(main.left() + 34.0, main.top() + 90.0), Pos2::new(main.left() + 56.0, main.bottom() - 130.0))
+}
+
+fn p_text_w(ui: &egui::Ui, s: &str, font: egui::FontId) -> f32 {
+    ui.painter().layout_no_wrap(s.to_string(), font, INK).size().x
+}
+
+/// Íconos de los señaladores (dibujados, no dependen de la fuente).
+pub(crate) fn draw_icon(p: &egui::Painter, c: Pos2, name: &str) {
+    let st = Stroke::new(2.6, INK);
+    match name {
+        "lock" => {
+            // candado
+            p.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, 3.0), Vec2::new(16.0, 12.0)), 2.0, INK);
+            let pts: Vec<Pos2> = (0..=12).map(|i| {
+                let a = std::f32::consts::PI + i as f32 / 12.0 * std::f32::consts::PI;
+                c + Vec2::new(a.cos() * 5.5, -3.0 + a.sin() * 6.0)
+            }).collect();
+            p.add(egui::Shape::line(pts, Stroke::new(2.6, INK)));
+        }
+        "book" => {
+            // libro abierto
+            p.line_segment([c + Vec2::new(0.0, -7.0), c + Vec2::new(0.0, 8.0)], Stroke::new(2.4, INK));
+            p.add(egui::Shape::closed_line(vec![c + Vec2::new(0.0, -7.0), c + Vec2::new(-10.0, -9.0), c + Vec2::new(-10.0, 6.0), c + Vec2::new(0.0, 8.0), c + Vec2::new(10.0, 6.0), c + Vec2::new(10.0, -9.0)], Stroke::new(2.4, INK)));
+        }
+        "user" => {
+            p.circle_stroke(c + Vec2::new(0.0, -4.0), 4.5, Stroke::new(2.6, INK));
+            let pts: Vec<Pos2> = (0..=12).map(|i| {
+                let a = std::f32::consts::PI + i as f32 / 12.0 * std::f32::consts::PI;
+                c + Vec2::new(a.cos() * 8.5, 10.0 + a.sin() * 7.0)
+            }).collect();
+            p.add(egui::Shape::line(pts, Stroke::new(2.6, INK)));
+        }
+        "globe" => {
+            // fuentes: un mundo
+            p.circle_stroke(c, 9.5, st);
+            p.add(egui::Shape::closed_line((0..=16).map(|i| {
+                let a = i as f32 / 16.0 * std::f32::consts::TAU;
+                c + Vec2::new(a.cos() * 4.2, a.sin() * 9.5)
+            }).collect(), Stroke::new(2.0, INK)));
+            p.line_segment([c - Vec2::new(9.5, 0.0), c + Vec2::new(9.5, 0.0)], Stroke::new(2.0, INK));
+        }
+        "shelf" => {
+            for (k, h) in [(-7.0, 16.0), (-1.0, 13.0), (5.0, 16.0)] {
+                p.rect_stroke(Rect::from_min_size(c + Vec2::new(k - 2.0, 8.0 - h), Vec2::new(4.5, h)), 0.0, Stroke::new(2.2, INK), egui::StrokeKind::Inside);
+            }
+            p.line_segment([c + Vec2::new(-11.0, 9.0), c + Vec2::new(11.0, 9.0)], Stroke::new(2.4, INK));
+        }
+        "key" => {
+            // tecla
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(20.0, 16.0)), 3.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);
+            p.line_segment([c + Vec2::new(-5.0, 3.0), c + Vec2::new(5.0, 3.0)], Stroke::new(2.4, INK));
+        }
+        "caps" => {
+            for (k, w) in [(-6.0, 16.0), (0.0, 16.0), (6.0, 10.0)] {
+                p.line_segment([c + Vec2::new(-8.0, k), c + Vec2::new(-8.0 + w, k)], Stroke::new(2.8, INK));
+            }
+        }
+        "gear" => {
+            // engranaje: círculo con 8 dientes
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::TAU / 8.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                p.line_segment([c + d * 6.0, c + d * 10.0], Stroke::new(3.2, INK));
+            }
+            p.circle_stroke(c, 6.5, Stroke::new(2.6, INK));
+            p.circle_filled(c, 2.2, INK);
+        }
+        "zoom" => {
+            p.circle_stroke(c - Vec2::new(2.5, 2.5), 6.5, st);
+            p.line_segment([c + Vec2::new(2.5, 2.5), c + Vec2::new(8.0, 8.0)], Stroke::new(3.0, INK));
+        }
+        "music" => {
+            p.line_segment([c + Vec2::new(-3.0, 6.0), c + Vec2::new(-3.0, -8.0)], st);
+            p.line_segment([c + Vec2::new(-3.0, -8.0), c + Vec2::new(7.0, -10.0)], st);
+            p.line_segment([c + Vec2::new(7.0, -10.0), c + Vec2::new(7.0, 4.0)], st);
+            p.circle_filled(c + Vec2::new(-6.0, 6.5), 3.5, INK);
+            p.circle_filled(c + Vec2::new(4.0, 4.5), 3.5, INK);
+        }
+        "mode" => {
+            p.rect_stroke(Rect::from_min_size(c + Vec2::new(-9.0, -9.0), Vec2::new(7.0, 18.0)), 0.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);
+            p.rect_stroke(Rect::from_min_size(c + Vec2::new(2.0, -9.0), Vec2::new(7.0, 18.0)), 0.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);
+        }
+        _ => {
+            // ocultar: ojo tachado
+            let pts: Vec<Pos2> = (0..=24).map(|i| {
+                let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                c + Vec2::new(a.cos() * 10.0, a.sin() * 5.5)
+            }).collect();
+            p.add(egui::Shape::closed_line(pts, Stroke::new(2.2, INK)));
+            p.circle_filled(c, 2.8, INK);
+            p.line_segment([c + Vec2::new(-9.0, 8.0), c + Vec2::new(9.0, -8.0)], Stroke::new(2.4, INK));
+        }
+    }
+}

@@ -1,0 +1,73 @@
+//! Lo que en Android se hace distinto: abrir un link en el navegador y mostrar el teclado.
+
+/// Abre una dirección en el navegador del teléfono.
+pub fn open_url(url: &str) {
+    #[cfg(target_os = "android")]
+    {
+        if let Err(e) = android::open_url(url) {
+            log::warn!("no pude abrir {url}: {e}");
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    crate::net::open_browser(url);
+}
+
+/// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
+pub fn keyboard(show: bool) {
+    #[cfg(target_os = "android")]
+    {
+        if let Err(e) = android::keyboard(show) {
+            log::warn!("teclado: {e}");
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = show;
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+
+    fn with_env<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<R>) -> Result<R, String> {
+        let ctx = ndk_context::android_context();
+        // SAFETY: el puntero lo da el sistema y vive mientras viva la app
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        // SAFETY: es la actividad de la app
+        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let r = f(&mut env, &activity).map_err(|e| e.to_string());
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        r
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        with_env(|env, activity| {
+            let jurl = env.new_string(url)?;
+            let uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&jurl)])?.l()?;
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(())
+        })
+    }
+
+    pub fn keyboard(show: bool) -> Result<(), String> {
+        with_env(|env, activity| {
+            let name = env.new_string("input_method")?;
+            let imm = env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+            let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+            let view = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            if show {
+                // NativeActivity no tiene un campo de texto propio: se pide el teclado "a la fuerza" (SHOW_FORCED = 2)
+                env.call_method(&imm, "toggleSoftInput", "(II)V", &[JValue::Int(2), JValue::Int(0)])?;
+            } else {
+                let token = env.call_method(&view, "getWindowToken", "()Landroid/os/IBinder;", &[])?.l()?;
+                env.call_method(&imm, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", &[JValue::Object(&token), JValue::Int(0)])?;
+            }
+            Ok(())
+        })
+    }
+}
