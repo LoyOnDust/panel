@@ -230,6 +230,9 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     }
     if end_top < r.bottom() {
         end_card(app, ui, Rect::from_min_size(Pos2::new(r.left(), end_top), Vec2::new(w, end_h * zoom.min(1.0))), si, ch, &num, t);
+        if app.reader.as_ref().is_none_or(|r| r.series != si || r.chapter != ch) {
+            return;
+        }
     }
     if over > 4.0 {
         let k = (over / PULL).min(1.0);

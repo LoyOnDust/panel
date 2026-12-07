@@ -175,7 +175,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                             sub = sub.chars().take(25).collect::<String>() + "…";
                         }
                         p.text(Pos2::new(rr.left() + 108.0, rr.center().y - 7.0), Align2::LEFT_CENTER, sub, body(12.0), INK);
-                        let saved = crate::offline::local(&c.url).is_some();
+                        let saved = crate::offline::is_saved(&c.url);
                         let sub2 = if is_cur { "acá quedaste" } else if read { "leído" } else if saved { "guardado · sin internet" } else { c.date.as_str() };
                         p.text(Pos2::new(rr.left() + 108.0, rr.center().y + 10.0), Align2::LEFT_CENTER, sub2, body(11.0), alpha(INK, 0.7));
                         if saved && !read {

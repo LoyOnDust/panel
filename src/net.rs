@@ -79,7 +79,7 @@ pub fn get_bytes_cached(url: &str) -> Result<Vec<u8>, String> {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    let dir = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into()).join("Panel").join("cache");
+    let dir = cache_dir();
     let path = dir.join(format!("{h:016x}.img"));
     if let Ok(b) = std::fs::read(&path) {
         return Ok(b);
@@ -88,6 +88,37 @@ pub fn get_bytes_cached(url: &str) -> Result<Vec<u8>, String> {
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(&path, &b);
     Ok(b)
+}
+
+/// Achica una carpeta de caché: si pasa de `max` bytes, borra lo más viejo hasta quedar en el 80%.
+/// Se llama al abrir (en un hilo aparte), así la caché de portadas nunca crece para siempre.
+pub fn trim_dir(dir: &std::path::Path, max: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= max {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, len, p) in files {
+        if total <= max / 10 * 8 {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+/// La carpeta de la caché de imágenes de la compu.
+pub fn cache_dir() -> std::path::PathBuf {
+    std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into()).join("Panel").join("cache")
 }
 
 // ============================ fuentes ============================

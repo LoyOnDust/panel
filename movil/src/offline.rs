@@ -52,6 +52,27 @@ pub fn local(url: &str) -> Option<PathBuf> {
     Some(file_for(url)).filter(|p| p.is_file())
 }
 
+/// Lo bajado, en memoria (para dibujar la marca "guardado" sin preguntarle al disco en cada cuadro).
+static SAVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn refresh_saved() {
+    let set: HashSet<String> = std::fs::read_dir(root())
+        .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "cbz")).filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().to_string())).collect())
+        .unwrap_or_default();
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(set);
+}
+
+/// ¿Ese capítulo está bajado? (rápido: no toca el disco)
+pub fn is_saved(url: &str) -> bool {
+    let mut g = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        drop(g);
+        refresh_saved();
+        g = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    }
+    g.as_ref().is_some_and(|s| s.contains(&hash(url)))
+}
+
 /// Recomprime una página: la achica al ancho de lectura y, si es blanco y negro, la guarda en grises.
 pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
@@ -183,6 +204,7 @@ impl Offline {
     /// Borra todo lo bajado.
     pub fn clear_all(&mut self) {
         let _ = std::fs::remove_dir_all(root());
+        refresh_saved();
         self.last = Plan { limit_mb: u32::MAX, ..Default::default() };
     }
 }
@@ -242,6 +264,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
         }
         let limit = plan.limit_mb as u64 * 1024 * 1024;
         let used = trim(&plan, limit);
+        refresh_saved();
         let wifi_ok = !plan.wifi_only || !crate::platform::metered();
         {
             let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
@@ -280,6 +303,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
             }
         }
         st.lock().unwrap_or_else(|e| e.into_inner()).busy.clear();
+        refresh_saved();
         ctx.request_repaint();
     }
 }

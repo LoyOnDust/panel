@@ -95,6 +95,6 @@ docs/       las imágenes de este README
 
 Panel **no aloja ni distribuye** ningún manga: es un lector, como un navegador. Lo que leas depende de las fuentes que instales vos. Apoyá a los autores comprando los tomos y usando los servicios oficiales cuando puedas. 🙇
 
-Las letras son de Google Fonts (licencia SIL Open Font License).
+Panel es software libre con licencia **MIT**. Las letras son de Google Fonts (licencia SIL Open Font License).
 
 <p align="center"><sub>つづく… · hecho en Buenos Aires con mate y openings en loop</sub></p>

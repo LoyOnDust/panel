@@ -74,6 +74,11 @@ pub struct App {
     dirty_at: Option<f64>,
     pub toast: Option<(String, f64)>,
     pub url_tex: HashMap<String, Option<TextureHandle>>,
+    /// Cuándo se usó por última vez cada imagen de `url_tex` (para soltar las que no se ven hace rato).
+    pub url_used: HashMap<String, f64>,
+    pub url_trim_at: f64,
+    /// Hora del cuadro actual.
+    pub frame_t: f64,
     pub src: ui_sources::SourcesState,
     pub settings_open: bool,
     /// Primeros pasos (la primera vez y desde F3).
@@ -143,7 +148,11 @@ impl App {
             music.resume_at = Some(store.music_pos);
         }
         let mut app = App {
-            offline: offline::Offline::new(cc.egui_ctx.clone()),
+            offline: {
+                // la caché de portadas del disco nunca pasa de 400 MB
+                std::thread::spawn(|| net::trim_dir(&net::cache_dir(), 400 * 1024 * 1024));
+                offline::Offline::new(cc.egui_ctx.clone())
+            },
             win_w: 1440.0,
             vinyl_ang: 0.0,
             offline_sent: -100.0,
@@ -169,6 +178,9 @@ impl App {
             dirty_at: None,
             toast: None,
             url_tex: HashMap::new(),
+            url_used: HashMap::new(),
+            url_trim_at: 0.0,
+            frame_t: 0.0,
             src: ui_sources::SourcesState::default(),
             settings_open: false,
             guide_open: false,
@@ -365,6 +377,11 @@ impl App {
         if url.is_empty() {
             return None;
         }
+        if let Some(u) = self.url_used.get_mut(url) {
+            *u = self.frame_t;
+        } else {
+            self.url_used.insert(url.to_string(), self.frame_t);
+        }
         match self.url_tex.get(url) {
             Some(Some(t)) => Some((t.id(), t.size_vec2())),
             Some(None) => None,
@@ -372,6 +389,25 @@ impl App {
                 self.url_tex.insert(url.to_string(), None);
                 self.loader.send(Job::Url { key: url.to_string(), url: url.to_string() });
                 None
+            }
+        }
+    }
+
+    /// Suelta de la memoria las imágenes que no se ven hace rato (explorando se juntan cientos).
+    /// Si vuelven a hacer falta salen de la caché del disco, sin bajar de nuevo.
+    fn trim_url_textures(&mut self, t: f64) {
+        if t - self.url_trim_at < 5.0 || self.url_tex.len() < 240 {
+            return;
+        }
+        self.url_trim_at = t;
+        let mut old: Vec<(String, f64)> = self.url_used.iter().filter(|(_, u)| t - **u > 3.0).map(|(k, u)| (k.clone(), *u)).collect();
+        old.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let extra = self.url_tex.len().saturating_sub(160);
+        for (k, _) in old.into_iter().take(extra) {
+            // solo las ya cargadas: las que están en camino se dejan (si no, se piden dos veces)
+            if matches!(self.url_tex.get(&k), Some(Some(_))) {
+                self.url_tex.remove(&k);
+                self.url_used.remove(&k);
             }
         }
     }
@@ -934,7 +970,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
+        self.frame_t = ctx.input(|i| i.time);
         self.poll_loader(ctx);
+        self.trim_url_textures(self.frame_t);
         let br = self.store.yt_browser.clone();
         // Spotify mandó un permiso nuevo: se guarda (así no hay que volver a conectar)
         let fresh = self.music.sp.with(|s| s.new_refresh.clone());

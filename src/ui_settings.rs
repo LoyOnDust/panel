@@ -58,7 +58,7 @@ impl App {
             if local > life {
                 continue;
             }
-            let item = (cycle * slots + k + if t - k as f64 * every < 0.0 { 0 } else { 0 }) % n;
+            let item = (cycle * slots + k) % n;
             let (id, size, title) = &pool[(item + k * 3) % n];
             let seed = ((cycle * 31 + k * 17) % 97) as f32 / 97.0;
             let seed2 = ((cycle * 13 + k * 29) % 89) as f32 / 89.0;

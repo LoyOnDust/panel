@@ -42,7 +42,13 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let shown = here.to_string_lossy().replace("/storage/emulated/0", "Teléfono");
     let (h, _) = paragraph(&p, Pos2::new(x0, y), &shown, 13.0, cw, 40.0);
     y += h + 8.0;
-    let (dirs, books) = local::list_dir(&here);
+    // se lee la carpeta una vez (y de nuevo cada tanto por si bajaste algo), no en cada cuadro
+    let stale = app.folder_list.as_ref().is_none_or(|(p, _, _, at)| *p != here || t - at > 3.0);
+    if stale {
+        let (d, b) = local::list_dir(&here);
+        app.folder_list = Some((here.clone(), d, b, t));
+    }
+    let (dirs, books) = app.folder_list.as_ref().map(|(_, d, b, _)| (d.clone(), *b)).unwrap_or_default();
     let info = if books > 0 { format!("{books} archivos para leer acá") } else { "Elegí la carpeta que tiene una carpeta por manga (o los archivos sueltos).".to_string() };
     let (h, _) = paragraph(&p, Pos2::new(x0, y), &info, 12.0, cw, 40.0);
     y += h + 12.0;

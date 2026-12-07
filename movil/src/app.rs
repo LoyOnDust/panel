@@ -128,6 +128,9 @@ pub struct App {
     pub stack: Vec<Screen>,
     pub tab: Screen,
     pub tex: HashMap<String, Tex>,
+    /// Cuándo se usó por última vez cada portada (para soltar las que no se ven hace rato).
+    pub tex_used: HashMap<String, f64>,
+    pub tex_trim_at: f64,
     pub details: HashMap<String, Option<Result<net::Details, String>>>,
     /// Lo que se vio de una serie que todavía no está en la biblioteca (para la ficha).
     pub web: HashMap<String, Item>,
@@ -156,6 +159,8 @@ pub struct App {
     pub home_rows: Vec<HomeRow>,
     /// Explorador de carpetas: dónde está parado.
     pub folder: std::path::PathBuf,
+    /// Lo que hay en esa carpeta (se lee una vez, no en cada cuadro): (carpeta, subcarpetas, archivos para leer, cuándo).
+    pub folder_list: Option<(std::path::PathBuf, Vec<std::path::PathBuf>, usize, f64)>,
     /// Última vez que se preguntó si hay permiso de archivos (y la respuesta).
     pub files_ok: (f64, bool),
     pub local_busy: bool,
@@ -185,6 +190,8 @@ impl App {
             stack: vec![],
             jobs,
             tex: HashMap::new(),
+            tex_used: HashMap::new(),
+            tex_trim_at: 0.0,
             details: HashMap::new(),
             web: HashMap::new(),
             web_chapters: HashMap::new(),
@@ -209,6 +216,7 @@ impl App {
             last_frame: 0.0,
             home_rows: vec![],
             folder: crate::local::start_dir(),
+            folder_list: None,
             files_ok: (-10.0, false),
             local_busy: false,
             offline: crate::offline::Offline::new(cc.egui_ctx.clone()),
@@ -221,6 +229,7 @@ impl App {
         }
         app.refresh_all();
         app.scan_local();
+        std::thread::spawn(|| net::trim_dir(&store::data_dir().join("cache"), 150 * 1024 * 1024));
         // al abrir, se trae lo nuevo de tu AniList
         if !app.store.anilist_token.is_empty() {
             app.ani_sync();
@@ -236,6 +245,24 @@ impl App {
         let have: Vec<i64> = self.store.series.iter().filter_map(|s| s.ani_id).collect();
         self.ani_import = Some((0, 0, String::new()));
         self.jobs.send(Job::AniImport { token: self.store.anilist_token.clone(), have });
+    }
+
+    /// Suelta de la memoria las portadas que no se ven hace rato: explorando se juntan cientos y en
+    /// el teléfono la memoria es poca. Si vuelven a hacer falta salen de la caché del disco.
+    fn trim_textures(&mut self, t: f64) {
+        let covers = self.tex.keys().filter(|k| !k.starts_with("pg:")).count();
+        if t - self.tex_trim_at < 4.0 || covers < 90 {
+            return;
+        }
+        self.tex_trim_at = t;
+        let mut old: Vec<(String, f64)> = self.tex_used.iter().filter(|(_, u)| t - **u > 2.0).map(|(k, u)| (k.clone(), *u)).collect();
+        old.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (k, _) in old.into_iter().take(covers.saturating_sub(60)) {
+            if matches!(self.tex.get(&k), Some(Tex::Ready(_))) {
+                self.tex.remove(&k);
+                self.tex_used.remove(&k);
+            }
+        }
     }
 
     /// Vuelve a recorrer tus carpetas del teléfono.
@@ -366,6 +393,15 @@ impl App {
     pub fn texture(&mut self, key: &str, url: &str, max_w: u32) -> Option<TextureHandle> {
         if url.is_empty() {
             return None;
+        }
+        if !key.starts_with("pg:") {
+            let now = self.last_frame;
+            match self.tex_used.get_mut(key) {
+                Some(u) => *u = now,
+                None => {
+                    self.tex_used.insert(key.to_string(), now);
+                }
+            }
         }
         match self.tex.get(key) {
             Some(Tex::Ready(t)) => Some(t.clone()),
@@ -864,6 +900,7 @@ impl eframe::App for App {
             self.back();
         }
         self.offline_plan(t);
+        self.trim_textures(t);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG)).show(ui, |ui| {
             crate::ui::draw(self, ui, t);
         });

@@ -261,6 +261,11 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         }
     }
 
+    // la tarjeta del final puede cerrar el lector ("volver a la biblioteca") o abrir el siguiente
+    if app.reader.as_ref().is_none_or(|r| r.series != si || r.chapter != ch) {
+        return;
+    }
+
     // ---------- progreso ----------
     let cur = page.min(n.saturating_sub(1));
     if page >= n {
