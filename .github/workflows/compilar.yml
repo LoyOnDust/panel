@@ -88,10 +88,28 @@ jobs:
             grep -E "^(error|Error)|^ *--> |panicked|not found|No such file" ../compilar.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           }
+      # Android 11+ no instala apps con resources.arsc comprimido (cargo-apk lo comprime en release):
+      # se rearma el .apk con ese archivo guardado tal cual, se alinea y se vuelve a firmar.
       - name: Preparar
         run: |
           mkdir -p dist
-          cp "$(find movil/target/release/apk -name '*.apk' | head -1)" dist/Panel.apk
+          APK="$(find movil/target/release/apk -name '*.apk' | head -1)"
+          python3 - "$APK" dist/sin-firmar.apk <<'PY'
+          import sys, zipfile
+          src, dst = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w") as zo:
+              for info in zi.infolist():
+                  if info.filename.startswith("META-INF/"):
+                      continue
+                  data = zi.read(info.filename)
+                  keep = info.filename == "resources.arsc" or info.filename.endswith(".png")
+                  zo.writestr(info, data, compress_type=zipfile.ZIP_STORED if keep else zipfile.ZIP_DEFLATED)
+          PY
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          "$BT/zipalign" -f -p 4 dist/sin-firmar.apk dist/alineado.apk
+          "$BT/apksigner" sign --ks "$CARGO_APK_RELEASE_KEYSTORE" --ks-pass "pass:$CARGO_APK_RELEASE_KEYSTORE_PASSWORD" --out dist/Panel.apk dist/alineado.apk
+          "$BT/apksigner" verify --verbose dist/Panel.apk
+          rm dist/sin-firmar.apk dist/alineado.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Panel-Android
