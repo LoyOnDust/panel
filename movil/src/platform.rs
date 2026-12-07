@@ -192,11 +192,21 @@ mod android {
         with_env(|env, activity| {
             let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
             let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            // lo que se ve de verdad (sin las barras del sistema) contra el alto de la ventana:
+            // anda aunque la app dibuje por debajo de las barras (ahí los "insets" dan 0)
+            let rect = env.new_object("android/graphics/Rect", "()V", &[])?;
+            env.call_method(&decor, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", &[JValue::Object(&rect)])?;
+            let visible_bottom = env.get_field(&rect, "bottom", "I")?.i()?;
+            let mut loc = [0i32; 2];
+            let arr = env.new_int_array(2)?;
+            env.call_method(&decor, "getLocationOnScreen", "([I)V", &[JValue::Object(&arr)])?;
+            env.get_int_array_region(&arr, 0, &mut loc)?;
+            let height = env.call_method(&decor, "getHeight", "()I", &[])?.i()?;
+            let by_frame = (loc[1] + height - visible_bottom).max(0);
+            // y por las dudas, lo que dicen los insets (si la app no está por debajo de las barras)
             let insets = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
-            if insets.is_null() {
-                return Ok(0);
-            }
-            env.call_method(&insets, "getSystemWindowInsetBottom", "()I", &[])?.i()
+            let by_insets = if insets.as_raw().is_null() { 0 } else { env.call_method(&insets, "getSystemWindowInsetBottom", "()I", &[])?.i()? };
+            Ok(by_frame.max(by_insets))
         })
     }
 
