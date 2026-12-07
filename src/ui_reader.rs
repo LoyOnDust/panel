@@ -595,16 +595,18 @@ impl App {
                     } else {
                         // simple: la hoja gira sobre el lomo (a la derecha) curvándose desde la punta de abajo
                         let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
-                        if fwd {
-                            for (idx, w) in order.iter().copied() {
-                                let _ = w;
-                                flat(idx, pr);
-                            }
-                            // frente: la página que se va; dorso: la que viene (las dos con su dibujo)
-                            page_leaf(&p, tid(old[0]), tid(view[0]), pr, pr.right(), e);
+                        // la hoja que gira es la página que dejás (de los dos lados); abajo aparece la nueva.
+                        // Para atrás es lo mismo al revés: la anterior sale de atrás y se apoya encima.
+                        let (under, leaf, la) = if fwd { (view[0], old[0], e) } else { (old[0], view[0], 1.0 - e) };
+                        let (behind, ang, k) = single_flip(la);
+                        // pasado el lomo, la hoja se corre hacia atrás de la página de abajo
+                        let lr = pr.translate(Vec2::new(-k * pr.width() * 0.95, 0.0));
+                        if behind {
+                            page_leaf(&p, tid(leaf), tid(leaf), lr, lr.right(), ang);
+                            flat(under, pr);
                         } else {
-                            flat(old[0], pr);
-                            page_leaf(&p, tid(view[0]), tid(old[0]), pr, pr.right(), 1.0 - e);
+                            flat(under, pr);
+                            page_leaf(&p, tid(leaf), tid(leaf), pr, pr.right(), ang);
                         }
                     }
                 }

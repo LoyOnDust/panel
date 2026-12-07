@@ -215,8 +215,10 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         Some((from, to, a)) if a > 0.0 && anim == 2 => {
             let fwd = to > from;
             // abajo queda lo que se destapa; arriba, la hoja que se da vuelta
-            // la hoja que gira muestra su dibujo de los dos lados: frente la que se va, dorso la que viene
-            let (under, leaf, other, la) = if fwd { (to, from, to, a) } else { (from, to, from, 1.0 - a) };
+            // la hoja que gira es la página que dejás, con su dibujo de los dos lados; abajo, la nueva.
+            // Pasado el lomo no desaparece: se sigue doblando y se mete por atrás de la nueva.
+            let (under, leaf, la) = if fwd { (to, from, a) } else { (from, to, 1.0 - a) };
+            let (behind, ang, back_k) = single_flip(la);
             // la hoja ocupa todo el ancho: mientras gira, la "cámara" se aleja y se corre para que
             // entre entera de los dos lados del lomo (al terminar vuelve a pantalla completa)
             let k = (la * std::f32::consts::PI).sin();
@@ -227,13 +229,23 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
             let spine_t = if rtl { r.right() - lw - 8.0 } else { r.left() + lw + 8.0 };
             let spine = spine0 + (spine_t - spine0) * k;
             // el centro de una hoja apoyada con ese lomo
-            let center_for = |w: f32| Pos2::new(if rtl { spine - w / 2.0 } else { spine + w / 2.0 }, r.center().y);
+            let center_for = |w: f32, sp: f32| Pos2::new(if rtl { sp - w / 2.0 } else { sp + w / 2.0 }, r.center().y);
             let ub = fit(r, ratio_of(under.min(n.saturating_sub(1))));
-            let uoff = if under < n { center_for(ub.width() * sc) - ub.center() } else { Vec2::ZERO };
-            draw_flat(app, ui, under, uoff, if under < n { sc } else { 1.0 });
-            if leaf < n {
-                let pr = Rect::from_center_size(center_for(lw), base.size() * sc);
-                page_leaf(&ui.painter_at(r), tex_of(app, leaf), if other < n { tex_of(app, other) } else { None }, pr, spine, la);
+            let uoff = if under < n { center_for(ub.width() * sc, spine) - ub.center() } else { Vec2::ZERO };
+            // cuánto se corre la hoja hacia atrás de la nueva (hacia el lado de la página)
+            let shift = back_k * lw * 0.95 * if rtl { -1.0 } else { 1.0 };
+            let leaf_rect = Rect::from_center_size(center_for(lw, spine + shift), base.size() * sc);
+            let draw_leaf = |app: &mut App, ui: &mut egui::Ui| {
+                if leaf < n {
+                    page_leaf(&ui.painter_at(r), tex_of(app, leaf), tex_of(app, leaf), leaf_rect, spine + shift, ang);
+                }
+            };
+            if behind {
+                draw_leaf(app, ui);
+                draw_flat(app, ui, under, uoff, if under < n { sc } else { 1.0 });
+            } else {
+                draw_flat(app, ui, under, uoff, if under < n { sc } else { 1.0 });
+                draw_leaf(app, ui);
             }
         }
         Some((from, to, a)) if a > 0.0 && anim == 1 => {

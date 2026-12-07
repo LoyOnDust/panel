@@ -233,14 +233,15 @@ pub const PAPER: Color32 = Color32::from_rgb(0xf6, 0xf3, 0xec);
 ///
 /// - `page`: dónde está la hoja apoyada (de un lado del lomo).
 /// - `spine_x`: la línea del lomo (un borde de `page`).
-/// - `a`: 0 = apoyada, 1 = ya dada vuelta del otro lado.
+/// - `a`: 0 = apoyada, 1 = ya dada vuelta del otro lado; de 1 a 2 sigue girando y se va por detrás
+///   del plano de la página (para que la hoja se meta atrás de la nueva doblándose).
 /// - `front` / `back`: lo impreso de cada cara (`None` = papel liso; en el dorso se trasluce el frente).
 ///
 /// La hoja se curva (el borde de afuera va adelantado), se achica por la perspectiva, se sombrea
 /// según el ángulo y tira sombra sobre lo que tiene abajo.
 pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>, page: Rect, spine_x: f32, a: f32) {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let a = a.clamp(0.0, 1.0);
+    use std::f32::consts::PI;
+    let a = a.clamp(0.0, 2.0);
     if a <= 0.0005 {
         if let Some(t) = front {
             p.image(t, page, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
@@ -253,7 +254,8 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
     // N tiras a lo ancho (del lomo hacia afuera) y M renglones a lo alto
     const N: usize = 28;
     const M: usize = 10;
-    let lift = (a * PI).sin();
+    // la curva vuelve a aparecer en la segunda vuelta (cuando se mete atrás)
+    let lift = (a * PI).sin().abs();
     let base = a * PI;
     let cy = page.center().y;
     let (top, bot) = (page.top() - cy, page.bottom() - cy);
@@ -268,7 +270,7 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
         let (mut x, mut z) = (0.0f32, 0.0f32);
         for (i, cell) in row.iter_mut().enumerate() {
             let d = i as f32 / N as f32;
-            let th = (base + bend * d * d * lift).clamp(0.0, PI);
+            let th = (base + bend * d * d * lift).clamp(0.0, 2.0 * PI);
             if i > 0 {
                 let step = w / N as f32;
                 x += th.cos() * step;
@@ -282,7 +284,8 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
     let vtx = |pt: (f32, f32, f32), uv: Pos2, c: Color32| egui::epaint::Vertex { pos: Pos2::new(pt.0, pt.1), uv, color: c };
     // sombra sobre lo de abajo (la silueta de la hoja, corrida)
     let mut sh = Mesh::default();
-    let sa = 0.32 * lift;
+    // la sombra sobre la página de abajo solo en la primera vuelta
+    let sa = if a <= 1.0 { 0.32 * lift } else { 0.0 };
     let off = Vec2::new(-out * 10.0 * lift, 8.0 * lift);
     for i in 0..=N {
         let c = alpha(INK, sa * (1.0 - i as f32 / N as f32 * 0.6));
@@ -309,7 +312,8 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
             let (d0, d1) = ((i - 1) as f32 / N as f32, i as f32 / N as f32);
             let c = [g[r][i - 1], g[r][i], g[r + 1][i - 1], g[r + 1][i]];
             let th = (c[0].2 + c[1].2 + c[2].2 + c[3].2) / 4.0;
-            let facing_front = th < FRAC_PI_2;
+            // se ve el frente si mira hacia vos (después de media vuelta se ve el dorso)
+            let facing_front = th.cos() > 0.0;
             // luz: de frente es más clara; de canto, más oscura
             let light = 0.62 + 0.38 * th.cos().abs();
             let shade = |col: Color32| Color32::from_rgb((col.r() as f32 * light) as u8, (col.g() as f32 * light) as u8, (col.b() as f32 * light) as u8);
@@ -358,4 +362,13 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
     // el borde del papel
     let edge: Vec<Pos2> = (0..=M).map(|r| Pos2::new(g[r][N].0, g[r][N].1)).collect();
     p.add(Shape::line(edge, Stroke::new(1.0, alpha(INK, 0.25 * lift))));
+}
+
+/// Página simple: cómo va la hoja según el avance `a` (0..1). Primero gira sobre el lomo y cae del otro
+/// lado; después sigue girando, se vuelve a doblar y da la vuelta por detrás de la página nueva.
+/// Devuelve (va por atrás de la nueva, ángulo para `page_leaf` de 0 a 2, corrimiento: siempre 0).
+pub fn single_flip(a: f32) -> (bool, f32, f32) {
+    const TURN: f32 = 0.62;
+    let l = if a < TURN { a / TURN } else { 1.0 + (a - TURN) / (1.0 - TURN) };
+    (l > 1.0, l.min(2.0), 0.0)
 }
