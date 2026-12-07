@@ -31,25 +31,28 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
   <img src="docs/pc-lector.png" alt="Panel en Windows: el lector" width="100%">
 </p>
 
-## 第1話 · Lo que hace
-
-| | |
-|---|---|
-| 📚 **Biblioteca** | Lo que venís leyendo, los capítulos nuevos y lo más popular, todo en la primera pantalla. |
-| 🔌 **Fuentes instalables** | MangaDex (con español latino, de España, inglés…) y WeebCentral con un toque. ¿Querés otra? Pegá un repositorio y listo. |
-| 📖 **Lector limpio** | Solo la hoja. Arrastrás, pellizcás para hacer zoom, doble toque para acercar. Nada en el medio. |
-| 🔥 **Combo** | Terminá capítulos seguidos y sumás ×2, ×3, ×4… Con estadísticas del día y tu racha. |
-| 🗂️ **AniList** | Conectalo y cada capítulo que terminás se anota solo en tu lista. |
-| 🎵 **Música** *(Windows)* | YouTube, Spotify o tus mp3: un vinilo que gira mientras leés. |
-| 🗃️ **Archivos propios** *(Windows)* | CBZ, CBR, PDF y carpetas de imágenes. |
-
-## 第2話 · En el teléfono
+## 第1話 · En el teléfono
 
 <p align="center">
   <img src="docs/movil-inicio.jpg" alt="Panel en Android: la pantalla de inicio" width="45%">
   &nbsp;&nbsp;
   <img src="docs/movil-lector.jpg" alt="Panel en Android: el lector" width="45%">
 </p>
+
+## 第2話 · Lo que hace
+
+| | |
+|---|---|
+| 🏠 **Inicio** | Lo que venís leyendo en grande, los capítulos que te faltan, lo popular, lo recién salido y una fila **Para vos** armada con tus géneros favoritos. |
+| 📚 **Tu biblioteca** | Ordenada por estado: leyendo, releyendo, planeado, en pausa, completado y abandonado. Con buscador. |
+| 🔎 **Explorar** | Cada fuente con sus filtros: tipo, estado y géneros para incluir o sacar. |
+| 🔌 **Fuentes instalables** | MangaDex (con español latino, de España, inglés…) y WeebCentral con un toque. ¿Querés otra? Pegá un repositorio y listo. |
+| 📖 **Lector** | Vertical o por páginas, como manga o como cómic. Al pasar de hoja, elegís cómo: la hoja se da vuelta como un tomo de papel, se desliza o cambia de una. Pellizcás o tocás dos veces para el zoom. |
+| 🗂️ **AniList** | Trae tu lista, y desde la ficha cambiás el estado, la nota y el progreso. Cada capítulo que terminás se anota solo. |
+| 📴 **Sin internet** | Baja solo los capítulos que te faltan de lo que estás leyendo, y vos decidís cuánto espacio usa (en el teléfono, también si baja solo con Wi-Fi). |
+| 🗃️ **Tus archivos** | En Windows: CBZ, CBR, PDF y carpetas de imágenes. En Android: CBZ, PDF y carpetas de imágenes. |
+| 🔥 **Combo** | Terminá capítulos seguidos y sumás ×2, ×3, ×4… |
+| 🎵 **Música** *(Windows)* | YouTube, Spotify o tus mp3: un vinilo que gira mientras leés. |
 
 ## 第3話 · Instalar
 
