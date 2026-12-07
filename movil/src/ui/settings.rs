@@ -63,7 +63,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let installed = sources::installed();
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-            let est = 2560.0 + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+            let est = 2560.0 + if app.update_available().is_some() { 140.0 } else { 0.0 } + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // título
@@ -81,6 +81,22 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 app.push(Screen::Guide);
             }
             y += 70.0;
+
+            // versión nueva: se baja el .apk y se instala encima (no se pierde nada)
+            if let Some(r) = app.update_available() {
+                let card = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 118.0));
+                skew_box(&p, card.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
+                skew_box(&p, card, 8.0, ORANGE, Stroke::new(3.0, INK));
+                p.text(Pos2::new(x0 + 18.0, y + 14.0), Align2::LEFT_TOP, tf!("SALIÓ PANEL {}", "PANEL {} IS OUT", r.tag), dela(15.0), INK);
+                paragraph(&p, Pos2::new(x0 + 18.0, y + 38.0), i18n::tr("Bajá el .apk y abrilo: se instala encima y no perdés nada."), 12.0, cw - 36.0, 40.0);
+                let b = Rect::from_min_size(Pos2::new(x0 + 18.0, y + 70.0), Vec2::new(cw - 36.0, 36.0));
+                if skew_button(ui, b, i18n::tr("⤓ DESCARGAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
+                    if let Err(e) = crate::platform::open_url(&r.apk) {
+                        app.toast = Some((tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t));
+                    }
+                }
+                y += 140.0;
+            }
 
             // ---------- lectura ----------
             section(&p, Pos2::new(x0, y), i18n::tr("LECTURA"), false);
@@ -376,7 +392,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 y = ani_connect(app, ui, &p, x0, y, cw, t, "cfg");
             }
             y += 80.0;
-            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", env!("CARGO_PKG_VERSION"), crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
+            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", if crate::update::current().is_empty() { "de prueba" } else { crate::update::current() }, crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
         });
     });
 }

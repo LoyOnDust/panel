@@ -79,21 +79,10 @@ fn nav_bar(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 4.0)), 0.0, INK);
     let items = [(Screen::Home, "lib", i18n::tr("BIBLIOTECA")), (Screen::Explore, "exp", i18n::tr("EXPLORAR")), (Screen::Search, "search", i18n::tr("BUSCAR")), (Screen::Settings, "gear", i18n::tr("AJUSTES"))];
     let w = r.width() / items.len() as f32;
-    // deslizando el dedo sobre el menú, el resaltado lo sigue y al soltar se va a esa pestaña
-    let drag = ui.interact(r, Id::new("nav_swipe"), egui::Sense::drag());
-    let under = drag.interact_pointer_pos().map(|p| (((p.x - r.left()) / w).floor().max(0.0) as usize).min(items.len() - 1));
-    let sliding = drag.dragged() && under.is_some();
-    if drag.drag_stopped() {
-        if let Some(k) = under {
-            if !(app.tab == items[k].0 && app.stack.is_empty()) {
-                app.go_tab(items[k].0.clone());
-            }
-        }
-    }
     for (k, (s, ic, lab)) in items.iter().enumerate() {
         let cell = Rect::from_min_size(Pos2::new(r.left() + k as f32 * w, r.top() + 4.0), Vec2::new(w, r.height() - 4.0));
         let b = Rect::from_center_size(cell.center(), Vec2::new((w - 12.0).min(88.0), 54.0));
-        let on = if sliding { under == Some(k) } else { app.tab == *s && app.stack.is_empty() };
+        let on = app.tab == *s && app.stack.is_empty();
         let resp = ui.interact(cell, Id::new(("nav", k)), egui::Sense::click());
         if on {
             skew_box(&p, b.translate(Vec2::splat(3.0)), 10.0, INK, Stroke::NONE);

@@ -4,6 +4,7 @@
 use crate::i18n::tf;
 
 mod i18n;
+mod update;
 mod library;
 mod loader;
 mod music;
@@ -44,7 +45,20 @@ pub struct Cover {
     pub color: Color32,
 }
 
+/// El actualizador: lo que se sabe de la última versión y si se está bajando.
+#[derive(Default)]
+pub struct Upd {
+    pub latest: Option<update::Release>,
+    pub busy: bool,
+    pub error: Option<String>,
+    /// El Panel nuevo ya bajado (falta cambiarlo por este y reabrir).
+    pub ready: Option<std::path::PathBuf>,
+    pub told: bool,
+}
+
 pub struct App {
+    pub upd: std::sync::Arc<std::sync::Mutex<Upd>>,
+    pub upd_progress: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub music: music::Music,
     pub offline: offline::Offline,
     pub win_w: f32,
@@ -150,7 +164,21 @@ impl App {
         if music.idx.is_some() {
             music.resume_at = Some(store.music_pos);
         }
+        // actualizador: borra lo que quedó de la vez anterior y se fija si hay una versión nueva
+        update::cleanup();
+        let upd = std::sync::Arc::new(std::sync::Mutex::new(Upd::default()));
+        if !update::current().is_empty() {
+            let (u, c) = (upd.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                if let Ok(r) = update::latest() {
+                    u.lock().unwrap_or_else(|e| e.into_inner()).latest = Some(r);
+                    c.request_repaint();
+                }
+            });
+        }
         let mut app = App {
+            upd,
+            upd_progress: Default::default(),
             offline: {
                 // la caché de portadas del disco nunca pasa de 400 MB
                 std::thread::spawn(|| net::trim_dir(&net::cache_dir(), 400 * 1024 * 1024));
@@ -538,6 +566,63 @@ impl App {
         self.sync_music();
         self.store.save();
         self.dirty_at = None;
+    }
+
+    /// La versión nueva, si hay una más nueva que esta.
+    pub fn update_available(&self) -> Option<update::Release> {
+        let u = self.upd.lock().unwrap_or_else(|e| e.into_inner());
+        u.latest.clone().filter(|r| update::is_newer(&r.tag, update::current()) && !r.exe.is_empty())
+    }
+
+    /// Baja la versión nueva (de fondo); cuando termina, Panel se cambia y se vuelve a abrir.
+    pub fn start_update(&mut self) {
+        let Some(r) = self.update_available() else { return };
+        {
+            let mut u = self.upd.lock().unwrap_or_else(|e| e.into_inner());
+            if u.busy {
+                return;
+            }
+            u.busy = true;
+            u.error = None;
+        }
+        let (u, prog, url) = (self.upd.clone(), self.upd_progress.clone(), r.exe.clone());
+        std::thread::spawn(move || {
+            let res = update::download_exe(&url, &prog);
+            let mut u = u.lock().unwrap_or_else(|e| e.into_inner());
+            u.busy = false;
+            match res {
+                Ok(p) => u.ready = Some(p),
+                Err(e) => u.error = Some(e),
+            }
+        });
+    }
+
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        let (ready, error, tell) = {
+            let mut u = self.upd.lock().unwrap_or_else(|e| e.into_inner());
+            let tell = if !u.told { u.latest.clone().filter(|r| update::is_newer(&r.tag, update::current()) && !r.exe.is_empty()) } else { None };
+            if tell.is_some() {
+                u.told = true;
+            }
+            (u.ready.take(), u.error.take(), tell)
+        };
+        if let Some(r) = tell {
+            self.toast(tf!("Salió Panel {} · actualizalo en F3", "Panel {} is out · update it in F3", r.tag));
+        }
+        if let Some(e) = error {
+            self.toast(tf!("No se pudo actualizar: {e}", "Couldn't update: {e}"));
+        }
+        if let Some(p) = ready {
+            // primero se guarda todo; después se cambia el programa y se abre el nuevo
+            self.save_now();
+            match update::swap_and_restart(&p) {
+                Ok(()) => std::process::exit(0),
+                Err(e) => self.toast(tf!("No se pudo actualizar: {e} · bajalo a mano desde GitHub", "Couldn't update: {e} · download it from GitHub")),
+            }
+        }
+        if self.upd.lock().map(|u| u.busy).unwrap_or(false) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -975,6 +1060,7 @@ impl eframe::App for App {
         let ctx = &ui.ctx().clone();
         self.frame_t = ctx.input(|i| i.time);
         self.poll_loader(ctx);
+        self.poll_update(ctx);
         self.trim_url_textures(self.frame_t);
         let br = self.store.yt_browser.clone();
         // Spotify mandó un permiso nuevo: se guarda (así no hay que volver a conectar)

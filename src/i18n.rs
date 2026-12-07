@@ -43,6 +43,9 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("Bajá el .apk y abrilo: se instala encima y no perdés nada.", "Download the .apk and open it: it installs on top and you don't lose anything."),
+    ("⤓ DESCARGAR", "⤓ DOWNLOAD"),
+    ("de prueba", "test build"),
     ("ÚLTIMOS CAPÍTULOS", "LATEST CHAPTERS"),
     ("recién actualizados", "just updated"),
     ("SERIES NUEVAS", "NEW SERIES"),

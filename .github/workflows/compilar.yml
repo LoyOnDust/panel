@@ -12,6 +12,11 @@ on:
 permissions:
   contents: write
 
+# La versión que lleva adentro Panel (para el actualizador): la etiqueta, si es un Release (v0.2.1);
+# vacía en las de prueba (esas no se actualizan solas).
+env:
+  PANEL_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
 jobs:
   windows:
     runs-on: windows-latest

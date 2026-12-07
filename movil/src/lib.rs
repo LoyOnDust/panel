@@ -8,6 +8,8 @@
 
 #[path = "../../src/i18n.rs"]
 pub mod i18n;
+#[path = "../../src/update.rs"]
+pub mod update;
 #[path = "../../src/net.rs"]
 pub mod net;
 #[path = "../../src/sources.rs"]

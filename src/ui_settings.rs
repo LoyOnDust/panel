@@ -121,6 +121,24 @@ impl App {
             self.open_guide();
             return;
         }
+        // actualizar (solo si salió una versión más nueva)
+        if let Some(r) = self.update_available() {
+            let busy = self.upd.lock().map(|u| u.busy).unwrap_or(false);
+            let lab = if busy {
+                let k = self.upd_progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0;
+                tf!("BAJANDO {} · {:.0}%", "DOWNLOADING {} · {:.0}%", r.tag, k)
+            } else {
+                tf!("⤓ ACTUALIZAR A {}", "⤓ UPDATE TO {}", r.tag)
+            };
+            let x = if gb.right() < left.right() - 20.0 { gb.right() + 16.0 } else { tr.right() + 24.0 };
+            let ub = Rect::from_min_size(Pos2::new(x, tr.center().y - 20.0), Vec2::new(lab.chars().count() as f32 * 9.0 + 40.0, 40.0));
+            if ub.right() < left.right() - 20.0 && skew_button(ui, ub, &lab, ORANGE, INK, body(14.0), Id::new("upd_go")).clicked() && !busy {
+                self.start_update();
+            }
+            if busy {
+                ui.ctx().request_repaint();
+            }
+        }
         // vista previa del bloqueo
         let prev = Rect::from_min_max(left.min + Vec2::new(40.0, 124.0), left.max - Vec2::new(40.0, 40.0));
         p.rect_filled(prev.translate(Vec2::splat(12.0)), 0.0, INK);

@@ -188,6 +188,9 @@ pub struct App {
     /// Ya se abrió AniList en el navegador (se muestra el paso 2).
     pub ani_opened: bool,
     pub toast: Option<(String, f64)>,
+    /// La última versión publicada (la trae un hilo al abrir) y si ya se avisó.
+    pub upd: std::sync::Arc<std::sync::Mutex<Option<crate::update::Release>>>,
+    pub upd_told: bool,
     pub hero: usize,
     pub hero_drag: f32,
     pub dirty: bool,
@@ -252,6 +255,20 @@ impl App {
             ani_code: String::new(),
             ani_opened: false,
             toast: None,
+            upd: {
+                let u = std::sync::Arc::new(std::sync::Mutex::new(None));
+                if !crate::update::current().is_empty() {
+                    let (u2, c) = (u.clone(), cc.egui_ctx.clone());
+                    std::thread::spawn(move || {
+                        if let Ok(r) = crate::update::latest() {
+                            *u2.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                            c.request_repaint();
+                        }
+                    });
+                }
+                u
+            },
+            upd_told: false,
             hero: 0,
             hero_drag: 0.0,
             dirty: false,
@@ -375,6 +392,12 @@ impl App {
             self.files_ok = (t, crate::platform::can_read_files());
         }
         self.files_ok.1
+    }
+
+    /// La versión nueva, si salió una más nueva que esta.
+    pub fn update_available(&self) -> Option<crate::update::Release> {
+        let u = self.upd.lock().unwrap_or_else(|e| e.into_inner());
+        u.clone().filter(|r| crate::update::is_newer(&r.tag, crate::update::current()) && !r.apk.is_empty())
     }
 
     /// "Para vos": lo más leído de tu fuente con tus dos géneros favoritos (sacados de tus mangas).
@@ -1073,6 +1096,12 @@ impl eframe::App for App {
             self.back();
         }
         self.offline_plan(t);
+        if !self.upd_told {
+            if let Some(r) = self.update_available() {
+                self.upd_told = true;
+                self.toast = Some((tf!("Salió Panel {} · actualizalo en Ajustes", "Panel {} is out · update it in Settings", r.tag), t));
+            }
+        }
         self.trim_textures(t);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG)).show(ui, |ui| {
             crate::ui::draw(self, ui, t);
