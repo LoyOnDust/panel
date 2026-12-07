@@ -22,6 +22,8 @@ pub enum Job {
     AniImport { token: String, have: Vec<i64> },
     /// Las filas extra del inicio (RECIÉN SALIDOS, NUEVOS…).
     Row { token: u64, sort: String },
+    /// Recorre tus carpetas del teléfono.
+    LocalScan { dirs: Vec<String> },
 }
 
 pub enum Done {
@@ -41,6 +43,7 @@ pub enum Done {
     AniImportEnd { added: usize, missing: Vec<String>, progress: Vec<(i64, i64)> },
     AniImportStep { done: usize, total: usize, title: String },
     Row { token: u64, result: Result<Vec<Item>, String> },
+    LocalScan(Vec<crate::local::Found>, Vec<String>),
     Msg(String),
 }
 
@@ -69,6 +72,10 @@ fn cache_path(url: &str) -> std::path::PathBuf {
 }
 
 fn fetch_img(url: &str, cache: bool) -> Result<Vec<u8>, String> {
+    // tus archivos: se leen directo (no hace falta guardarlos de nuevo)
+    if crate::local::is_local(url) {
+        return crate::local::read(url);
+    }
     let p = cache_path(url);
     if cache {
         if let Ok(b) = std::fs::read(&p) {
@@ -93,7 +100,11 @@ fn run(job: Job) -> Done {
         Job::Browse { token, q, offset } => Done::Browse { token, offset, result: sources::browse(&q, offset) },
         Job::Popular => Done::Popular(net::popular()),
         Job::Chapters { url } => Done::Chapters { result: sources::chapters(&url), url },
-        Job::Pages { token, url } => Done::Pages { token, result: sources::pages(&url) },
+        Job::Pages { token, url } => Done::Pages { token, result: if crate::local::is_local(&url) { crate::local::pages(&url) } else { sources::pages(&url) } },
+        Job::LocalScan { dirs } => {
+            let (f, ok) = crate::local::scan(&dirs);
+            Done::LocalScan(f, ok)
+        }
         Job::Details { url, title } => {
             let ani = sources::anilist_id(&url).ok().flatten();
             Done::Details { result: net::details_for(ani, Some(&url), &title), url }

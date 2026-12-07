@@ -271,20 +271,20 @@ impl App {
                     self.mark_dirty();
                 }
                 y += 48.0;
+                // el texto arriba y los botones abajo, repartidos en todo el ancho (el panel puede ser angosto)
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, "Al pasar de página", body(16.0), INK);
-                let mut bx = inner.right();
-                for k in (0..ANIM_NAMES.len()).rev() {
-                    let name = ANIM_NAMES[k];
-                    let bw = name.chars().count() as f32 * 10.0 + 34.0;
-                    bx -= bw;
+                y += 34.0;
+                let nb = ANIM_NAMES.len() as f32;
+                let bw = ((inner.width() - 10.0 * (nb - 1.0)) / nb).min(150.0);
+                for (k, name) in ANIM_NAMES.iter().enumerate() {
                     let on = self.store.page_anim as usize == k;
-                    if skew_button(ui, Rect::from_min_size(Pos2::new(bx, y), Vec2::new(bw, 34.0)), name, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("rd_anim", k))).clicked() && !on {
+                    let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 10.0), y), Vec2::new(bw, 34.0));
+                    if skew_button(ui, br, name, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("rd_anim", k))).clicked() && !on {
                         self.store.page_anim = k as u8;
                         self.mark_dirty();
                     }
-                    bx -= 8.0;
                 }
-                y += 48.0;
+                y += 52.0;
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, "Sentido: derecha → izquierda (manga)", body(16.0), INK);
                 y += 40.0;
                 let g = p.layout("H: esconder/mostrar toda la interfaz · A: lectura automática · Ctrl + rueda: zoom (Ctrl+0 vuelve) · arrastrá la barrita de la izquierda para saltar".to_string(), body(13.0), INK, inner.width());

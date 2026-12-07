@@ -15,6 +15,8 @@ pub enum Screen {
     Search,
     Settings,
     Guide,
+    /// Explorador para elegir una carpeta del teléfono.
+    Folders,
     /// Ficha de un manga (por su dirección); `Item` si todavía no está en tu biblioteca.
     Ficha(String),
     Reader,
@@ -152,6 +154,11 @@ pub struct App {
     pub token: u64,
     pub last_frame: f64,
     pub home_rows: Vec<HomeRow>,
+    /// Explorador de carpetas: dónde está parado.
+    pub folder: std::path::PathBuf,
+    /// Última vez que se preguntó si hay permiso de archivos (y la respuesta).
+    pub files_ok: (f64, bool),
+    pub local_busy: bool,
     /// Importando de AniList: (van, total, título).
     pub ani_import: Option<(usize, usize, String)>,
 }
@@ -198,6 +205,9 @@ impl App {
             token: 1,
             last_frame: 0.0,
             home_rows: vec![],
+            folder: crate::local::start_dir(),
+            files_ok: (-10.0, false),
+            local_busy: false,
             ani_import: None,
             store,
         };
@@ -205,6 +215,7 @@ impl App {
             app.stack.push(Screen::Guide);
         }
         app.refresh_all();
+        app.scan_local();
         // al abrir, se trae lo nuevo de tu AniList
         if !app.store.anilist_token.is_empty() {
             app.ani_sync();
@@ -220,6 +231,26 @@ impl App {
         let have: Vec<i64> = self.store.series.iter().filter_map(|s| s.ani_id).collect();
         self.ani_import = Some((0, 0, String::new()));
         self.jobs.send(Job::AniImport { token: self.store.anilist_token.clone(), have });
+    }
+
+    /// Vuelve a recorrer tus carpetas del teléfono.
+    pub fn scan_local(&mut self) {
+        // los mangas de carpetas que ya no están en la lista se van de la biblioteca
+        let dirs = self.store.local_dirs.clone();
+        self.store.series.retain(|s| !s.url.starts_with("local:") || dirs.iter().any(|d| s.url.trim_start_matches("local:").starts_with(d.as_str())));
+        if dirs.is_empty() {
+            return;
+        }
+        self.local_busy = true;
+        self.jobs.send(Job::LocalScan { dirs: self.store.local_dirs.clone() });
+    }
+
+    /// ¿Hay permiso para leer archivos? (se pregunta cada tanto, no en cada cuadro)
+    pub fn files_allowed(&mut self, t: f64) -> bool {
+        if t - self.files_ok.0 > 1.0 {
+            self.files_ok = (t, crate::platform::can_read_files());
+        }
+        self.files_ok.1
     }
 
     /// Pone el capítulo donde vas según el progreso de AniList (si AniList va más adelante).
@@ -322,7 +353,7 @@ impl App {
             }
         }
         let now = store::now();
-        for s in &self.store.series {
+        for s in self.store.series.iter().filter(|s| !s.url.starts_with("local:")) {
             if now.saturating_sub(s.checked) > 3 * 3600 || s.chapters.is_empty() {
                 self.jobs.send(Job::Chapters { url: s.url.clone() });
             }
@@ -434,7 +465,7 @@ impl App {
             self.details.insert(url.clone(), None);
             self.jobs.send(Job::Details { url: url.clone(), title: item.title.clone() });
         }
-        if self.store.find(&url).is_none() && !self.web_chapters.contains_key(&url) {
+        if self.store.find(&url).is_none() && !self.web_chapters.contains_key(&url) && !url.starts_with("local:") {
             self.web_chapters.insert(url.clone(), None);
             self.jobs.send(Job::Chapters { url: url.clone() });
         }
@@ -703,6 +734,34 @@ impl App {
                     self.ani_import = None;
                 }
                 self.toast(m, t)
+            }
+            Done::LocalScan(found, readable) => {
+                self.local_busy = false;
+                let urls: Vec<String> = found.iter().map(|f| f.url.clone()).collect();
+                // lo que ya no está en tus carpetas se va (solo de las que se pudieron leer)
+                let under = |u: &str| readable.iter().any(|d| u.trim_start_matches("local:").starts_with(d.as_str()));
+                self.store.series.retain(|s| !s.url.starts_with("local:") || urls.contains(&s.url) || !under(&s.url));
+                let mut nuevos = 0;
+                for f in found {
+                    match self.store.find(&f.url) {
+                        Some(i) => {
+                            let s = &mut self.store.series[i];
+                            if f.chapters.len() > s.chapters.len() && !s.chapters.is_empty() {
+                                s.new_count += f.chapters.len() - s.chapters.len();
+                            }
+                            s.chapters = f.chapters;
+                            s.cover = f.cover;
+                        }
+                        None => {
+                            nuevos += 1;
+                            self.store.series.push(store::Series { title: f.title, url: f.url, cover: f.cover, chapters: f.chapters, checked: store::now(), ..Default::default() });
+                        }
+                    }
+                }
+                if nuevos > 0 {
+                    self.toast(format!("{nuevos} mangas de tus carpetas ✓"), t);
+                }
+                self.dirty = true;
             }
             Done::Row { token, result } => {
                 if let Some(r) = self.home_rows.iter_mut().find(|r| r.token == token) {

@@ -593,17 +593,18 @@ impl App {
                             page_leaf(&p, tid(nl), tid(or), left, spine, 1.0 - e);
                         }
                     } else {
-                        // simple: la hoja se despega del borde y se dobla hacia el lomo (a la derecha)
+                        // simple: la hoja gira sobre el lomo (a la derecha) curvándose desde la punta de abajo
                         let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
                         if fwd {
                             for (idx, w) in order.iter().copied() {
                                 let _ = w;
                                 flat(idx, pr);
                             }
-                            page_curl(&p, tid(old[0]), pr, pr.right(), e);
+                            // frente: la página que se va; dorso: la que viene (las dos con su dibujo)
+                            page_leaf(&p, tid(old[0]), tid(view[0]), pr, pr.right(), e);
                         } else {
                             flat(old[0], pr);
-                            page_curl(&p, tid(view[0]), pr, pr.right(), 1.0 - e);
+                            page_leaf(&p, tid(view[0]), tid(old[0]), pr, pr.right(), 1.0 - e);
                         }
                     }
                 }

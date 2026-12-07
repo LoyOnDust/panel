@@ -62,7 +62,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let installed = sources::installed();
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-            let est = 1820.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+            let est = 2120.0 + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // título
@@ -107,6 +107,41 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             }
             let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel.", 12.0, cw - 8.0, 50.0);
             y += h + 24.0;
+
+            // ---------- tus archivos ----------
+            section(&p, Pos2::new(x0, y), "TUS ARCHIVOS", false);
+            y += 42.0;
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Mangas que ya bajaste al teléfono: PDF, CBZ o carpetas de imágenes. Aparecen en tu biblioteca.", 12.0, cw - 8.0, 50.0);
+            y += h + 10.0;
+            let mut remove = None;
+            for (k, d) in app.store.local_dirs.iter().enumerate() {
+                let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+                skew_box(&p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
+                icon(&p, Pos2::new(rr.left() + 22.0, rr.center().y), "folder", 18.0);
+                let name = d.replace("/storage/emulated/0", "Teléfono");
+                let g = p.layout_no_wrap(name, body(12.0), INK);
+                p.with_clip_rect(Rect::from_min_max(rr.min + Vec2::new(40.0, 0.0), Pos2::new(rr.right() - 96.0, rr.bottom()))).galley(Pos2::new(rr.left() + 40.0, rr.center().y - g.size().y / 2.0), g, INK);
+                if skew_button(ui, Rect::from_min_size(Pos2::new(rr.right() - 90.0, rr.top() + 7.0), Vec2::new(80.0, 32.0)), "QUITAR", WHITE, INK, body(11.0), Id::new(("cfg_dir_rm", k))).clicked() {
+                    remove = Some(k);
+                }
+                y += 54.0;
+            }
+            if let Some(k) = remove {
+                app.store.local_dirs.remove(k);
+                app.dirty = true;
+                app.scan_local();
+            }
+            let fb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+            if skew_button(ui, fb, "+ AGREGAR CARPETA", if app.store.local_dirs.is_empty() { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("cfg_dir_add")).clicked() {
+                app.push(Screen::Folders);
+            }
+            y += 60.0;
+            if app.local_busy {
+                p.text(Pos2::new(x0 + 4.0, y - 8.0), Align2::LEFT_TOP, "buscando tus mangas…", body(12.0), INK);
+                y += 20.0;
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+            }
+            y += 12.0;
 
             // ---------- tus fuentes ----------
             section(&p, Pos2::new(x0, y), "TUS FUENTES", true);
@@ -314,7 +349,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let mut close = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("guide").auto_shrink([false, false]).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::new(w, 980.0), egui::Sense::hover());
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, 1180.0), egui::Sense::hover());
             let p = ui.painter().clone();
             let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 40.0), Vec2::new(w * 0.86, 58.0));
             skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
@@ -323,7 +358,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let x0 = area.left() + 18.0;
             let cw = w - 36.0;
             let mut y = band.bottom() + 24.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Tres cosas y ya estás leyendo. Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Tres cosas y ya estás leyendo (la cuarta es opcional). Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
             y += h + 22.0;
 
             // 1. fuente
@@ -370,7 +405,21 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             if !app.store.anilist_token.is_empty() {
                 p.text(Pos2::new(x0 + 16.0, y + 70.0 + h), Align2::LEFT_TOP, "✓ conectado", dela(13.0), INK);
             }
-            y = c3.bottom() + 30.0;
+            y = c3.bottom() + 26.0;
+
+            // 4. tus archivos
+            let c4 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 172.0));
+            card(&p, c4, Some("4"), "TUS ARCHIVOS (OPCIONAL)");
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "¿Tenés mangas bajados en el teléfono (PDF, CBZ)? Elegí la carpeta y aparecen en tu biblioteca.", 13.0, cw - 32.0, 80.0);
+            let b4 = Rect::from_min_size(Pos2::new(x0 + 16.0, y + 66.0 + h), Vec2::new(200.0, 40.0));
+            if app.store.local_dirs.is_empty() {
+                if skew_button(ui, b4, "ELEGIR CARPETA", WHITE, INK, dela(13.0), Id::new("g_dir")).clicked() {
+                    app.push(Screen::Folders);
+                }
+            } else {
+                p.text(b4.left_center(), Align2::LEFT_CENTER, format!("✓ {} carpeta(s)", app.store.local_dirs.len()), dela(13.0), INK);
+            }
+            y = c4.bottom() + 30.0;
 
             let done = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 56.0));
             if skew_button(ui, done, "LISTO, A LEER ▶", if have_src { ORANGE } else { WHITE }, INK, dela(17.0), Id::new("g_done")).clicked() {

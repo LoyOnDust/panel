@@ -87,6 +87,9 @@ pub struct Store {
     /// Ya se eligió el sentido (la primera vez que se pasa a páginas se pregunta).
     #[serde(default)]
     pub dir_asked: bool,
+    /// Carpetas del teléfono con tus mangas descargados (PDF, CBZ, imágenes).
+    #[serde(default)]
+    pub local_dirs: Vec<String>,
     /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
     #[serde(default = "two")]
     pub page_anim: u8,

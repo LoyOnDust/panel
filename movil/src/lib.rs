@@ -12,6 +12,10 @@ pub mod net;
 pub mod sources;
 #[path = "../../src/theme.rs"]
 pub mod theme;
+#[path = "../../src/pdf.rs"]
+pub mod pdf;
+
+pub mod local;
 
 pub mod app;
 pub mod jobs;

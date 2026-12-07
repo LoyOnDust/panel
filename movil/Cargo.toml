@@ -22,6 +22,8 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 scraper = "0.29.0"
 chrono = "0.4.45"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+lopdf = { version = "0.38", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
@@ -55,6 +57,14 @@ config_changes = "orientation|screenSize|screenLayout|keyboardHidden"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
+
+# leer tus mangas descargados (PDF, CBZ…): "acceso a todos los archivos" en Android 11+, lectura común antes
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+max_sdk_version = 32
 
 [profile.release]
 opt-level = 3

@@ -16,6 +16,26 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// ¿Panel puede leer tus archivos? (Android 11+: "acceso a todos los archivos"; en la compu siempre)
+pub fn can_read_files() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::can_read_files().unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    true
+}
+
+/// Abre la pantalla de Android donde se da el permiso de archivos a Panel.
+pub fn ask_files_permission() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android::ask_files_permission()
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok(())
+}
+
 /// El texto copiado en el portapapeles del teléfono (en la compu: nada, ahí se pega con Ctrl+V).
 pub fn clipboard_text() -> Option<String> {
     #[cfg(target_os = "android")]
@@ -108,6 +128,32 @@ mod android {
             let st = jni::objects::JString::from(st);
             let text: String = env.get_string(&st)?.into();
             Ok(Some(text))
+        })
+    }
+
+    pub fn can_read_files() -> Result<bool, String> {
+        with_env(|env, _| {
+            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            if sdk < 30 {
+                // antes de Android 11 alcanza con el permiso común (lo pide el sistema al instalar en los viejos)
+                return Ok(true);
+            }
+            env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z()
+        })
+    }
+
+    pub fn ask_files_permission() -> Result<(), String> {
+        with_env(|env, activity| {
+            let pkg = env.call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+            let pkg = jni::objects::JString::from(pkg);
+            let pkg: String = env.get_string(&pkg)?.into();
+            let uri_s = env.new_string(format!("package:{pkg}"))?;
+            let uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&uri_s)])?.l()?;
+            let action = env.new_string("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])?;
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(())
         })
     }
 }

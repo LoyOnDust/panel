@@ -5,6 +5,7 @@ use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Vec2};
 
 mod explore;
 mod ficha;
+mod folders;
 mod home;
 mod paged;
 mod reader;
@@ -22,6 +23,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
         Screen::Reader => reader::reader(app, ui, full, t),
         Screen::Ficha(url) => ficha::ficha(app, ui, full, &url, t),
         Screen::Guide => settings::guide(app, ui, full, t),
+        Screen::Folders => folders::folders(app, ui, full, t),
         tab => {
             let body = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - NAV_H));
             match tab {
@@ -134,6 +136,9 @@ pub fn icon(p: &egui::Painter, c: Pos2, name: &str, s: f32) {
         "pages" => {
             // un tomo abierto
             p.add(Shape::line(vec![pt(12.0, 6.0), pt(3.0, 4.0), pt(3.0, 19.0), pt(12.0, 21.0), pt(21.0, 19.0), pt(21.0, 4.0), pt(12.0, 6.0), pt(12.0, 21.0)], st));
+        }
+        "folder" => {
+            p.add(Shape::closed_line(vec![pt(3.0, 6.0), pt(9.0, 6.0), pt(11.0, 8.0), pt(21.0, 8.0), pt(21.0, 19.0), pt(3.0, 19.0)], st));
         }
         "play" => {
             p.add(Shape::convex_polygon(vec![pt(7.0, 5.0), pt(19.0, 12.0), pt(7.0, 19.0)], INK, Stroke::NONE));

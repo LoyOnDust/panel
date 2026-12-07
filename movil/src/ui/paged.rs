@@ -215,13 +215,25 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         Some((from, to, a)) if a > 0.0 && anim == 2 => {
             let fwd = to > from;
             // abajo queda lo que se destapa; arriba, la hoja que se da vuelta
-            let (under, leaf, la) = if fwd { (to, from, a) } else { (from, to, 1.0 - a) };
-            draw_flat(app, ui, under, Vec2::ZERO, 1.0);
+            // la hoja que gira muestra su dibujo de los dos lados: frente la que se va, dorso la que viene
+            let (under, leaf, other, la) = if fwd { (to, from, to, a) } else { (from, to, from, 1.0 - a) };
+            // la hoja ocupa todo el ancho: mientras gira, la "cámara" se aleja y se corre para que
+            // entre entera de los dos lados del lomo (al terminar vuelve a pantalla completa)
+            let k = (la * std::f32::consts::PI).sin();
+            let sc = 1.0 - 0.45 * k;
+            let base = fit(r, ratio_of(if leaf < n { leaf } else { under }));
+            let lw = base.width() * sc;
+            let spine0 = if rtl { base.right() } else { base.left() };
+            let spine_t = if rtl { r.right() - lw - 8.0 } else { r.left() + lw + 8.0 };
+            let spine = spine0 + (spine_t - spine0) * k;
+            // el centro de una hoja apoyada con ese lomo
+            let center_for = |w: f32| Pos2::new(if rtl { spine - w / 2.0 } else { spine + w / 2.0 }, r.center().y);
+            let ub = fit(r, ratio_of(under.min(n.saturating_sub(1))));
+            let uoff = if under < n { center_for(ub.width() * sc) - ub.center() } else { Vec2::ZERO };
+            draw_flat(app, ui, under, uoff, if under < n { sc } else { 1.0 });
             if leaf < n {
-                let pr = fit(r, ratio_of(leaf));
-                // como manga el lomo queda a la derecha de la hoja; como cómic, a la izquierda
-                let spine = if rtl { pr.right() } else { pr.left() };
-                page_curl(&ui.painter_at(r), tex_of(app, leaf), pr, spine, la);
+                let pr = Rect::from_center_size(center_for(lw), base.size() * sc);
+                page_leaf(&ui.painter_at(r), tex_of(app, leaf), if other < n { tex_of(app, other) } else { None }, pr, spine, la);
             }
         }
         Some((from, to, a)) if a > 0.0 && anim == 1 => {
