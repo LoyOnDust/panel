@@ -40,10 +40,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
         let age = (t - at) as f32;
         if age < 2.8 {
             let a = (2.8 - age).min(1.0);
-            let w = (msg.chars().count() as f32 * 8.2 + 44.0).min(full.width() - 24.0);
-            let r = Rect::from_center_size(Pos2::new(full.center().x, full.bottom() - NAV_H - 40.0), Vec2::new(w, 40.0));
+            // los avisos largos se parten en renglones (no se cortan)
+            let g = ui.painter().layout(msg.clone(), body(13.0), alpha(WHITE, a), full.width() - 64.0);
+            let size = g.size() + Vec2::new(40.0, 18.0);
+            let r = Rect::from_center_size(Pos2::new(full.center().x, full.bottom() - NAV_H - 24.0 - size.y / 2.0), size);
             skew_box(ui.painter(), r, 12.0, alpha(INK, a), Stroke::NONE);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, &msg, body(13.0), alpha(WHITE, a));
+            ui.painter().galley(r.center() - g.size() / 2.0, g, alpha(WHITE, a));
             ui.ctx().request_repaint();
         } else {
             app.toast = None;

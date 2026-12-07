@@ -23,7 +23,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
         egui::ScrollArea::vertical().id_salt(("ficha", url)).auto_shrink([false, false]).show(ui, |ui| {
             let n_ch = chapters.as_ref().and_then(|c| c.as_ref().ok()).map(|v| v.len()).unwrap_or(0);
             // alto estimado: se ajusta abajo con lo que realmente ocupó
-            let est = 560.0 + if more { 600.0 } else { 120.0 } + n_ch as f32 * 58.0 + 60.0;
+            let est = 820.0 + if more { 600.0 } else { 120.0 } + n_ch as f32 * 58.0 + 60.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // portada de fondo (rebanada) y la portada al frente
@@ -116,6 +116,58 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                 toggle_add = true;
             }
             y = b1.bottom() + 24.0;
+            // estado en AniList (como en la compu): estado, nota y progreso
+            if let Some(i) = si {
+                let p = ui.painter().clone();
+                section(&p, Pos2::new(area.left() + 16.0, y), "ESTADO EN ANILIST", false);
+                y += 40.0;
+                if app.store.anilist_token.is_empty() {
+                    let (h, _) = paragraph(&p, Pos2::new(area.left() + 22.0, y), "Conectá AniList en Ajustes para marcar el estado, la nota y el progreso.", 13.0, w - 44.0, 60.0);
+                    y += h + 18.0;
+                } else {
+                    let cur = app.store.ani_of(i).cloned().unwrap_or_default();
+                    let bw = (w - 44.0 - 10.0) / 2.0;
+                    let mut set: Option<(Option<String>, Option<i64>, Option<i64>)> = None;
+                    for (k, (name, code, col)) in crate::store::ESTADOS.iter().enumerate() {
+                        let on = cur.status == *code;
+                        let br = Rect::from_min_size(Pos2::new(area.left() + 22.0 + (k % 2) as f32 * (bw + 10.0), y + (k / 2) as f32 * 42.0), Vec2::new(bw, 34.0));
+                        let label = if on { format!("✓ {name}") } else { name.to_string() };
+                        if skew_button(ui, br, &label, if on { Color32::from_rgb(col[0], col[1], col[2]) } else { WHITE }, INK, dela(12.0), Id::new(("f_st", k))).clicked() && !on {
+                            set = Some((Some(code.to_string()), None, None));
+                        }
+                    }
+                    y += 3.0 * 42.0 + 10.0;
+                    // nota: 10 cuadraditos
+                    let p = ui.painter().clone();
+                    p.text(Pos2::new(area.left() + 22.0, y + 12.0), Align2::LEFT_CENTER, "TU NOTA", dela(13.0), INK);
+                    let sw = ((w - 44.0 - 110.0 - 50.0) / 10.0).min(24.0);
+                    for k in 0..10 {
+                        let br = Rect::from_min_size(Pos2::new(area.left() + 112.0 + k as f32 * sw, y), Vec2::new(sw - 4.0, 24.0));
+                        let resp = ui.interact(br.expand(2.0), Id::new(("f_sc", k)), egui::Sense::click());
+                        skew_box(&p, br, 4.0, if (k as i64) < cur.score { Color32::from_rgb(0xff, 0xe6, 0x00) } else { WHITE }, Stroke::new(2.0, INK));
+                        if resp.clicked() {
+                            set = Some((None, None, Some(k as i64 + 1)));
+                        }
+                    }
+                    p.text(Pos2::new(area.right() - 22.0, y + 12.0), Align2::RIGHT_CENTER, format!("{}/10", cur.score), dela(14.0), INK);
+                    y += 40.0;
+                    // progreso
+                    p.text(Pos2::new(area.left() + 22.0, y + 20.0), Align2::LEFT_CENTER, "PROGRESO", dela(13.0), INK);
+                    let mb = Rect::from_min_size(Pos2::new(area.left() + 130.0, y), Vec2::splat(40.0));
+                    let pb = Rect::from_min_size(Pos2::new(area.right() - 62.0, y), Vec2::splat(40.0));
+                    if skew_button(ui, mb, "−", WHITE, INK, dela(18.0), Id::new("f_pm")).clicked() && cur.progress > 0 {
+                        set = Some((None, Some(cur.progress - 1), None));
+                    }
+                    p.text(Pos2::new((mb.right() + pb.left()) / 2.0, y + 20.0), Align2::CENTER_CENTER, format!("{} / {}", cur.progress, n_ch), dela(17.0), INK);
+                    if skew_button(ui, pb, "+", WHITE, INK, dela(18.0), Id::new("f_pp")).clicked() {
+                        set = Some((None, Some(cur.progress + 1), None));
+                    }
+                    y += 58.0;
+                    if let Some((st, pr, sc)) = set {
+                        app.ani_set(i, st.as_deref(), pr, sc);
+                    }
+                }
+            }
             // sinopsis
             let p = ui.painter().clone();
             match &det {

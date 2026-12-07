@@ -10,15 +10,10 @@ const TAN5: f32 = 0.0875;
 
 pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     const ROW: f32 = 196.0;
-    // tu biblioteca: grilla de 3 al final
-    let lib_cols = 3usize;
-    let gap = 18.0;
-    let cw = ((r.width() - 44.0 - gap * (lib_cols as f32 - 1.0)) / lib_cols as f32).floor();
-    let ch = (cw * 1.38).floor();
-    let lib_rows = app.store.series.len().div_ceil(lib_cols);
-    let lib_h = if app.store.series.is_empty() { 0.0 } else { 52.0 + lib_rows as f32 * (ch + gap + 10.0) };
+    // como en la compu: lo que venís leyendo, CAPS NUEVOS, POPULARES, PARA VOS y las filas de tu fuente
+    // (tu biblioteca entera está en Explorar › MI BIBLIOTECA)
     let extra = app.home_rows.len() as f32 * ROW;
-    let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + lib_h + 30.0;
+    let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), total_h), egui::Sense::hover());
@@ -31,9 +26,6 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             for k in 0..app.home_rows.len() {
                 source_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)), k);
                 y += ROW;
-            }
-            if !app.store.series.is_empty() {
-                library_grid(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), lib_h)), lib_cols, cw, ch, gap);
             }
         });
     });
@@ -56,50 +48,6 @@ fn source_row(app: &mut App, ui: &mut egui::Ui, r: Rect, k: usize) {
         }
     };
     if let Some(it) = cover_row(app, ui, Rect::from_min_max(Pos2::new(r.left(), r.top() + 32.0), r.max), &format!("row_src_{k}"), &items) {
-        app.open_ficha(it);
-    }
-}
-
-/// Todo lo que tenés guardado, del último leído al primero.
-#[allow(clippy::too_many_arguments)]
-fn library_grid(app: &mut App, ui: &mut egui::Ui, r: Rect, cols: usize, cw: f32, ch: f32, gap: f32) {
-    let p = ui.painter_at(r);
-    let lr = section(&p, Pos2::new(r.left() + 16.0, r.top()), "TU BIBLIOTECA", true);
-    p.text(Pos2::new(lr.right() + 10.0, lr.center().y), Align2::LEFT_CENTER, format!("{}", app.store.series.len()), dela(14.0), INK);
-    let mut order: Vec<usize> = (0..app.store.series.len()).collect();
-    order.sort_by_key(|i| std::cmp::Reverse(app.store.series[*i].last_read));
-    let clip = ui.clip_rect();
-    let mut open = None;
-    for (k, i) in order.into_iter().enumerate() {
-        let (row, col) = (k / cols, k % cols);
-        let cr = Rect::from_min_size(Pos2::new(r.left() + 22.0 + col as f32 * (cw + gap), r.top() + 52.0 + row as f32 * (ch + gap + 10.0)), Vec2::new(cw, ch));
-        if !clip.expand(ch).intersects(cr) {
-            continue;
-        }
-        let s = &app.store.series[i];
-        let it = Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() };
-        let n = s.chapters.len();
-        let (done, new) = (s.done, s.new_count);
-        if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new(("lib_grid", i))).clicked() {
-            open = Some(it);
-        }
-        let p = ui.painter();
-        // capítulos leídos / total, y lo nuevo
-        if n > 0 {
-            let lab = if done >= n { "✓ AL DÍA".to_string() } else { format!("{done}/{n}") };
-            let g = p.layout_no_wrap(lab, body(10.0), INK);
-            let br = Rect::from_min_size(Pos2::new(cr.left() + 4.0, cr.top() - 9.0), g.size() + Vec2::new(10.0, 4.0));
-            skew_box(p, br, 5.0, WHITE, Stroke::new(2.0, INK));
-            p.galley(br.min + Vec2::new(5.0, 2.0), g, INK);
-        }
-        if new > 0 {
-            let g = p.layout_no_wrap(format!("+{new}"), body(10.0), INK);
-            let br = Rect::from_min_size(Pos2::new(cr.right() - g.size().x - 8.0, cr.top() - 9.0), g.size() + Vec2::new(10.0, 4.0));
-            skew_box(p, br, 5.0, ORANGE, Stroke::new(2.0, INK));
-            p.galley(br.min + Vec2::new(5.0, 2.0), g, INK);
-        }
-    }
-    if let Some(it) = open {
         app.open_ficha(it);
     }
 }

@@ -28,6 +28,9 @@ pub enum Tex {
     Failed,
 }
 
+/// La pestaña MI BIBLIOTECA de Explorar (no es una fuente).
+pub const LIB: &str = "@lib";
+
 #[derive(Default)]
 pub struct ExploreState {
     pub src: String,
@@ -169,6 +172,10 @@ pub struct App {
     pub offline_at: f64,
     /// Importando de AniList: (van, total, título).
     pub ani_import: Option<(usize, usize, String)>,
+    /// Cambios de AniList de mangas que todavía no se sabe qué id tienen (dirección → estado).
+    pub ani_pending: HashMap<String, store::AniState>,
+    /// Explorar: filtro de estado de MI BIBLIOTECA ("" = todos).
+    pub lib_filter: String,
 }
 
 impl App {
@@ -196,7 +203,7 @@ impl App {
             web: HashMap::new(),
             web_chapters: HashMap::new(),
             popular: None,
-            explore: ExploreState::default(),
+            explore: ExploreState { src: LIB.to_string(), ..Default::default() },
             search: SearchState::default(),
             reader: None,
             repos: HashMap::new(),
@@ -222,6 +229,8 @@ impl App {
             offline: crate::offline::Offline::new(cc.egui_ctx.clone()),
             offline_at: -10.0,
             ani_import: None,
+            ani_pending: HashMap::new(),
+            lib_filter: String::new(),
             store,
         };
         if !app.store.guide_seen {
@@ -234,6 +243,7 @@ impl App {
         if !app.store.anilist_token.is_empty() {
             app.ani_sync();
         }
+        app.ask_genres();
         app
     }
 
@@ -322,6 +332,68 @@ impl App {
         self.files_ok.1
     }
 
+    /// "Para vos": lo más leído de tu fuente con tus dos géneros favoritos (sacados de tus mangas).
+    pub fn ask_para_vos(&mut self) {
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for s in &self.store.series {
+            if let Some(g) = s.ani_id.and_then(|id| self.store.genres.get(&id)) {
+                for x in g {
+                    *count.entry(x.clone()).or_default() += 1;
+                }
+            }
+        }
+        let mut top: Vec<(String, usize)> = count.into_iter().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let genres: Vec<String> = top.into_iter().take(2).map(|(g, _)| g).collect();
+        if genres.is_empty() || sources::main().is_none() {
+            return;
+        }
+        self.home_rows.retain(|r| r.name != "PARA VOS");
+        let token = self.next_token();
+        self.home_rows.insert(0, HomeRow { name: "PARA VOS".into(), token, items: None });
+        self.jobs.send(Job::ParaVos { token, genres });
+    }
+
+    /// Pide los géneros de AniList de los mangas que todavía no los tienen.
+    pub fn ask_genres(&mut self) {
+        let ids: Vec<i64> = self.store.series.iter().filter_map(|s| s.ani_id).filter(|id| !self.store.genres.contains_key(id)).take(100).collect();
+        if !ids.is_empty() {
+            self.jobs.send(Job::AniGenres { ids });
+        }
+    }
+
+    /// Cambia estado, progreso o nota de un manga en AniList (y acá, al toque).
+    pub fn ani_set(&mut self, si: usize, status: Option<&str>, progress: Option<i64>, score: Option<i64>) {
+        if self.store.anilist_token.is_empty() {
+            return;
+        }
+        let Some(s) = self.store.series.get(si) else { return };
+        let (url, title, ani) = (s.url.clone(), s.title.clone(), s.ani_id);
+        let mut st = self.store.ani_of(si).cloned().or_else(|| self.ani_pending.get(&url).cloned()).unwrap_or_default();
+        if let Some(x) = status {
+            st.status = x.to_string();
+        }
+        if let Some(x) = progress {
+            st.progress = x.max(0);
+        }
+        if let Some(x) = score {
+            st.score = x.clamp(0, 10);
+        }
+        if st.status.is_empty() {
+            st.status = "CURRENT".into();
+        }
+        match ani {
+            Some(id) => {
+                self.store.ani.insert(id, st.clone());
+            }
+            None => {
+                self.ani_pending.insert(url.clone(), st.clone());
+            }
+        }
+        self.dirty = true;
+        self.jobs.send(Job::AniSet { token: self.store.anilist_token.clone(), url, title, ani, status: Some(st.status), progress, score });
+    }
+
     /// Pone el capítulo donde vas según el progreso de AniList (si AniList va más adelante).
     fn apply_ani_progress(&mut self, i: usize, progress: i64) {
         let s = &mut self.store.series[i];
@@ -374,7 +446,7 @@ impl App {
             self.close_reader();
         }
         self.stack.clear();
-        if s == Screen::Explore && self.explore.items.is_empty() && !self.explore.loading {
+        if s == Screen::Explore && self.explore.items.is_empty() && !self.explore.loading && self.explore.src != LIB {
             self.explore_search();
         }
         self.tab = s;
@@ -429,6 +501,7 @@ impl App {
                 self.home_rows.push(HomeRow { name: row.name.clone(), token, items: None });
                 self.jobs.send(Job::Row { token, sort: row.sort.clone() });
             }
+            self.ask_para_vos();
         }
         let now = store::now();
         for s in self.store.series.iter().filter(|s| !s.url.starts_with("local:")) {
@@ -482,7 +555,7 @@ impl App {
     }
 
     pub fn sources_changed(&mut self) {
-        self.explore = ExploreState::default();
+        self.explore = ExploreState { src: LIB.to_string(), ..Default::default() };
         self.search = SearchState::default();
         self.refresh_all();
     }
@@ -676,6 +749,13 @@ impl App {
             let s = &self.store.series[si];
             let progress = store::chapter_number(&s.chapters[ch], ch).split('.').next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(ch as i64 + 1);
             self.jobs.send(Job::AniSave { token: self.store.anilist_token.clone(), title: s.title.clone(), ani: s.ani_id, url: s.url.clone(), progress });
+            if let Some(id) = s.ani_id {
+                let e = self.store.ani.entry(id).or_default();
+                e.progress = e.progress.max(progress);
+                if e.status.is_empty() || e.status == "PLANNING" || e.status == "PAUSED" {
+                    e.status = "CURRENT".into();
+                }
+            }
         }
     }
 
@@ -804,7 +884,22 @@ impl App {
             Done::AniLinked { url, id } => {
                 if let (Some(i), Some(id)) = (self.store.find(&url), id) {
                     self.store.series[i].ani_id = Some(id);
+                    if let Some(st) = self.ani_pending.remove(&url) {
+                        self.store.ani.insert(id, st);
+                    }
                     self.dirty = true;
+                }
+            }
+            Done::AniGenres(v) => {
+                let had = self.store.genres.len();
+                for (id, g) in v {
+                    self.store.genres.insert(id, g);
+                }
+                if self.store.genres.len() > had {
+                    self.dirty = true;
+                    if !self.home_rows.iter().any(|r| r.name == "PARA VOS") {
+                        self.ask_para_vos();
+                    }
                 }
             }
             Done::Msg(m) => {
@@ -869,14 +964,17 @@ impl App {
                 self.apply_ani_progress(i, progress);
                 self.dirty = true;
             }
-            Done::AniImportEnd { added, missing, progress } => {
+            Done::AniImportEnd { added, missing, list } => {
                 self.ani_import = None;
-                // lo que ya tenías: si en AniList vas más adelante, se pone al día
-                for (id, pr) in progress {
+                // tu lista entera (estados, notas y progreso) y, si en AniList vas más adelante, se pone al día
+                self.store.ani = list.iter().cloned().collect();
+                for (id, st) in list {
                     if let Some(i) = self.store.series.iter().position(|s| s.ani_id == Some(id)) {
-                        self.apply_ani_progress(i, pr);
+                        self.apply_ani_progress(i, st.progress);
                     }
                 }
+                self.dirty = true;
+                self.ask_genres();
                 let msg = match (added, missing.len()) {
                     (0, 0) => "AniList al día ✓".to_string(),
                     (a, 0) => format!("AniList: {a} mangas agregados ✓"),

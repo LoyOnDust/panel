@@ -57,7 +57,7 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 2. La primera vez se abre **PRIMEROS PASOS**: tocá **+ MANGADEX** o **+ WEEBCENTRAL**.
 3. Explorá, tocá una portada, **+ AGREGAR**… y a leer. 🔥
 
-> **¿Windows te avisa que no reconoce el programa?** Es porque no está firmado (estoy viendo si lo puedo firmar gratis; si no, va a quedar así). *Más información › Ejecutar de todas formas.*
+> **¿Windows te avisa que no reconoce el programa?** Es porque todavía no está firmado: está en trámite la firma gratuita de [SignPath Foundation](https://signpath.org) ([política de firma](CODE_SIGNING.md)). Mientras tanto: *Más información › Ejecutar de todas formas.*
 
 ## 第4話 · Fuentes
 

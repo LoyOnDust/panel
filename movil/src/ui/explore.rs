@@ -60,42 +60,43 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let p = ui.painter_at(r);
     title_band(&p, r, "EXPLORAR");
     let installed = sources::installed();
-    if installed.is_empty() {
-        let (h, _) = paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 140.0), "Panel no trae sitios adentro. Instalá una fuente con un toque en Ajustes y acá vas a ver su catálogo.", 15.0, r.width() - 44.0, 120.0);
-        let b = Rect::from_min_size(Pos2::new(r.left() + 22.0, r.top() + 156.0 + h), Vec2::new(210.0, 46.0));
-        if skew_button(ui, b, "IR A AJUSTES →", ORANGE, INK, dela(15.0), Id::new("ex_cfg")).clicked() {
-            app.go_tab(Screen::Settings);
-        }
-        return;
+    let lib = crate::app::LIB;
+    if app.explore.src != lib && sources::by_id(&app.explore.src).is_none() {
+        app.explore.src = lib.to_string();
     }
-    if app.explore.src.is_empty() || sources::by_id(&app.explore.src).is_none() {
-        app.explore.src = sources::main().map(|s| s.id).unwrap_or_default();
-    }
-    if app.explore.items.is_empty() && !app.explore.loading && app.explore.error.is_empty() {
-        app.explore_search();
-    }
-    // pestañas: una por fuente
+    // pestañas: MI BIBLIOTECA y una por fuente
     let mut x = r.left() + 16.0;
     let ty = r.top() + 112.0;
     let mut pick: Option<String> = None;
-    for s in &installed {
-        let on = s.id == app.explore.src;
-        let w = s.name.chars().count() as f32 * 9.5 + 34.0;
+    let tabs: Vec<(String, String)> = std::iter::once((lib.to_string(), "MI BIBLIOTECA".to_string())).chain(installed.iter().map(|s| (s.id.clone(), s.name.to_uppercase()))).collect();
+    for (id, name) in &tabs {
+        let on = *id == app.explore.src;
+        let w = name.chars().count() as f32 * 9.0 + 32.0;
         if x + w > r.right() - 8.0 {
             break;
         }
-        if skew_button(ui, Rect::from_min_size(Pos2::new(x, ty), Vec2::new(w, 36.0)), &s.name.to_uppercase(), if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("ex_src", &s.id))).clicked() && !on {
-            pick = Some(s.id.clone());
+        if skew_button(ui, Rect::from_min_size(Pos2::new(x, ty), Vec2::new(w, 36.0)), name, if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("ex_src", id))).clicked() && !on {
+            pick = Some(id.clone());
         }
         x += w + 10.0;
     }
     if let Some(id) = pick {
         app.explore.src = id;
         app.explore.sort = 0;
+        app.explore.query.clear();
         app.explore.include.clear();
         app.explore.exclude.clear();
         app.explore.status.clear();
         app.explore.types.clear();
+        if app.explore.src != lib {
+            app.explore_search();
+        }
+    }
+    if app.explore.src == lib {
+        library(app, ui, r, ty + 50.0);
+        return;
+    }
+    if app.explore.items.is_empty() && !app.explore.loading && app.explore.error.is_empty() {
         app.explore_search();
     }
     // buscador
@@ -319,6 +320,101 @@ pub fn search(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let gr = Rect::from_min_max(Pos2::new(r.left(), y + 24.0), r.max);
     let (hit, _) = grid(app, ui, gr, &items, "se_grid", false);
     if let Some(it) = hit {
+        app.open_ficha(it);
+    }
+}
+
+/// MI BIBLIOTECA: todos tus mangas, filtrados por estado de AniList y por nombre.
+fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
+    use crate::store::ESTADOS;
+    let p = ui.painter_at(r);
+    // buscador (en tu biblioteca, al escribir)
+    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, y0), Vec2::new(r.width() - 32.0, 44.0));
+    text_field(ui, sr, &mut app.explore.query, "Buscar en tu biblioteca…", "lib_q");
+    // estados: TODOS y los de AniList que tengan algo
+    let count = |code: &str| (0..app.store.series.len()).filter(|i| app.store.ani_of(*i).is_some_and(|a| a.status == code)).count();
+    let mut chips: Vec<(String, String, usize)> = vec![(String::new(), "TODOS".into(), app.store.series.len())];
+    for (name, code, _) in ESTADOS {
+        let c = count(code);
+        if c > 0 {
+            chips.push((code.to_string(), name.to_string(), c));
+        }
+    }
+    let mut x = r.left() + 16.0;
+    let mut y = sr.bottom() + 12.0;
+    for (code, name, c) in &chips {
+        let lab = format!("{name} · {c}");
+        let w = lab.chars().count() as f32 * 7.4 + 26.0;
+        if x + w > r.right() - 12.0 {
+            x = r.left() + 16.0;
+            y += 40.0;
+        }
+        let on = app.lib_filter == *code;
+        let col = ESTADOS.iter().find(|e| e.1 == code).map(|e| Color32::from_rgb(e.2[0], e.2[1], e.2[2])).unwrap_or(ORANGE);
+        if skew_button(ui, Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 32.0)), &lab, if on { col } else { WHITE }, INK, body(11.0), Id::new(("lib_st", code))).clicked() {
+            app.lib_filter = code.clone();
+        }
+        x += w + 8.0;
+    }
+    y += 44.0;
+    if app.store.series.is_empty() {
+        paragraph(&p, Pos2::new(r.left() + 22.0, y), "Todavía no tenés mangas. Buscá en una fuente y tocá + AGREGAR, conectá AniList o elegí una carpeta del teléfono en Ajustes.", 14.0, r.width() - 44.0, 120.0);
+        return;
+    }
+    let q = app.explore.query.trim().to_lowercase();
+    let mut order: Vec<usize> = (0..app.store.series.len())
+        .filter(|i| app.lib_filter.is_empty() || app.store.ani_of(*i).is_some_and(|a| a.status == app.lib_filter))
+        .filter(|i| q.is_empty() || app.store.series[*i].title.to_lowercase().contains(&q))
+        .collect();
+    order.sort_by_key(|i| std::cmp::Reverse(app.store.series[*i].last_read));
+    if order.is_empty() {
+        paragraph(&p, Pos2::new(r.left() + 22.0, y), "Nada con ese filtro.", 14.0, r.width() - 44.0, 60.0);
+        return;
+    }
+    // grilla de 3 con capítulos leídos / nuevos
+    let gr = Rect::from_min_max(Pos2::new(r.left(), y), r.max);
+    let cols = 3usize;
+    let gap = 18.0;
+    let cw = ((r.width() - 44.0 - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let chh = (cw * 1.38).floor();
+    let rows = order.len().div_ceil(cols);
+    let mut open = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(gr), |ui| {
+        egui::ScrollArea::vertical().id_salt("lib_grid").auto_shrink([false, false]).show(ui, |ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), rows as f32 * (chh + gap + 10.0) + 30.0), egui::Sense::hover());
+            let clip = ui.clip_rect();
+            for (k, i) in order.iter().copied().enumerate() {
+                let (row, col) = (k / cols, k % cols);
+                let cr = Rect::from_min_size(Pos2::new(area.left() + 22.0 + col as f32 * (cw + gap), area.top() + 14.0 + row as f32 * (chh + gap + 10.0)), Vec2::new(cw, chh));
+                if !clip.expand(chh).intersects(cr) {
+                    continue;
+                }
+                let s = &app.store.series[i];
+                let it = Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() };
+                let (n, done, new) = (s.chapters.len(), s.done, s.new_count);
+                let st = app.store.ani_of(i).map(|a| a.status.clone()).unwrap_or_default();
+                if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new(("lib_c", i))).clicked() {
+                    open = Some(it);
+                }
+                let p = ui.painter();
+                if n > 0 {
+                    let lab = if done >= n { "✓ AL DÍA".to_string() } else { format!("{done}/{n}") };
+                    let g = p.layout_no_wrap(lab, body(10.0), INK);
+                    let br = Rect::from_min_size(Pos2::new(cr.left() + 4.0, cr.top() - 9.0), g.size() + Vec2::new(10.0, 4.0));
+                    let fill = ESTADOS.iter().find(|e| e.1 == st).map(|e| Color32::from_rgb(e.2[0], e.2[1], e.2[2])).unwrap_or(WHITE);
+                    skew_box(p, br, 5.0, fill, Stroke::new(2.0, INK));
+                    p.galley(br.min + Vec2::new(5.0, 2.0), g, INK);
+                }
+                if new > 0 {
+                    let g = p.layout_no_wrap(format!("+{new}"), body(10.0), INK);
+                    let br = Rect::from_min_size(Pos2::new(cr.right() - g.size().x - 8.0, cr.top() - 9.0), g.size() + Vec2::new(10.0, 4.0));
+                    skew_box(p, br, 5.0, ORANGE, Stroke::new(2.0, INK));
+                    p.galley(br.min + Vec2::new(5.0, 2.0), g, INK);
+                }
+            }
+        });
+    });
+    if let Some(it) = open {
         app.open_ficha(it);
     }
 }

@@ -24,6 +24,12 @@ pub enum Job {
     Row { token: u64, sort: String },
     /// Recorre tus carpetas del teléfono.
     LocalScan { dirs: Vec<String> },
+    /// Cambia estado, progreso o nota en AniList (si hace falta, primero averigua qué manga es).
+    AniSet { token: String, url: String, title: String, ani: Option<i64>, status: Option<String>, progress: Option<i64>, score: Option<i64> },
+    /// Géneros de AniList de tus mangas.
+    AniGenres { ids: Vec<i64> },
+    /// "Para vos": lo más leído de tu fuente con tus géneros favoritos.
+    ParaVos { token: u64, genres: Vec<String> },
 }
 
 pub enum Done {
@@ -39,8 +45,9 @@ pub enum Done {
     AniLinked { url: String, id: Option<i64> },
     /// Un manga de tu AniList encontrado en la fuente.
     AniFound { item: Item, chapters: Vec<ChapterRef>, ani: i64, progress: i64, current: bool },
-    /// Terminó la importación: cuántos y cuáles no se encontraron.
-    AniImportEnd { added: usize, missing: Vec<String>, progress: Vec<(i64, i64)> },
+    /// Terminó la importación: cuántos agregó, cuáles no encontró y tu lista entera.
+    AniImportEnd { added: usize, missing: Vec<String>, list: Vec<(i64, crate::store::AniState)> },
+    AniGenres(Vec<(i64, Vec<String>)>),
     AniImportStep { done: usize, total: usize, title: String },
     Row { token: u64, result: Result<Vec<Item>, String> },
     LocalScan(Vec<crate::local::Found>, Vec<String>),
@@ -122,6 +129,33 @@ fn run(job: Job) -> Done {
         Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| "ese código no anduvo: copialo entero y probá de nuevo".to_string())),
         Job::Row { token, sort } => Done::Row { token, result: sources::browse(&Query { sort, ..Default::default() }, 0) },
         Job::AniImport { .. } => unreachable!("se maneja aparte"),
+        Job::AniSet { token, url, title, ani, status, progress, score } => {
+            let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());
+            match id {
+                Some(id) => match net::ani_save(&token, id, status.as_deref(), progress, score) {
+                    Ok(()) => Done::AniLinked { url, id: Some(id) },
+                    Err(e) => Done::Msg(format!("AniList: {e}")),
+                },
+                None => Done::Msg(format!("AniList: no encontré «{title}»")),
+            }
+        }
+        Job::AniGenres { ids } => Done::AniGenres(ids.chunks(50).filter_map(|c| net::ani_genres(c).ok()).flatten().collect()),
+        Job::ParaVos { token, genres } => {
+            // los géneros de AniList se buscan por nombre o por valor entre los de la fuente
+            let spec = sources::main();
+            let mut known = spec.as_ref().map(|s| sources::group_options(s, "tags")).unwrap_or_default();
+            if known.is_empty() {
+                // los géneros de algunas fuentes se piden al sitio la primera vez que se busca
+                let _ = sources::browse(&Query::default(), 0);
+                known = spec.as_ref().map(|s| sources::group_options(s, "tags")).unwrap_or_default();
+            }
+            let include: Vec<String> = genres.iter().filter_map(|t| known.iter().find(|(n, v)| n.eq_ignore_ascii_case(t) || v.eq_ignore_ascii_case(t) || (t == "Sci-Fi" && n.eq_ignore_ascii_case("sci-fi"))).map(|(_, v)| v.clone())).collect();
+            if include.is_empty() {
+                Done::Row { token, result: Err("todavía no hay géneros para elegir".into()) }
+            } else {
+                Done::Row { token, result: sources::browse(&Query { include, ..Default::default() }, 0) }
+            }
+        }
         Job::AniSave { token, title, ani, url, progress } => {
             // primero averigua qué manga es en AniList (por el enlace de la fuente o por el título)
             let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());
@@ -173,8 +207,9 @@ fn ani_import(token: &str, have: &[i64], done: &Sender<Done>, ctx: &egui::Contex
         }
     };
     // el progreso de todo lo que ya tenés (para ponerte al día)
-    let progress: Vec<(i64, i64)> = list.iter().map(|i| (i.id, i.entry.progress)).collect();
-    let todo: Vec<&net::ImportItem> = list.iter().filter(|i| matches!(i.entry.status.as_str(), "CURRENT" | "REPEATING") && !have.contains(&i.id)).collect();
+    let all: Vec<(i64, crate::store::AniState)> = list.iter().map(|i| (i.id, crate::store::AniState { status: i.entry.status.clone(), score: i.entry.score, progress: i.entry.progress })).collect();
+    // como en la compu: lo que leés, releés, tenés en pausa o planeado (lo terminado o abandonado no)
+    let todo: Vec<&net::ImportItem> = list.iter().filter(|i| matches!(i.entry.status.as_str(), "CURRENT" | "REPEATING" | "PAUSED" | "PLANNING") && !have.contains(&i.id)).collect();
     let total = todo.len();
     let (mut added, mut missing) = (0, vec![]);
     if sources::main().is_some() {
@@ -184,13 +219,13 @@ fn ani_import(token: &str, have: &[i64], done: &Sender<Done>, ctx: &egui::Contex
             match find_in_source(it).map(|r| (sources::chapters(&r.url), r)) {
                 Some((Ok(ch), r)) => {
                     added += 1;
-                    send(Done::AniFound { item: r, chapters: ch, ani: it.id, progress: it.entry.progress, current: true });
+                    send(Done::AniFound { item: r, chapters: ch, ani: it.id, progress: it.entry.progress, current: matches!(it.entry.status.as_str(), "CURRENT" | "REPEATING") });
                 }
                 _ => missing.push(title),
             }
         }
     }
-    send(Done::AniImportEnd { added, missing, progress });
+    send(Done::AniImportEnd { added, missing, list: all });
 }
 
 fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {

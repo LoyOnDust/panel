@@ -90,6 +90,12 @@ pub struct Store {
     /// Carpetas del teléfono con tus mangas descargados (PDF, CBZ, imágenes).
     #[serde(default)]
     pub local_dirs: Vec<String>,
+    /// Tu lista de AniList: id → estado, nota y progreso.
+    #[serde(default)]
+    pub ani: BTreeMap<i64, AniState>,
+    /// Géneros de AniList de tus mangas (para "Para vos").
+    #[serde(default)]
+    pub genres: BTreeMap<i64, Vec<String>>,
     /// Sin internet: bajar solo lo que te falta leer.
     #[serde(default = "yes")]
     pub offline_on: bool,
@@ -102,6 +108,33 @@ pub struct Store {
     /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
     #[serde(default = "two")]
     pub page_anim: u8,
+}
+
+/// Cómo está un manga en tu lista de AniList.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AniState {
+    /// CURRENT, REPEATING, PLANNING, PAUSED, COMPLETED, DROPPED
+    pub status: String,
+    /// De 0 a 10.
+    pub score: i64,
+    pub progress: i64,
+}
+
+/// Los estados de AniList, con su nombre y color.
+pub const ESTADOS: [(&str, &str, [u8; 3]); 6] = [
+    ("LEYENDO", "CURRENT", [0xff, 0x5a, 0x1f]),
+    ("RELEYENDO", "REPEATING", [0xb0, 0x5c, 0xff]),
+    ("PLANEADO", "PLANNING", [0x4d, 0x7c, 0xff]),
+    ("EN PAUSA", "PAUSED", [0xff, 0xe6, 0x00]),
+    ("COMPLETADO", "COMPLETED", [0x1f, 0xb8, 0x5a]),
+    ("ABANDONADO", "DROPPED", [0x9a, 0xa0, 0xa8]),
+];
+
+impl Store {
+    /// El estado de AniList de una serie (si está vinculada).
+    pub fn ani_of(&self, i: usize) -> Option<&AniState> {
+        self.series.get(i).and_then(|s| s.ani_id).and_then(|id| self.ani.get(&id))
+    }
 }
 
 fn yes() -> bool {
