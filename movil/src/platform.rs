@@ -26,6 +26,27 @@ pub fn metered() -> bool {
     false
 }
 
+/// Lo que tapa la barra del sistema de abajo (los botones ◁ ○ □ de Android), en píxeles.
+/// Con gestos es poquito; en la compu, nada. Se pregunta cada tanto, no en cada cuadro.
+pub fn bottom_inset_px() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        use std::sync::Mutex;
+        static CACHE: Mutex<Option<(std::time::Instant, f32)>> = Mutex::new(None);
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = *c {
+            if at.elapsed().as_millis() < 1000 {
+                return v;
+            }
+        }
+        let v = android::bottom_inset().unwrap_or(0) as f32;
+        *c = Some((std::time::Instant::now(), v));
+        v
+    }
+    #[cfg(not(target_os = "android"))]
+    0.0
+}
+
 /// ¿Panel puede leer tus archivos? (Android 11+: "acceso a todos los archivos"; en la compu siempre)
 pub fn can_read_files() -> bool {
     #[cfg(target_os = "android")]
@@ -164,6 +185,18 @@ mod android {
             env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
             env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
             Ok(())
+        })
+    }
+
+    pub fn bottom_inset() -> Result<i32, String> {
+        with_env(|env, activity| {
+            let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+            let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            let insets = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
+            if insets.is_null() {
+                return Ok(0);
+            }
+            env.call_method(&insets, "getSystemWindowInsetBottom", "()I", &[])?.i()
         })
     }
 
