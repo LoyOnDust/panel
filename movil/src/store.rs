@@ -48,6 +48,16 @@ pub struct Series {
     pub ani_id: Option<i64>,
 }
 
+impl Series {
+    /// Capítulos que te faltan leer, solo de lo que ya empezaste (los archivos tuyos no cuentan).
+    pub fn unread(&self) -> usize {
+        if self.url.starts_with("local:") || (self.done == 0 && self.last_read == 0) {
+            return 0;
+        }
+        self.chapters.len().saturating_sub(self.done.max(self.chapter))
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Day {
     pub secs: f64,

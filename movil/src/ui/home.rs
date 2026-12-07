@@ -14,8 +14,10 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     // (tu biblioteca entera está en Explorar › MI BIBLIOTECA)
     let extra = app.home_rows.len() as f32 * ROW;
     let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
+    // un mismo gesto mueve una sola cosa: hacia los costados la fila, hacia arriba o abajo la pantalla
+    let axis = gesture_axis(ui);
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-        egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: if axis == Axis::Side { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::OnTouch }, ..Default::default() }).show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), total_h), egui::Sense::hover());
             hero(app, ui, Rect::from_min_size(area.min, Vec2::new(area.width(), HERO_H)), t);
             let mut y = area.top() + HERO_H + 24.0;
@@ -153,36 +155,107 @@ fn bottom_edge(p: &egui::Painter, pts: [Pos2; 4]) {
 }
 
 /// Una fila de portadas que se desliza de costado.
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Axis {
+    #[default]
+    None,
+    Side,
+    Down,
+}
+
+/// Hacia dónde va el dedo en este gesto: se decide en los primeros píxeles y no cambia hasta soltar.
+fn gesture_axis(ui: &egui::Ui) -> Axis {
+    let id = Id::new("home_axis");
+    let (down, origin, pos) = ui.input(|i| (i.pointer.any_down(), i.pointer.press_origin(), i.pointer.interact_pos()));
+    let mut axis: Axis = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    if !down {
+        axis = Axis::None;
+    } else if axis == Axis::None {
+        if let (Some(o), Some(p)) = (origin, pos) {
+            let d = p - o;
+            if d.length() > 10.0 {
+                axis = if d.x.abs() > d.y.abs() { Axis::Side } else { Axis::Down };
+            }
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id, axis));
+    axis
+}
+
+/// Una fila de portadas que se corre de costado con el dedo (con envión al soltar).
 fn cover_row(app: &mut App, ui: &mut egui::Ui, r: Rect, id: &str, items: &[(Item, Option<String>)]) -> Option<Item> {
     let mut hit = None;
     let (cw, ch, gap) = (84.0, 116.0, 18.0);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-        egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::new(22.0 + items.len() as f32 * (cw + gap) + 10.0, r.height()), egui::Sense::hover());
-            for (k, (it, badge)) in items.iter().enumerate() {
-                let cr = Rect::from_min_size(Pos2::new(area.left() + 22.0 + k as f32 * (cw + gap), area.top() + 12.0), Vec2::new(cw, ch));
-                if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new((id, k))).clicked() {
-                    hit = Some(it.clone());
-                }
-                if let Some(b) = badge {
-                    let p = ui.painter();
-                    let g = p.layout_no_wrap(b.clone(), body(11.0), INK);
-                    let br = Rect::from_min_size(Pos2::new(cr.right() - g.size().x - 6.0, cr.top() - 10.0), g.size() + Vec2::new(12.0, 4.0));
-                    skew_box(p, br, 6.0, if b == "+" { WHITE } else { ORANGE }, Stroke::new(2.0, INK));
-                    p.galley(br.min + Vec2::new(6.0, 2.0), g, INK);
-                }
-            }
+    let sid = Id::new((id, "off"));
+    let (mut off, mut vel): (f32, f32) = ui.data(|d| d.get_temp(sid)).unwrap_or((0.0, 0.0));
+    let content = 22.0 + items.len() as f32 * (cw + gap) + 10.0;
+    let max = (content - r.width()).max(0.0);
+    let (down, origin, delta, dt) = ui.input(|i| (i.pointer.any_down(), i.pointer.press_origin(), i.pointer.delta(), i.stable_dt.min(0.05)));
+    let mine = origin.is_some_and(|o| r.contains(o));
+    let axis: Axis = ui.data(|d| d.get_temp(Id::new("home_axis"))).unwrap_or_default();
+    if down && mine && axis == Axis::Side {
+        off -= delta.x;
+        if dt > 0.0 {
+            vel = -delta.x / dt;
+        }
+    } else if !down && vel.abs() > 5.0 {
+        off += vel * dt;
+        vel *= (-4.0 * dt).exp();
+        ui.ctx().request_repaint();
+    } else {
+        vel = 0.0;
+    }
+    if down && !mine {
+        vel = 0.0;
+    }
+    if off < 0.0 || off > max {
+        off = off.clamp(0.0, max);
+        vel = 0.0;
+    }
+    ui.data_mut(|d| d.insert_temp(sid, (off, vel)));
+    let clip = ui.clip_rect().intersect(r);
+    let p = ui.painter_at(clip);
+    let first = (((off - 22.0) / (cw + gap)).floor().max(0.0)) as usize;
+    for (k, (it, badge)) in items.iter().enumerate().skip(first) {
+        let x = r.left() + 22.0 + k as f32 * (cw + gap) - off;
+        if x > r.right() {
+            break;
+        }
+        let cr = Rect::from_min_size(Pos2::new(x, r.top() + 12.0), Vec2::new(cw, ch));
+        let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(clip), |ui| {
+            ui.set_clip_rect(clip);
+            cover(app, ui, cr, &it.cover, Some(&it.title), Id::new((id, k)))
         });
-    });
+        if resp.inner.clicked() && axis != Axis::Side {
+            hit = Some(it.clone());
+        }
+        if let Some(b) = badge {
+            let g = p.layout_no_wrap(b.clone(), body(11.0), INK);
+            let br = Rect::from_min_size(Pos2::new(cr.right() - g.size().x - 6.0, cr.top() - 10.0), g.size() + Vec2::new(12.0, 4.0));
+            skew_box(&p, br, 6.0, if b == "+" { WHITE } else { ORANGE }, Stroke::new(2.0, INK));
+            p.galley(br.min + Vec2::new(6.0, 2.0), g, INK);
+        }
+    }
     hit
 }
 
 fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
     section(&p, Pos2::new(r.left() + 16.0, r.top()), "CAPÍTULOS NUEVOS", false);
-    let mut list: Vec<&store::Series> = app.store.series.iter().filter(|s| s.new_count > 0).collect();
-    list.sort_by_key(|s| std::cmp::Reverse(s.checked));
-    let items: Vec<(Item, Option<String>)> = list.iter().map(|s| (Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() }, Some(format!("+{}", s.new_count)))).collect();
+    // como en la compu: de lo que ya empezaste, los capítulos que te faltan leer
+    let mut list: Vec<(usize, usize)> = (0..app.store.series.len())
+        .filter(|&i| !matches!(app.store.ani_of(i).map(|a| a.status.as_str()), Some("DROPPED" | "COMPLETED")))
+        .map(|i| (i, app.store.series[i].unread()))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    list.sort_by_key(|&(i, n)| (std::cmp::Reverse(n.min(1)), std::cmp::Reverse(app.store.series[i].last_read)));
+    let items: Vec<(Item, Option<String>)> = list
+        .iter()
+        .map(|&(i, n)| {
+            let s = &app.store.series[i];
+            (Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() }, Some(format!("+{n}")))
+        })
+        .collect();
     if items.is_empty() {
         let msg = if app.store.series.is_empty() { "Cuando agregues mangas, acá aparecen los capítulos nuevos." } else { "Nada nuevo por ahora." };
         paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);

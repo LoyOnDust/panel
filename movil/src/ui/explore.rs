@@ -391,7 +391,7 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
                 }
                 let s = &app.store.series[i];
                 let it = Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() };
-                let (n, done, new) = (s.chapters.len(), s.done, s.new_count);
+                let (n, done, new) = (s.chapters.len(), s.done, s.unread());
                 let st = app.store.ani_of(i).map(|a| a.status.clone()).unwrap_or_default();
                 if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new(("lib_c", i))).clicked() {
                     open = Some(it);
