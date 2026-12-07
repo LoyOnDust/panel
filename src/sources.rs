@@ -320,7 +320,7 @@ pub struct ChapterRef {
 
 /// Repositorio oficial de fuentes de Panel (completalo al publicar, por ejemplo
 /// "https://github.com/usuario/panel-fuentes"). Vacío = se busca una carpeta panel-fuentes junto al programa.
-pub const PANEL_REPO: &str = "";
+pub const PANEL_REPO: &str = "https://github.com/LoyOnDust/panel-fuentes";
 
 /// Fuentes que se ofrecen con un clic: (id, nombre, de qué se trata).
 pub const SUGGESTED: &[(&str, &str, &str)] = &[
