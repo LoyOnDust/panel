@@ -18,9 +18,18 @@
 
 ## ドン! ¿Qué es esto?
 
-**Panel** es un lector de mangas hecho con cariño (y demasiadas horas de anime). Naranja, negro, letras gordas inclinadas, números huecos que se van llenando a medida que leés y un **COMBO** cada vez que terminás capítulos seguidos. Como si cada capítulo arrancara con su opening.
+**Panel** es un lector de mangas inspirado en las interfaces de **Persona** y de los **juegos de pelea**. Me cansé de las interfaces tipo Android, todas iguales, y decidí armar algo distinto a lo normal: naranja, negro, letras gordas inclinadas, números huecos que se van llenando a medida que leés y un **COMBO** cada vez que terminás capítulos seguidos.
 
-No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con un toque.
+Lo armé principalmente pensando en la PC, pero también hay una versión para Android.
+
+No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con un clic.
+
+<p align="center">
+  <img src="docs/pc-biblioteca.png" alt="Panel en Windows: la biblioteca" width="100%">
+</p>
+<p align="center">
+  <img src="docs/pc-lector.png" alt="Panel en Windows: el lector" width="100%">
+</p>
 
 ## 第1話 · Lo que hace
 
@@ -40,8 +49,6 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
   <img src="docs/movil.png" alt="Panel en Android: primeros pasos, fin de capítulo con combo y ajustes" width="100%">
 </p>
 
-En Android Panel es solo el lector, pensado para el dedo: inicio con la portada grande del que estás leyendo, explorar, buscar, ficha y el lector. Sin música (para eso ya tenés tu app).
-
 ## 第3話 · Instalar
 
 1. Andá a **[Releases](../../releases/latest)** y bajá:
@@ -50,13 +57,18 @@ En Android Panel es solo el lector, pensado para el dedo: inicio con la portada 
 2. La primera vez se abre **PRIMEROS PASOS**: tocá **+ MANGADEX** o **+ WEEBCENTRAL**.
 3. Explorá, tocá una portada, **+ AGREGAR**… y a leer. 🔥
 
-> **Windows te avisa que no reconoce el programa?** Es porque no está firmado (cuesta plata). *Más información › Ejecutar de todas formas.*
+> **¿Windows te avisa que no reconoce el programa?** Es porque no está firmado (estoy viendo si lo puedo firmar gratis; si no, va a quedar así). *Más información › Ejecutar de todas formas.*
 
 ## 第4話 · Fuentes
 
-Las fuentes viven en un repositorio aparte: **[panel-fuentes](../../../panel-fuentes)**. Cada una es un `.json` que le explica a Panel cómo leer un sitio (dónde está el catálogo, los capítulos y las páginas). No hay código para ejecutar: es solo una receta.
+Las fuentes viven en un repositorio aparte: **[panel-fuentes](https://github.com/LoyOnDust/panel-fuentes)**. Cada una es un `.json` que le explica a Panel cómo leer un sitio (dónde está el catálogo, los capítulos y las páginas). No hay código para ejecutar: es solo una receta.
 
-¿Querés sumar un sitio? Copiá una de las que hay, cambiá las direcciones y los selectores, y mandá un pull request. En el README de ese repo está todo explicado.
+**¿Querés sumar un sitio nuevo?**
+
+- **Si alguien ya armó un repositorio de fuentes para Panel:** copiá su dirección de GitHub y pegala en *Ajustes › Fuentes › Otro repositorio*. Te va a mostrar las fuentes que trae, y las instalás con un clic.
+- **Si querés armar la tuya:** copiá `mangadex.json` (si el sitio tiene API) o `weebcentral.json` (si es una página web común), cambiá las direcciones y las reglas, y probala. En el [README de panel-fuentes](https://github.com/LoyOnDust/panel-fuentes#escribir-una-fuente) está explicado cada campo. Si anda bien, mandá un *pull request* y la sumamos para todos.
+
+> Panel usa su propio formato: las extensiones de otros lectores (Tachiyomi, Mihon, etc.) no sirven acá.
 
 ## 第5話 · Compilar vos mismo
 
