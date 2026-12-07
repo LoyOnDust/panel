@@ -6,6 +6,7 @@ use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Vec2};
 mod explore;
 mod ficha;
 mod home;
+mod paged;
 mod reader;
 mod settings;
 
@@ -124,6 +125,15 @@ pub fn icon(p: &egui::Painter, c: Pos2, name: &str, s: f32) {
         }
         "check" => {
             p.add(Shape::line(vec![pt(5.0, 12.0), pt(10.0, 17.0), pt(19.0, 7.0)], st));
+        }
+        "vert" => {
+            // hojas una abajo de la otra
+            p.rect_stroke(Rect::from_min_max(pt(7.0, 3.0), pt(17.0, 10.0)), 0.0, st, egui::StrokeKind::Middle);
+            p.rect_stroke(Rect::from_min_max(pt(7.0, 13.0), pt(17.0, 21.0)), 0.0, st, egui::StrokeKind::Middle);
+        }
+        "pages" => {
+            // un tomo abierto
+            p.add(Shape::line(vec![pt(12.0, 6.0), pt(3.0, 4.0), pt(3.0, 19.0), pt(12.0, 21.0), pt(21.0, 19.0), pt(21.0, 4.0), pt(12.0, 6.0), pt(12.0, 21.0)], st));
         }
         "play" => {
             p.add(Shape::convex_polygon(vec![pt(7.0, 5.0), pt(19.0, 12.0), pt(7.0, 19.0)], INK, Stroke::NONE));

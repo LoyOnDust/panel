@@ -38,6 +38,12 @@ pub struct ExploreState {
     pub next: usize,
     pub error: String,
     pub scroll_to_top: bool,
+    /// Filtros (valores de la fuente): géneros incluidos/excluidos, estado y tipo.
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub status: Vec<String>,
+    pub types: Vec<String>,
+    pub filters_open: bool,
 }
 
 #[derive(Default)]
@@ -86,6 +92,32 @@ pub struct Reader {
     /// Cuánto se tiró más allá del final (para pasar al siguiente).
     pub over: f32,
     pub last_t: f64,
+    /// Modo páginas: la hoja que se ve (la última + 1 es la tarjeta del final).
+    pub page: usize,
+    /// Una hoja pasándose (con el dedo o sola).
+    pub flip: Option<Flip>,
+    /// Cuánto se corrió el dedo de costado en este arrastre.
+    pub drag_dx: f32,
+    /// Modo páginas con zoom: corrimiento vertical.
+    pub pan_y: f32,
+    /// Se está preguntando para qué lado se lee.
+    pub dir_sheet: bool,
+}
+
+/// Una hoja pasándose: de `from` a `to`, con `a` de 0 (apoyada) a 1 (pasada).
+pub struct Flip {
+    pub from: usize,
+    pub to: usize,
+    pub a: f32,
+    /// Terminando sola: (cuándo empezó, desde, hasta).
+    pub settle: Option<(f64, f32, f32)>,
+}
+
+/// Una fila extra del inicio, de la fuente principal (RECIÉN SALIDOS, NUEVOS…).
+pub struct HomeRow {
+    pub name: String,
+    pub token: u64,
+    pub items: Option<Result<Vec<Item>, String>>,
 }
 
 pub struct App {
@@ -119,6 +151,9 @@ pub struct App {
     pub ficha_more: bool,
     pub token: u64,
     pub last_frame: f64,
+    pub home_rows: Vec<HomeRow>,
+    /// Importando de AniList: (van, total, título).
+    pub ani_import: Option<(usize, usize, String)>,
 }
 
 impl App {
@@ -162,13 +197,49 @@ impl App {
             ficha_more: false,
             token: 1,
             last_frame: 0.0,
+            home_rows: vec![],
+            ani_import: None,
             store,
         };
         if !app.store.guide_seen {
             app.stack.push(Screen::Guide);
         }
         app.refresh_all();
+        // al abrir, se trae lo nuevo de tu AniList
+        if !app.store.anilist_token.is_empty() {
+            app.ani_sync();
+        }
         app
+    }
+
+    /// Trae tu lista de AniList: lo que leés y no está en Panel se agrega, y el progreso se pone al día.
+    pub fn ani_sync(&mut self) {
+        if self.store.anilist_token.is_empty() || self.ani_import.is_some() {
+            return;
+        }
+        let have: Vec<i64> = self.store.series.iter().filter_map(|s| s.ani_id).collect();
+        self.ani_import = Some((0, 0, String::new()));
+        self.jobs.send(Job::AniImport { token: self.store.anilist_token.clone(), have });
+    }
+
+    /// Pone el capítulo donde vas según el progreso de AniList (si AniList va más adelante).
+    fn apply_ani_progress(&mut self, i: usize, progress: i64) {
+        let s = &mut self.store.series[i];
+        if progress <= 0 || s.chapters.is_empty() {
+            return;
+        }
+        let nums: Vec<f64> = s.chapters.iter().enumerate().map(|(k, c)| store::chapter_number(c, k).parse::<f64>().unwrap_or(k as f64 + 1.0)).collect();
+        let p = progress as f64;
+        let done = nums.iter().filter(|n| **n <= p).count();
+        if done > s.done {
+            s.done = done;
+            let next = nums.iter().position(|n| *n > p).unwrap_or(nums.len() - 1);
+            if next > s.chapter {
+                s.chapter = next;
+                s.page = 0;
+            }
+            self.dirty = true;
+        }
     }
 
     pub fn time(&self, ctx: &egui::Context) -> f64 {
@@ -240,9 +311,15 @@ impl App {
 
     /// Pide de nuevo populares y los capítulos de tu biblioteca (cada 3 horas como mucho por serie).
     pub fn refresh_all(&mut self) {
-        if sources::main().is_some() {
+        if let Some(main) = sources::main() {
             self.popular = None;
             self.jobs.send(Job::Popular);
+            self.home_rows.clear();
+            for row in main.rows.iter() {
+                let token = self.next_token();
+                self.home_rows.push(HomeRow { name: row.name.clone(), token, items: None });
+                self.jobs.send(Job::Row { token, sort: row.sort.clone() });
+            }
         }
         let now = store::now();
         for s in &self.store.series {
@@ -318,7 +395,7 @@ impl App {
         e.next = spec.browse.page_size;
         e.error.clear();
         e.scroll_to_top = true;
-        self.jobs.send(Job::Browse { token: t, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, ..Default::default() }, offset: 0 });
+        self.jobs.send(Job::Browse { token: t, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, include: e.include.clone(), exclude: e.exclude.clone(), status: e.status.clone(), types: e.types.clone(), ..Default::default() }, offset: 0 });
     }
 
     pub fn explore_more(&mut self) {
@@ -332,7 +409,7 @@ impl App {
         e.loading = true;
         let off = e.next;
         e.next += spec.browse.page_size;
-        self.jobs.send(Job::Browse { token: e.token, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, ..Default::default() }, offset: off });
+        self.jobs.send(Job::Browse { token: e.token, q: Query { src: spec.id.clone(), text: e.query.trim().to_string(), sort, include: e.include.clone(), exclude: e.exclude.clone(), status: e.status.clone(), types: e.types.clone(), ..Default::default() }, offset: off });
     }
 
     pub fn search_go(&mut self) {
@@ -433,6 +510,11 @@ impl App {
             ratios: vec![],
             over: 0.0,
             last_t: 0.0,
+            page: start_page,
+            flip: None,
+            drag_dx: 0.0,
+            pan_y: 0.0,
+            dir_sheet: false,
         });
         self.push(Screen::Reader);
     }
@@ -604,7 +686,8 @@ impl App {
                         self.store.anilist_token = token;
                         self.store.anilist_user = name.clone();
                         self.dirty = true;
-                        self.toast(format!("AniList conectado · {name}"), t);
+                        self.toast(format!("AniList conectado · {name} · trayendo tu lista…"), t);
+                        self.ani_sync();
                     }
                     Err(e) => self.toast(format!("AniList: {e}"), t),
                 }
@@ -615,7 +698,55 @@ impl App {
                     self.dirty = true;
                 }
             }
-            Done::Msg(m) => self.toast(m, t),
+            Done::Msg(m) => {
+                if m.starts_with("AniList") {
+                    self.ani_import = None;
+                }
+                self.toast(m, t)
+            }
+            Done::Row { token, result } => {
+                if let Some(r) = self.home_rows.iter_mut().find(|r| r.token == token) {
+                    r.items = Some(result);
+                }
+            }
+            Done::AniImportStep { done, total, title } => {
+                self.ani_import = Some((done, total, title));
+            }
+            Done::AniFound { item, chapters, ani, progress, current } => {
+                let i = match self.store.find(&item.url) {
+                    Some(i) => i,
+                    None => {
+                        self.store.series.push(store::Series {
+                            title: sources::clean_title(&item.title, &item.url),
+                            url: item.url.clone(),
+                            cover: item.cover.clone(),
+                            checked: store::now(),
+                            chapters,
+                            last_read: if current { store::now() } else { 0 },
+                            ..Default::default()
+                        });
+                        self.store.series.len() - 1
+                    }
+                };
+                self.store.series[i].ani_id = Some(ani);
+                self.apply_ani_progress(i, progress);
+                self.dirty = true;
+            }
+            Done::AniImportEnd { added, missing, progress } => {
+                self.ani_import = None;
+                // lo que ya tenías: si en AniList vas más adelante, se pone al día
+                for (id, pr) in progress {
+                    if let Some(i) = self.store.series.iter().position(|s| s.ani_id == Some(id)) {
+                        self.apply_ani_progress(i, pr);
+                    }
+                }
+                let msg = match (added, missing.len()) {
+                    (0, 0) => "AniList al día ✓".to_string(),
+                    (a, 0) => format!("AniList: {a} mangas agregados ✓"),
+                    (a, m) => format!("AniList: {a} agregados · {m} no están en {}", sources::main_name()),
+                };
+                self.toast(msg, t);
+            }
         }
     }
 }

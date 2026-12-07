@@ -1331,6 +1331,28 @@ pub fn group_options(spec: &Spec, which: &str) -> Vec<(String, String)> {
     fetched_opts().lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{}/{which}", spec.id)).cloned().unwrap_or_default()
 }
 
+/// Nombre en castellano de un género (los sitios los dan en inglés).
+pub fn genero_es(g: &str) -> &str {
+    match g {
+        "Action" => "Acción",
+        "Adventure" => "Aventura",
+        "Comedy" => "Comedia",
+        "Fantasy" => "Fantasía",
+        "Horror" => "Terror",
+        "Mystery" => "Misterio",
+        "Psychological" => "Psicológico",
+        "Supernatural" => "Sobrenatural",
+        "Sci-Fi" => "Ciencia ficción",
+        "Slice of Life" => "Vida cotidiana",
+        "Sports" => "Deportes",
+        "Mahou Shoujo" => "Chicas mágicas",
+        "Music" => "Música",
+        "Thriller" => "Suspenso",
+        "Ecchi" | "Drama" | "Romance" | "Mecha" | "Hentai" => g,
+        _ => g,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

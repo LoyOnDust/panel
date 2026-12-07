@@ -23,7 +23,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             p.text(r.center(), Align2::CENTER_CENTER, format!("trayendo las páginas{dots}"), body(15.0), WHITE);
             p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · EP.{num}", s.title), body(12.0), alpha(WHITE, 0.6));
             ui.ctx().request_repaint();
-            top_bar(app, ui, r, &s.title, &num, true);
+            top_bar(app, ui, r, &s.title, &num, true, 0);
             return;
         }
         Some(Err(e)) => {
@@ -32,7 +32,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             if skew_button(ui, b, "REINTENTAR", ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
                 app.open_reader_again();
             }
-            top_bar(app, ui, r, &s.title, &num, true);
+            top_bar(app, ui, r, &s.title, &num, true, 0);
             return;
         }
         Some(Ok(v)) => v.clone(),
@@ -41,6 +41,10 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let w = r.width();
     let ppp = ui.ctx().pixels_per_point();
     let max_w = ((w * ppp * 1.4) as u32).clamp(600, 1600);
+    if app.store.paged {
+        super::paged::paged(app, ui, r, t, &pages, si, ch, &num, &s.title, max_w);
+        return;
+    }
 
     // ---------- alturas (en unidades sin zoom) ----------
     let heights: Vec<f32> = pages.iter().map(|pg| w * pg.ratio).collect();
@@ -239,7 +243,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     // ---------- barras ----------
     let (bars, sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet)).unwrap_or_default();
     if bars {
-        top_bar(app, ui, r, &s.title, &num, false);
+        top_bar(app, ui, r, &s.title, &num, false, cur);
         if app.reader.is_none() {
             return;
         }
@@ -247,6 +251,9 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     }
     if sheet {
         chapters_sheet(app, ui, r, si, ch);
+    }
+    if app.reader.as_ref().is_some_and(|r| r.dir_sheet) {
+        super::paged::direction_sheet(app, ui, r);
     }
 }
 
@@ -258,7 +265,7 @@ fn zoom_at(rd: &mut crate::app::Reader, r: Rect, c: Pos2, z: f32) {
     rd.pan_x = c.x - r.left() - ux * z;
 }
 
-fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, num: &str, always: bool) {
+pub(super) fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, num: &str, always: bool, cur: usize) {
     let bar = Rect::from_min_size(r.min, Vec2::new(r.width(), 76.0));
     let p = ui.painter_at(bar);
     p.rect_filled(bar, 0.0, alpha(INK, if always { 0.0 } else { 0.92 }));
@@ -273,10 +280,34 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, num: &str, al
     if always {
         return;
     }
-    let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - 70.0, bb.bottom()));
+    let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - 124.0, bb.bottom()));
     let g = p.layout_no_wrap(title.to_string(), body(14.0), WHITE);
     p.with_clip_rect(tr).galley(Pos2::new(tr.left(), tr.top() + 2.0), g, WHITE);
     p.text(Pos2::new(tr.left(), tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("EP.{num}"), dela(13.0), ORANGE);
+    // vertical ⇄ páginas (la primera vez que se pasa a páginas, se pregunta para qué lado se lee)
+    let mb = Rect::from_min_size(Pos2::new(r.right() - 110.0, bb.top()), Vec2::splat(42.0));
+    let paged = app.store.paged;
+    if icon_button(ui, mb, if paged { "vert" } else { "pages" }, WHITE, Id::new("rd_mode")).clicked() {
+        app.store.paged = !paged;
+        app.dirty = true;
+        let ask = !paged && !app.store.dir_asked;
+        if let Some(rd) = app.reader.as_mut() {
+            if paged {
+                // a vertical: arranca en la hoja donde estabas
+                rd.start_page = rd.page;
+                rd.positioned = false;
+            } else {
+                rd.page = cur;
+                rd.flip = None;
+            }
+            rd.zoom = 1.0;
+            rd.pan_x = 0.0;
+            rd.pan_y = 0.0;
+            rd.vel = 0.0;
+            rd.dir_sheet = ask;
+        }
+        app.toast(if paged { "Modo vertical" } else { "Modo páginas" }, app.last_frame);
+    }
     let cb = Rect::from_min_size(Pos2::new(r.right() - 56.0, bb.top()), Vec2::splat(42.0));
     if icon_button(ui, cb, "caps", WHITE, Id::new("rd_caps")).clicked() {
         if let Some(rd) = app.reader.as_mut() {
@@ -308,7 +339,7 @@ fn bottom_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, n: usize, t
     }
 }
 
-fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize) {
+pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize) {
     let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.38), Pos2::new(r.right(), r.bottom() - 70.0));
     let p = ui.painter_at(sh);
     p.rect_filled(sh, 0.0, BG);
@@ -361,7 +392,7 @@ fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usiz
 }
 
 /// Tarjeta del final del capítulo: el combo, lo de hoy y el siguiente.
-fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, num: &str, t: f64) {
+pub(super) fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, num: &str, t: f64) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0.0, BG);
     stripes(&p, r);
@@ -409,7 +440,8 @@ fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, num
             app.open_reader(si, ch + 1);
             return;
         }
-        p.text(Pos2::new(r.center().x, b.bottom() + 20.0), Align2::CENTER_TOP, "o seguí tirando para arriba", body(11.0), alpha(INK, 0.7));
+        let hint = if app.store.paged { "o seguí pasando la hoja" } else { "o seguí tirando para arriba" };
+        p.text(Pos2::new(r.center().x, b.bottom() + 20.0), Align2::CENTER_TOP, hint, body(11.0), alpha(INK, 0.7));
     } else {
         skew_box(&p, b, 12.0, INK, Stroke::NONE);
         p.text(b.center(), Align2::CENTER_CENTER, "ESTÁS AL DÍA ✓", dela(17.0), WHITE);

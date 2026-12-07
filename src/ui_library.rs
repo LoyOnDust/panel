@@ -44,24 +44,7 @@ const ORDEN: [&str; 4] = ["Última lectura", "Nota", "A → Z", "Capítulos nuev
 
 /// Nombre en castellano de un género de AniList.
 pub fn genero_es(g: &str) -> &str {
-    match g {
-        "Action" => "Acción",
-        "Adventure" => "Aventura",
-        "Comedy" => "Comedia",
-        "Fantasy" => "Fantasía",
-        "Horror" => "Terror",
-        "Mystery" => "Misterio",
-        "Psychological" => "Psicológico",
-        "Supernatural" => "Sobrenatural",
-        "Sci-Fi" => "Ciencia ficción",
-        "Slice of Life" => "Vida cotidiana",
-        "Sports" => "Deportes",
-        "Mahou Shoujo" => "Chicas mágicas",
-        "Music" => "Música",
-        "Thriller" => "Suspenso",
-        "Ecchi" | "Drama" | "Romance" | "Mecha" | "Hentai" => g,
-        _ => g,
-    }
+    crate::sources::genero_es(g)
 }
 
 impl App {

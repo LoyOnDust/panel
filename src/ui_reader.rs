@@ -18,6 +18,8 @@ pub struct Reader {
     pub failed: HashMap<usize, String>,
     turn_time: f64,
     turn_dir: f32,
+    /// Primera página de lo que se veía antes de pasar (para la animación de la hoja).
+    turn_from: usize,
     card_time: f64,
     ended: Option<f64>,
     wheel: f32,
@@ -83,6 +85,7 @@ impl Reader {
             failed: HashMap::new(),
             turn_time: now,
             turn_dir: 1.0,
+            turn_from: usize::MAX,
             card_time: now,
             ended: None,
             wheel: 0.0,
@@ -540,14 +543,15 @@ impl App {
                 let tw: f32 = widths.iter().sum::<f32>() + 4.0 * (widths.len() as f32 - 1.0);
                 let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), ((h - main.height()) / 2.0 + 40.0).max(0.0));
                 let pan = Vec2::new(rd.pan.x.clamp(-pan_max.x, pan_max.x), rd.pan.y.clamp(-pan_max.y, pan_max.y));
-                let a = ((t - rd.turn_time) / 0.45) as f32;
+                let anim = self.store.page_anim;
+                let a = ((t - rd.turn_time) / if anim == 2 { 0.62 } else { 0.45 }) as f32;
                 // mientras dura el cambio de página hay que seguir dibujando (si no, queda congelado en blanco
                 // hasta que muevas el mouse)
                 if a < 1.0 {
                     ui.ctx().request_repaint();
                 }
-                let slide = (1.0 - ease_out(a)) * -80.0 * rd.turn_dir;
-                let op = ease_out(a * 1.6);
+                let (slide, op) = if anim == 1 { ((1.0 - ease_out(a)) * -80.0 * rd.turn_dir, ease_out(a * 1.6)) } else { (0.0, 1.0) };
+                let flipping = anim == 2 && a < 1.0 && rd.turn_from != usize::MAX && view.first().is_some_and(|f| *f != rd.turn_from);
                 let mut x = main.center().x - tw / 2.0 + slide + pan.x;
                 let xs = main.center().x - tw / 2.0 + pan.x;
                 paged_col = Some(((xs - 4.0).max(main.left()), (xs + tw + 12.0).min(main.right())));
@@ -556,7 +560,54 @@ impl App {
                 let order: Vec<(usize, f32)> = view.iter().copied().zip(widths.iter().copied()).rev().collect();
                 let shadow = Rect::from_min_size(Pos2::new(x, y), Vec2::new(tw, h)).translate(Vec2::splat(12.0));
                 p.rect_filled(shadow, 0.0, alpha(INK, op));
-                for (idx, w) in order {
+                // una hoja (o su lugar mientras carga)
+                let flat = |idx: usize, pr: Rect| match rd.tex.get(&idx) {
+                    Some(tx) => {
+                        p.image(tx.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                    }
+                    None => {
+                        p.rect_filled(pr, 0.0, PAPER);
+                    }
+                };
+                let tid = |idx: usize| rd.tex.get(&idx).map(|tx| tx.id());
+                if flipping {
+                    // la hoja se da vuelta como en un tomo de papel (derecha a izquierda)
+                    let e = ease_out(a.clamp(0.0, 1.0));
+                    let n_all = rd.len();
+                    let of = rd.turn_from;
+                    let old: Vec<usize> = if dbl { (of..(of + 2).min(n_all)).collect() } else { vec![of] };
+                    let fwd = rd.turn_dir > 0.0;
+                    if dbl && view.len() == 2 && old.len() == 2 {
+                        // doble: la hoja de la izquierda gira sobre el lomo y cae del lado derecho
+                        let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
+                        let right = Rect::from_min_size(Pos2::new(left.right() + 4.0, y), Vec2::new(widths[0], h));
+                        let spine = left.right() + 2.0;
+                        let (nl, nr, ol, or) = (view[1], view[0], old[1], old[0]);
+                        if fwd {
+                            flat(nl, left);
+                            flat(or, right);
+                            page_leaf(&p, tid(ol), tid(nr), left, spine, e);
+                        } else {
+                            flat(ol, left);
+                            flat(nr, right);
+                            page_leaf(&p, tid(nl), tid(or), left, spine, 1.0 - e);
+                        }
+                    } else {
+                        // simple: la hoja se despega del borde y se dobla hacia el lomo (a la derecha)
+                        let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                        if fwd {
+                            for (idx, w) in order.iter().copied() {
+                                let _ = w;
+                                flat(idx, pr);
+                            }
+                            page_curl(&p, tid(old[0]), pr, pr.right(), e);
+                        } else {
+                            flat(old[0], pr);
+                            page_curl(&p, tid(view[0]), pr, pr.right(), 1.0 - e);
+                        }
+                    }
+                }
+                for (idx, w) in order.into_iter().filter(|_| !flipping) {
                     let pr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
                     match rd.tex.get(&idx) {
                         Some(tx) => {
@@ -570,7 +621,7 @@ impl App {
                     }
                     x += w + 4.0;
                 }
-                if a < 0.55 {
+                if anim == 1 && a < 0.55 {
                     p.rect_filled(main, 0.0, alpha(WHITE, 0.85 * (1.0 - a / 0.55)));
                 }
                 paged_pan = Some((pan, pan_max));
@@ -796,6 +847,7 @@ impl App {
                 rd.ended = None;
                 rd.overscroll = 0.0;
                 rd.turn_time = t;
+                rd.turn_from = usize::MAX;
             }
             rd.last_t = t;
             return (false, None);
@@ -1911,6 +1963,7 @@ impl App {
                 }
                 if let Some(rd) = self.reader.as_mut() {
                     rd.turn_time = t;
+                    rd.turn_from = usize::MAX;
                 }
                 self.mark_dirty();
             }
@@ -1921,6 +1974,7 @@ impl App {
                     rd.vpos = 0.0;
                     rd.overscroll = 0.0;
                     rd.turn_time = t;
+                    rd.turn_from = usize::MAX;
                 }
                 self.save_progress();
             }
@@ -1944,6 +1998,7 @@ impl App {
                         self.finish_chapter();
                         return;
                     }
+                    rd.turn_from = f;
                     rd.page = f + step;
                     rd.turn_dir = 1.0;
                     rd.pan = Vec2::new(0.0, 1e6);
@@ -1952,11 +2007,13 @@ impl App {
                         rd.ended = None;
                         rd.overscroll = 0.0;
                         rd.turn_time = t;
+                        rd.turn_from = usize::MAX;
                         return;
                     }
                     if f == 0 {
                         return;
                     }
+                    rd.turn_from = f;
                     rd.page = f.saturating_sub(step);
                     rd.turn_dir = -1.0;
                     rd.pan = Vec2::new(0.0, -1e6);

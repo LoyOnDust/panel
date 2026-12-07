@@ -92,6 +92,10 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if let Some(id) = pick {
         app.explore.src = id;
         app.explore.sort = 0;
+        app.explore.include.clear();
+        app.explore.exclude.clear();
+        app.explore.status.clear();
+        app.explore.types.clear();
         app.explore_search();
     }
     // buscador
@@ -105,7 +109,14 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let mut gy = sr.bottom() + 12.0;
     if app.explore.query.trim().is_empty() {
         let sorts = sources::by_id(&app.explore.src).map(|s| s.filters.sorts.clone()).unwrap_or_default();
-        let mut x = r.left() + 16.0;
+        // FILTROS primero (se ve siempre), después los órdenes
+        let nf = app.explore.include.len() + app.explore.exclude.len() + app.explore.status.len() + app.explore.types.len();
+        let fl = if nf > 0 { format!("FILTROS · {nf}") } else { "FILTROS".to_string() };
+        let fw = fl.chars().count() as f32 * 8.6 + 28.0;
+        if skew_button(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0, gy), Vec2::new(fw, 32.0)), &fl, if nf > 0 { ORANGE } else { INK }, if nf > 0 { INK } else { WHITE }, body(12.0), Id::new("ex_filters")).clicked() {
+            app.explore.filters_open = true;
+        }
+        let mut x = r.left() + 16.0 + fw + 10.0;
         let mut pick = None;
         for (k, s) in sorts.iter().enumerate() {
             let w = s[0].chars().count() as f32 * 8.2 + 26.0;
@@ -155,6 +166,122 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     }
     if let Some(it) = hit {
         app.open_ficha(it);
+    }
+    if app.explore.filters_open {
+        filters_sheet(app, ui, r);
+    }
+}
+
+/// Filtros de la fuente: tipo, estado y géneros (un toque incluye, otro excluye, otro saca).
+fn filters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
+    let Some(spec) = sources::by_id(&app.explore.src) else {
+        app.explore.filters_open = false;
+        return;
+    };
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, alpha(INK, 0.55));
+    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + 70.0), r.max);
+    ui.interact(r, Id::new("flt_block"), egui::Sense::click_and_drag());
+    p.rect_filled(sh, 0.0, BG);
+    p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, ORANGE));
+    section(&p, sh.min + Vec2::new(16.0, 18.0), "FILTROS", true);
+    let types = sources::group_options(&spec, "types");
+    let status = sources::group_options(&spec, "status");
+    let tags: Vec<(String, String)> = sources::group_options(&spec, "tags").into_iter().map(|(n, v)| (sources::genero_es(&n).to_string(), v)).collect();
+    let foot = 76.0;
+    let body_r = Rect::from_min_max(sh.min + Vec2::new(0.0, 60.0), Pos2::new(sh.right(), sh.bottom() - foot));
+    let w = r.width();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body_r), |ui| {
+        egui::ScrollArea::vertical().id_salt("flt_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            // alto: se calcula con los mismos renglones que se dibujan
+            let rows_of = |v: &[(String, String)]| -> f32 {
+                let (mut x, mut rows) = (16.0, 1.0);
+                for (n, _) in v {
+                    let bw = n.chars().count() as f32 * 7.6 + 26.0;
+                    if x + bw > w - 16.0 {
+                        x = 16.0;
+                        rows += 1.0;
+                    }
+                    x += bw + 8.0;
+                }
+                if v.is_empty() {
+                    0.0
+                } else {
+                    rows * 40.0 + 40.0
+                }
+            };
+            let h = rows_of(&types) + rows_of(&status) + rows_of(&tags) + 60.0;
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+            let p = ui.painter().clone();
+            let mut y = area.top() + 6.0;
+            let e = &mut app.explore;
+            for (title, opts, kind) in [("TIPO", &types, 0), ("ESTADO", &status, 1), ("GÉNEROS", &tags, 2)] {
+                if opts.is_empty() {
+                    continue;
+                }
+                let sub = if kind == 2 { "  · un toque incluye, otro excluye" } else { "" };
+                p.text(Pos2::new(area.left() + 18.0, y + 8.0), Align2::LEFT_CENTER, format!("{title}{sub}"), dela(11.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
+                y += 26.0;
+                let mut x = area.left() + 16.0;
+                for (k, (name, val)) in opts.iter().enumerate() {
+                    let bw = name.chars().count() as f32 * 7.6 + 26.0;
+                    if x + bw > area.right() - 16.0 {
+                        x = area.left() + 16.0;
+                        y += 40.0;
+                    }
+                    let (on, off) = match kind {
+                        0 => (e.types.contains(val), false),
+                        1 => (e.status.contains(val), false),
+                        _ => (e.include.contains(val), e.exclude.contains(val)),
+                    };
+                    let lab = if off { format!("✕ {name}") } else { name.clone() };
+                    let (fill, fg) = if on { (ORANGE, INK) } else if off { (INK, WHITE) } else { (WHITE, INK) };
+                    if skew_button(ui, Rect::from_min_size(Pos2::new(x, y), Vec2::new(bw, 32.0)), &lab, fill, fg, body(12.0), Id::new(("flt", kind, k))).clicked() {
+                        let toggle = |v: &mut Vec<String>| {
+                            if let Some(i) = v.iter().position(|x| x == val) {
+                                v.remove(i);
+                            } else {
+                                v.push(val.clone());
+                            }
+                        };
+                        match kind {
+                            0 => toggle(&mut e.types),
+                            1 => toggle(&mut e.status),
+                            _ => {
+                                // nada → incluye → excluye → nada
+                                if on {
+                                    e.include.retain(|x| x != val);
+                                    e.exclude.push(val.clone());
+                                } else if off {
+                                    e.exclude.retain(|x| x != val);
+                                } else {
+                                    e.include.push(val.clone());
+                                }
+                            }
+                        }
+                    }
+                    x += bw + 8.0;
+                }
+                y += 52.0;
+            }
+            if types.is_empty() && status.is_empty() && tags.is_empty() {
+                paragraph(&p, Pos2::new(area.left() + 18.0, y), "Esta fuente no tiene filtros (o todavía no los trajo: probá en un ratito).", 13.0, area.width() - 36.0, 60.0);
+            }
+        });
+    });
+    // abajo: limpiar y aplicar
+    let fy = sh.bottom() - foot + 14.0;
+    let bw = (w - 48.0) / 2.0;
+    if skew_button(ui, Rect::from_min_size(Pos2::new(sh.left() + 16.0, fy), Vec2::new(bw, 48.0)), "LIMPIAR", WHITE, INK, dela(14.0), Id::new("flt_clear")).clicked() {
+        let e = &mut app.explore;
+        e.include.clear();
+        e.exclude.clear();
+        e.status.clear();
+        e.types.clear();
+    }
+    if skew_button(ui, Rect::from_min_size(Pos2::new(sh.left() + 32.0 + bw, fy), Vec2::new(bw, 48.0)), "APLICAR", ORANGE, INK, dela(14.0), Id::new("flt_go")).clicked() {
+        app.explore.filters_open = false;
+        app.explore_search();
     }
 }
 

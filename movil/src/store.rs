@@ -78,9 +78,27 @@ pub struct Store {
     pub anilist_token: String,
     #[serde(default)]
     pub anilist_user: String,
+    /// Lector: una hoja por pantalla (si no, vertical continuo).
+    #[serde(default)]
+    pub paged: bool,
+    /// En modo páginas: como manga, de derecha a izquierda (si no, como cómic).
+    #[serde(default = "yes")]
+    pub rtl: bool,
+    /// Ya se eligió el sentido (la primera vez que se pasa a páginas se pregunta).
+    #[serde(default)]
+    pub dir_asked: bool,
+    /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
+    #[serde(default = "two")]
+    pub page_anim: u8,
 }
 
-/// El Client ID público de Panel en AniList (no es secreto: es el mismo para todos).
+fn yes() -> bool {
+    true
+}
+fn two() -> u8 {
+    2
+}
+
 /// App de AniList para el teléfono: su dirección de vuelta es la página que muestra el código
 /// (https://anilist.co/api/v2/oauth/pin), porque en Android no se puede esperar en segundo plano.
 pub const ANILIST_CLIENT_ID: &str = "59243";

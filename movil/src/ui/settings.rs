@@ -62,7 +62,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let installed = sources::installed();
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-            let est = 1500.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+            let est = 1820.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // título
@@ -80,6 +80,33 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 app.push(Screen::Guide);
             }
             y += 70.0;
+
+            // ---------- lectura ----------
+            section(&p, Pos2::new(x0, y), "LECTURA", false);
+            y += 42.0;
+            let rows: [(&str, Vec<String>, usize); 3] = [
+                ("MODO", vec!["VERTICAL".into(), "PÁGINAS".into()], app.store.paged as usize),
+                ("SENTIDO", vec!["← MANGA".into(), "CÓMIC →".into()], if app.store.rtl { 0 } else { 1 }),
+                ("PASAR HOJA", crate::theme::ANIM_NAMES.iter().map(|s| s.to_string()).collect(), app.store.page_anim as usize),
+            ];
+            for (k, (lab, opts, on)) in rows.iter().enumerate() {
+                p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
+                let mut cy = y + 22.0;
+                if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("lect_{k}")) {
+                    match k {
+                        0 => app.store.paged = pick == 1,
+                        1 => {
+                            app.store.rtl = pick == 0;
+                            app.store.dir_asked = true;
+                        }
+                        _ => app.store.page_anim = pick as u8,
+                    }
+                    app.dirty = true;
+                }
+                y = cy + 6.0;
+            }
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel.", 12.0, cw - 8.0, 50.0);
+            y += h + 24.0;
 
             // ---------- tus fuentes ----------
             section(&p, Pos2::new(x0, y), "TUS FUENTES", true);
@@ -209,6 +236,24 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let connected = !app.store.anilist_token.is_empty();
             if connected {
                 let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("Conectado como {}. Cada capítulo que terminás se anota solo.", app.store.anilist_user), 13.0, cw - 8.0, 80.0);
+                y += h + 12.0;
+                let sb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+                match app.ani_import.clone() {
+                    Some((d, n, title)) => {
+                        skew_box(&p, sb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                        let lab = if n > 0 { format!("trayendo {}/{} · {}", d + 1, n, title) } else { "leyendo tu lista…".to_string() };
+                        let g = p.layout_no_wrap(lab, body(12.0), INK);
+                        p.with_clip_rect(sb.shrink(10.0)).galley(Pos2::new(sb.left() + 16.0, sb.center().y - g.size().y / 2.0), g, INK);
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                    }
+                    None => {
+                        if skew_button(ui, sb, "↻ SINCRONIZAR", ORANGE, INK, dela(14.0), Id::new("cfg_ani_sync")).clicked() {
+                            app.ani_sync();
+                        }
+                    }
+                }
+                y += 62.0;
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("Trae lo que estás leyendo en AniList y lo busca en {}. Se hace solo al abrir Panel.", sources::main_name()), 11.0, cw - 8.0, 50.0);
                 y += h + 12.0;
                 let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
                 if skew_button(ui, ab, "DESCONECTAR", WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {

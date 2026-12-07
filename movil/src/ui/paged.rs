@@ -1,0 +1,349 @@
+//! Lector en modo páginas: una hoja por pantalla. Se pasa deslizando de costado (como manga, de
+//! derecha a izquierda, o como cómic), con la hoja dándose vuelta si la animación está en HOJA.
+//! Pellizco y doble toque para el zoom; con zoom, el dedo mueve la hoja.
+use super::*;
+use crate::app::{App, Flip, Page, Tex};
+
+/// Rectángulo de una hoja entera centrada en `r`.
+fn fit(r: Rect, ratio: f32) -> Rect {
+    let h = r.height().min(r.width() * ratio);
+    Rect::from_center_size(r.center(), Vec2::new(h / ratio, h))
+}
+
+/// Duración de la vuelta completa según la animación.
+fn dur(anim: u8) -> f32 {
+    if anim == 2 {
+        0.62
+    } else {
+        0.32
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], si: usize, ch: usize, num: &str, title: &str, max_w: u32) {
+    let n = pages.len();
+    let (rtl, anim) = (app.store.rtl, app.store.page_anim);
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, Color32::from_gray(18));
+
+    // ---------- texturas: la de ahora y las vecinas ----------
+    let cur_page = app.reader.as_ref().map(|r| r.page).unwrap_or(0).min(n);
+    for k in cur_page.saturating_sub(2)..(cur_page + 3).min(n) {
+        app.texture(&pages[k].key, &pages[k].url, max_w);
+    }
+    for (k, pg) in pages.iter().enumerate() {
+        if (k + 5 < cur_page || k > cur_page + 5) && matches!(app.tex.get(&pg.key), Some(Tex::Ready(_))) {
+            app.tex.remove(&pg.key);
+        }
+    }
+    let tex_of = |app: &App, k: usize| -> Option<egui::TextureId> {
+        match pages.get(k).and_then(|pg| app.tex.get(&pg.key)) {
+            Some(Tex::Ready(h)) => Some(h.id()),
+            _ => None,
+        }
+    };
+    let ratio_of = |k: usize| pages.get(k).map(|pg| pg.ratio).unwrap_or(1.42);
+
+    // ---------- gestos ----------
+    let resp = ui.interact(r, Id::new("pg_area"), egui::Sense::click_and_drag());
+    let (zoom_delta, pinch_c, hover, vel) = ui.input(|i| (i.zoom_delta(), i.multi_touch().map(|m| m.center_pos), i.pointer.hover_pos(), i.pointer.velocity()));
+    let double = resp.double_clicked();
+    let mut go_next_chapter = false;
+    {
+        let rd = app.reader.as_mut().unwrap();
+        rd.page = rd.page.min(n);
+        // pellizco y doble toque
+        if (zoom_delta - 1.0).abs() > 0.0001 {
+            let c = pinch_c.or(hover).unwrap_or(r.center());
+            let z = (rd.zoom * zoom_delta).clamp(1.0, 4.0);
+            let k = z / rd.zoom;
+            rd.pan_x = (rd.pan_x - (c.x - r.center().x)) * k + (c.x - r.center().x);
+            rd.pan_y = (rd.pan_y - (c.y - r.center().y)) * k + (c.y - r.center().y);
+            rd.zoom = z;
+        }
+        if double && rd.flip.is_none() {
+            let c = resp.interact_pointer_pos().unwrap_or(r.center());
+            if rd.zoom > 1.05 {
+                rd.zoom = 1.0;
+                rd.pan_x = 0.0;
+                rd.pan_y = 0.0;
+            } else {
+                rd.zoom = 2.2;
+                rd.pan_x = -(c.x - r.center().x) * 1.2;
+                rd.pan_y = -(c.y - r.center().y) * 1.2;
+            }
+            rd.pending_tap = false;
+        } else if resp.clicked() {
+            rd.pending_tap = true;
+            rd.tap_at = t;
+        }
+        if rd.pending_tap && t - rd.tap_at > 0.28 {
+            rd.pending_tap = false;
+            rd.bars = !rd.bars;
+            rd.sheet = false;
+        }
+        if rd.pending_tap {
+            ui.ctx().request_repaint();
+        }
+        let zoomed = rd.zoom > 1.02;
+        if resp.drag_started() {
+            rd.drag_dx = 0.0;
+        }
+        if resp.dragged() && zoom_delta == 1.0 {
+            let d = resp.drag_delta();
+            if zoomed {
+                rd.pan_x += d.x;
+                rd.pan_y += d.y;
+            } else if rd.flip.as_ref().is_none_or(|f| f.settle.is_none()) {
+                rd.drag_dx += d.x;
+                // para qué lado: como manga, arrastrar hacia la derecha es avanzar
+                let fwd = if rtl { rd.drag_dx > 0.0 } else { rd.drag_dx < 0.0 };
+                let to = if fwd { Some(rd.page + 1) } else { rd.page.checked_sub(1) };
+                match to {
+                    Some(to) if rd.drag_dx.abs() > 6.0 && to <= n => {
+                        if rd.page == n && to > n {
+                            // no pasa
+                        } else {
+                            let a = (rd.drag_dx.abs() / (r.width() * 0.8)).clamp(0.0, 1.0);
+                            let from = rd.page;
+                            if rd.flip.as_ref().is_some_and(|f| f.to != to) {
+                                rd.flip = None;
+                            }
+                            rd.flip = Some(Flip { from, to, a, settle: None });
+                        }
+                    }
+                    _ => {
+                        // en la tarjeta del final, seguir avanzando abre el capítulo siguiente
+                        if fwd && rd.page == n && rd.drag_dx.abs() > r.width() * 0.35 {
+                            rd.over = 1.0;
+                        }
+                        rd.flip = None;
+                    }
+                }
+            }
+        }
+        if resp.drag_stopped() {
+            if rd.over > 0.0 {
+                go_next_chapter = true;
+                rd.over = 0.0;
+            }
+            if let Some(f) = rd.flip.as_mut() {
+                let toward = if rtl { vel.x } else { -vel.x };
+                let fwd = f.to > f.from;
+                let fling = if fwd { toward > 600.0 } else { toward < -600.0 };
+                let done = f.a > 0.28 || fling;
+                if anim == 0 {
+                    if done {
+                        rd.page = f.to;
+                    }
+                    rd.flip = None;
+                } else {
+                    f.settle = Some((t, f.a, if done { 1.0 } else { 0.0 }));
+                }
+            }
+            rd.drag_dx = 0.0;
+        }
+        // la hoja terminando sola
+        let mut finished = None;
+        if let Some(f) = rd.flip.as_mut() {
+            if let Some((st, a0, a1)) = f.settle {
+                let d = dur(anim) * (a1 - a0).abs().max(0.25);
+                let k = (((t - st) as f32) / d).clamp(0.0, 1.0);
+                let e = 1.0 - (1.0 - k).powi(3);
+                f.a = a0 + (a1 - a0) * e;
+                if k >= 1.0 {
+                    finished = Some(if a1 > 0.5 { f.to } else { f.from });
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some(pg) = finished {
+            rd.page = pg;
+            rd.flip = None;
+        }
+        // el zoom no deja que la hoja se vaya de la pantalla
+        let base = fit(r, ratio_of(rd.page));
+        let mx = ((base.width() * rd.zoom - r.width()) / 2.0).max(0.0);
+        let my = ((base.height() * rd.zoom - r.height()) / 2.0).max(0.0);
+        rd.pan_x = rd.pan_x.clamp(-mx, mx);
+        rd.pan_y = rd.pan_y.clamp(-my, my);
+        if !zoomed && rd.flip.is_none() {
+            rd.pan_x = 0.0;
+            rd.pan_y = 0.0;
+        }
+    }
+    if go_next_chapter && ch + 1 < app.store.series[si].chapters.len() {
+        app.open_reader(si, ch + 1);
+        if let Some(rd) = app.reader.as_mut() {
+            rd.page = 0;
+        }
+        return;
+    }
+
+    // ---------- dibujar ----------
+    let (page, zoom, pan, flip) = {
+        let rd = app.reader.as_ref().unwrap();
+        (rd.page, rd.zoom, Vec2::new(rd.pan_x, rd.pan_y), rd.flip.as_ref().map(|f| (f.from, f.to, f.a)))
+    };
+    // una hoja (o la tarjeta del final) en su lugar
+    let draw_flat = |app: &mut App, ui: &mut egui::Ui, k: usize, off: Vec2, zoom: f32| -> Rect {
+        if k >= n {
+            end_card(app, ui, r.translate(off), si, ch, num, t);
+            return r.translate(off);
+        }
+        let base = fit(r, ratio_of(k));
+        let pr = Rect::from_center_size(base.center() + off, base.size() * zoom);
+        let p = ui.painter_at(r);
+        match tex_of(app, k) {
+            Some(id) => {
+                p.image(id, pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+            }
+            None => {
+                p.rect_filled(pr, 0.0, Color32::from_gray(34));
+                let failed = matches!(app.tex.get(&pages[k].key), Some(Tex::Failed));
+                p.text(pr.center(), Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
+                p.text(pr.center() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { "no cargó · tocá dos veces para reintentar" } else { "cargando…" }, body(12.0), alpha(WHITE, 0.5));
+                if failed && double {
+                    app.tex.remove(&pages[k].key);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+        pr
+    };
+    match flip {
+        Some((from, to, a)) if a > 0.0 && anim == 2 => {
+            let fwd = to > from;
+            // abajo queda lo que se destapa; arriba, la hoja que se da vuelta
+            let (under, leaf, la) = if fwd { (to, from, a) } else { (from, to, 1.0 - a) };
+            draw_flat(app, ui, under, Vec2::ZERO, 1.0);
+            if leaf < n {
+                let pr = fit(r, ratio_of(leaf));
+                // como manga el lomo queda a la derecha de la hoja; como cómic, a la izquierda
+                let spine = if rtl { pr.right() } else { pr.left() };
+                page_curl(&ui.painter_at(r), tex_of(app, leaf), pr, spine, la);
+            }
+        }
+        Some((from, to, a)) if a > 0.0 && anim == 1 => {
+            let fwd = to > from;
+            // como manga, avanzar corre todo hacia la derecha
+            let s = if rtl == fwd { 1.0 } else { -1.0 };
+            let off = a * r.width() * s;
+            draw_flat(app, ui, from, Vec2::new(off, 0.0), 1.0);
+            draw_flat(app, ui, to, Vec2::new(off - s * r.width(), 0.0), 1.0);
+        }
+        _ => {
+            draw_flat(app, ui, page, pan, zoom);
+        }
+    }
+
+    // ---------- progreso ----------
+    let cur = page.min(n.saturating_sub(1));
+    if page >= n {
+        app.finish_chapter(t);
+    }
+    {
+        let rd = app.reader.as_mut().unwrap();
+        if !rd.finished && cur > rd.seen {
+            let more = (cur - rd.seen) as u32;
+            rd.seen = cur;
+            app.store.day().pages += more;
+        }
+        let dt = if rd.last_t > 0.0 { (t - rd.last_t).clamp(0.0, 0.1) } else { 0.016 };
+        rd.last_t = t;
+        app.store.day().secs += dt;
+        let finished = app.reader.as_ref().is_some_and(|r| r.finished);
+        let sr = &mut app.store.series[si];
+        if !finished && (sr.page != cur || sr.pages != n) {
+            sr.page = cur;
+            sr.pages = n;
+            app.dirty = true;
+        }
+    }
+
+    // ---------- barras ----------
+    let (bars, sheet, dir_sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet, r.dir_sheet)).unwrap_or_default();
+    if bars && page < n {
+        top_bar(app, ui, r, title, num, false, cur);
+        if app.reader.is_none() {
+            return;
+        }
+        page_slider(app, ui, r, cur, n);
+    } else if page >= n {
+        top_bar(app, ui, r, title, num, true, cur);
+    }
+    if sheet {
+        chapters_sheet(app, ui, r, si, ch);
+    }
+    if dir_sheet {
+        direction_sheet(app, ui, r);
+    }
+}
+
+/// La barrita de abajo en modo páginas: salta a una hoja (como manga, la primera queda a la derecha).
+fn page_slider(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, n: usize) {
+    let rtl = app.store.rtl;
+    let bar = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 70.0), r.max);
+    let p = ui.painter_at(bar);
+    p.rect_filled(bar, 0.0, alpha(INK, 0.92));
+    p.line_segment([bar.left_top(), bar.right_top()], Stroke::new(3.0, ORANGE));
+    let label_x = if rtl { bar.right() - 18.0 } else { bar.left() + 18.0 };
+    p.text(Pos2::new(label_x, bar.center().y), if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }, format!("{} / {}", cur + 1, n), dela(15.0), WHITE);
+    let track = if rtl {
+        Rect::from_min_max(Pos2::new(bar.left() + 22.0, bar.center().y - 4.0), Pos2::new(bar.right() - 96.0, bar.center().y + 4.0))
+    } else {
+        Rect::from_min_max(Pos2::new(bar.left() + 96.0, bar.center().y - 4.0), Pos2::new(bar.right() - 22.0, bar.center().y + 4.0))
+    };
+    p.rect_filled(track, 2.0, alpha(WHITE, 0.25));
+    let k = if n > 1 { cur as f32 / (n - 1) as f32 } else { 1.0 };
+    let kx = if rtl { track.right() - track.width() * k } else { track.left() + track.width() * k };
+    let filled = if rtl { Rect::from_min_max(Pos2::new(kx, track.top()), track.max) } else { Rect::from_min_max(track.min, Pos2::new(kx, track.bottom())) };
+    p.rect_filled(filled, 2.0, ORANGE);
+    p.circle(Pos2::new(kx, track.center().y), 10.0, ORANGE, Stroke::new(3.0, WHITE));
+    let resp = ui.interact(track.expand2(Vec2::new(10.0, 22.0)), Id::new("pg_slider"), egui::Sense::click_and_drag());
+    if let (true, Some(pos)) = (resp.dragged() || resp.clicked(), resp.interact_pointer_pos()) {
+        let mut f = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        if rtl {
+            f = 1.0 - f;
+        }
+        if let Some(rd) = app.reader.as_mut() {
+            rd.page = (f * (n.max(1) - 1) as f32).round() as usize;
+            rd.flip = None;
+        }
+    }
+}
+
+/// "¿Para qué lado se lee?": aparece la primera vez que se pasa a modo páginas.
+pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, alpha(INK, 0.55));
+    let sh = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 330.0), r.max);
+    p.rect_filled(sh, 0.0, BG);
+    p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, ORANGE));
+    // que los toques no pasen a la hoja de atrás
+    ui.interact(r, Id::new("dir_block"), egui::Sense::click_and_drag());
+    section(&p, sh.min + Vec2::new(16.0, 20.0), "¿PARA QUÉ LADO SE LEE?", true);
+    paragraph(&p, sh.min + Vec2::new(20.0, 62.0), "Lo podés cambiar cuando quieras en Ajustes › Lectura.", 12.0, sh.width() - 40.0, 40.0);
+    let bw = sh.width() - 40.0;
+    let opts = [(true, "← MANGA", "de derecha a izquierda, como un tomo japonés"), (false, "CÓMIC →", "de izquierda a derecha, como un cómic occidental")];
+    let mut pick = None;
+    for (k, (val, lab, desc)) in opts.iter().enumerate() {
+        let b = Rect::from_min_size(Pos2::new(sh.left() + 20.0, sh.top() + 104.0 + k as f32 * 96.0), Vec2::new(bw, 56.0));
+        let on = app.store.rtl == *val;
+        if skew_button(ui, b, lab, if on { ORANGE } else { WHITE }, INK, dela(17.0), Id::new(("dir_opt", k))).clicked() {
+            pick = Some(*val);
+        }
+        p.text(Pos2::new(b.left() + 8.0, b.bottom() + 6.0), Align2::LEFT_TOP, *desc, body(11.0), INK);
+    }
+    if let Some(v) = pick {
+        app.store.rtl = v;
+        app.store.dir_asked = true;
+        app.dirty = true;
+        if let Some(rd) = app.reader.as_mut() {
+            rd.dir_sheet = false;
+        }
+    }
+}
+
+/// Lo que se usa del lector vertical.
+use super::reader::{chapters_sheet, end_card, top_bar};

@@ -34,6 +34,9 @@ pub struct Store {
     pub double_page: bool,
     /// Lectura vertical con scroll continuo (como en el navegador).
     pub vertical: bool,
+    /// Animación al pasar de página (simple/doble): 0 ninguna, 1 deslizar, 2 hoja (como un tomo de papel).
+    #[serde(default = "two_u8")]
+    pub page_anim: u8,
     /// Zoom del lector (Ctrl + rueda), 1 = ajustado a la pantalla.
     #[serde(default = "one")]
     pub zoom: f32,
@@ -158,6 +161,7 @@ impl Default for Store {
             menu_open: true,
             double_page: true,
             vertical: true,
+            page_anim: 2,
             zoom: 1.0,
             hide_ui: false,
             auto_hide: true,
@@ -252,6 +256,10 @@ pub fn now() -> u64 {
 
 fn vol_default() -> f32 {
     0.6
+}
+
+fn two_u8() -> u8 {
+    2
 }
 
 fn one() -> f32 {

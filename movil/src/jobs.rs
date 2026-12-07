@@ -18,6 +18,10 @@ pub enum Job {
     /// Conectar AniList con el código que AniList te muestra (se copia y se pega en Panel).
     AniToken { token: String },
     AniSave { token: String, title: String, ani: Option<i64>, url: String, progress: i64 },
+    /// Trae tu lista de AniList (lo que estás leyendo) y la busca en tu fuente principal.
+    AniImport { token: String, have: Vec<i64> },
+    /// Las filas extra del inicio (RECIÉN SALIDOS, NUEVOS…).
+    Row { token: u64, sort: String },
 }
 
 pub enum Done {
@@ -31,6 +35,12 @@ pub enum Done {
     Installed(Result<sources::Spec, String>),
     AniLogin(Result<(String, String), String>),
     AniLinked { url: String, id: Option<i64> },
+    /// Un manga de tu AniList encontrado en la fuente.
+    AniFound { item: Item, chapters: Vec<ChapterRef>, ani: i64, progress: i64, current: bool },
+    /// Terminó la importación: cuántos y cuáles no se encontraron.
+    AniImportEnd { added: usize, missing: Vec<String>, progress: Vec<(i64, i64)> },
+    AniImportStep { done: usize, total: usize, title: String },
+    Row { token: u64, result: Result<Vec<Item>, String> },
     Msg(String),
 }
 
@@ -91,6 +101,8 @@ fn run(job: Job) -> Done {
         Job::RepoFetch { loc } => Done::Repo { result: sources::fetch_repo(&loc), loc },
         Job::Install { loc, entry } => Done::Installed(sources::install(&loc, &entry)),
         Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| "ese código no anduvo: copialo entero y probá de nuevo".to_string())),
+        Job::Row { token, sort } => Done::Row { token, result: sources::browse(&Query { sort, ..Default::default() }, 0) },
+        Job::AniImport { .. } => unreachable!("se maneja aparte"),
         Job::AniSave { token, title, ani, url, progress } => {
             // primero averigua qué manga es en AniList (por el enlace de la fuente o por el título)
             let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());
@@ -105,6 +117,63 @@ fn run(job: Job) -> Done {
     }
 }
 
+fn norm(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Busca un manga de AniList en la fuente principal: primero por el enlace a AniList de la ficha,
+/// si no, por un nombre idéntico.
+fn find_in_source(it: &net::ImportItem) -> Option<Item> {
+    let sort = sources::main().map(|s| s.filters.search_sort).unwrap_or_default();
+    for t in it.titles.iter().take(2) {
+        let Ok(res) = sources::browse(&Query { text: t.clone(), sort: sort.clone(), ..Default::default() }, 0) else { continue };
+        for r in res.iter().take(2) {
+            if sources::anilist_id(&r.url).ok().flatten() == Some(it.id) {
+                return Some(r.clone());
+            }
+        }
+        if let Some(r) = res.iter().find(|r| it.titles.iter().any(|t| norm(t) == norm(&r.title))) {
+            return Some(r.clone());
+        }
+    }
+    None
+}
+
+/// Lo que estás leyendo en AniList, buscado en tu fuente (de a uno, avisando cómo va).
+fn ani_import(token: &str, have: &[i64], done: &Sender<Done>, ctx: &egui::Context) {
+    let send = |d: Done| {
+        let _ = done.send(d);
+        ctx.request_repaint();
+    };
+    let list = net::ani_viewer(token).and_then(|(uid, _)| net::ani_collection_titles(token, uid));
+    let list = match list {
+        Ok(l) => l,
+        Err(e) => {
+            send(Done::Msg(format!("AniList: {e}")));
+            return;
+        }
+    };
+    // el progreso de todo lo que ya tenés (para ponerte al día)
+    let progress: Vec<(i64, i64)> = list.iter().map(|i| (i.id, i.entry.progress)).collect();
+    let todo: Vec<&net::ImportItem> = list.iter().filter(|i| matches!(i.entry.status.as_str(), "CURRENT" | "REPEATING") && !have.contains(&i.id)).collect();
+    let total = todo.len();
+    let (mut added, mut missing) = (0, vec![]);
+    if sources::main().is_some() {
+        for (k, it) in todo.iter().enumerate() {
+            let title = it.titles.first().cloned().unwrap_or_default();
+            send(Done::AniImportStep { done: k, total, title: title.clone() });
+            match find_in_source(it).map(|r| (sources::chapters(&r.url), r)) {
+                Some((Ok(ch), r)) => {
+                    added += 1;
+                    send(Done::AniFound { item: r, chapters: ch, ani: it.id, progress: it.entry.progress, current: true });
+                }
+                _ => missing.push(title),
+            }
+        }
+    }
+    send(Done::AniImportEnd { added, missing, progress });
+}
+
 fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
@@ -117,6 +186,10 @@ fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
                 Ok(j) => j,
                 Err(_) => return,
             };
+            if let Job::AniImport { token, have } = job {
+                ani_import(&token, &have, &done, &ctx);
+                continue;
+            }
             let _ = done.send(run(job));
             ctx.request_repaint();
         });
