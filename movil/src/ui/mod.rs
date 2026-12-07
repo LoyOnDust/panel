@@ -232,3 +232,86 @@ pub fn text_field(ui: &mut egui::Ui, r: Rect, value: &mut String, hint: &str, id
     let te = egui::TextEdit::singleline(value).hint_text(hint).frame(egui::Frame::NONE).font(body(15.0)).text_color(INK).id(Id::new(id));
     ui.put(Rect::from_min_max(Pos2::new(r.left() + 40.0, r.top() + 6.0), Pos2::new(r.right() - 12.0, r.bottom() - 6.0)), te)
 }
+
+/// Toque simple o doble sobre la hoja, pensado para el dedo: perdona que se corra un poco,
+/// da tiempo para el segundo toque y no cuenta lo que queda de un pellizco.
+#[derive(Clone, Debug, Default)]
+pub struct Taps {
+    down_t: f64,
+    down_pos: Option<Pos2>,
+    far: bool,
+    pinch: bool,
+    pending: bool,
+    last_t: f64,
+    last_pos: Pos2,
+}
+
+pub enum Tap {
+    None,
+    Single,
+    Double(Pos2),
+}
+
+const TAP_MOVE: f32 = 18.0;
+const TAP_LONG: f64 = 0.45;
+const TAP_GAP: f64 = 0.38;
+const TAP_NEAR: f32 = 80.0;
+
+impl Taps {
+    /// `mine`: el dedo apoyó sobre la hoja (no sobre un botón).
+    pub fn update(&mut self, ui: &egui::Ui, mine: bool) -> Tap {
+        let (pressed, released, down, pos, t, multi) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.any_down(), i.pointer.interact_pos(), i.time, i.multi_touch().is_some()));
+        if multi {
+            // un pellizco: nada de lo que pase hasta soltar todo cuenta como toque
+            self.pinch = true;
+            self.pending = false;
+        }
+        if pressed && mine && !self.pinch {
+            self.down_t = t;
+            self.down_pos = pos;
+            self.far = false;
+        }
+        if let (Some(o), Some(p)) = (self.down_pos, pos) {
+            if (p - o).length() > TAP_MOVE {
+                self.far = true;
+            }
+        }
+        let mut out = Tap::None;
+        if released {
+            if let Some(o) = self.down_pos.take() {
+                let p = pos.unwrap_or(o);
+                if self.far || self.pinch {
+                    // fue un arrastre o un pellizco: el toque que esperaba ya no vale
+                    self.pending = false;
+                } else if t - self.down_t < TAP_LONG {
+                    if self.pending && t - self.last_t < TAP_GAP && (p - self.last_pos).length() < TAP_NEAR {
+                        self.pending = false;
+                        out = Tap::Double(p);
+                    } else {
+                        self.pending = true;
+                        self.last_t = t;
+                        self.last_pos = p;
+                    }
+                }
+            }
+        }
+        if !down && !multi {
+            self.pinch = false;
+        }
+        // un dedo que ya bajó para el segundo toque frena el simple
+        if self.pending && self.down_pos.is_none() && t - self.last_t >= TAP_GAP {
+            self.pending = false;
+            out = Tap::Single;
+        }
+        if self.pending {
+            ui.ctx().request_repaint();
+        }
+        out
+    }
+
+    /// Olvida un toque a medias (por ejemplo, al pasar de hoja).
+    pub fn cancel(&mut self) {
+        self.pending = false;
+        self.down_pos = None;
+    }
+}

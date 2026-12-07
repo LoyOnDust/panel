@@ -55,9 +55,13 @@ pub enum Done {
 }
 
 pub struct Jobs {
-    /// Dos colas: las imágenes (muchas, chiquitas) no frenan a lo demás.
+    /// Colas aparte para que lo que se hace de fondo (revisar capítulos, traer la lista de AniList,
+    /// las filas del inicio) nunca frene lo que estás esperando con el dedo: las hojas del lector,
+    /// la ficha y los toques de AniList tienen su propio carril.
     img_tx: Sender<Job>,
+    page_tx: Sender<Job>,
     net_tx: Sender<Job>,
+    now_tx: Sender<Job>,
     pub rx: Receiver<Done>,
 }
 
@@ -254,12 +258,14 @@ fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
 impl Jobs {
     pub fn new(ctx: &egui::Context) -> Self {
         let (dtx, rx) = channel();
-        Jobs { img_tx: pool(4, ctx, dtx.clone()), net_tx: pool(3, ctx, dtx), rx }
+        Jobs { img_tx: pool(4, ctx, dtx.clone()), page_tx: pool(3, ctx, dtx.clone()), net_tx: pool(3, ctx, dtx.clone()), now_tx: pool(2, ctx, dtx), rx }
     }
 
     pub fn send(&self, j: Job) {
         let _ = match j {
+            Job::Img { ref key, .. } if key.starts_with("pg:") => self.page_tx.send(j),
             Job::Img { .. } => self.img_tx.send(j),
+            Job::Pages { .. } | Job::Details { .. } | Job::AniToken { .. } | Job::AniSet { .. } => self.now_tx.send(j),
             _ => self.net_tx.send(j),
         };
     }

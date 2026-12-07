@@ -358,42 +358,7 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             } else {
                 let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList.", 13.0, cw - 8.0, 80.0);
                 y += h + 12.0;
-                // paso 1: abrir AniList
-                let b1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-                if skew_button(ui, b1, "1 · ABRIR ANILIST Y ACEPTAR", if app.ani_opened { WHITE } else { ORANGE }, INK, dela(13.0), Id::new("cfg_ani")).clicked() {
-                    match crate::platform::open_url(&crate::net::ani_auth_url(crate::store::ANILIST_CLIENT_ID)) {
-                        Ok(()) => app.ani_opened = true,
-                        Err(e) => app.toast(format!("No se pudo abrir el navegador: {e}"), t),
-                    }
-                }
-                y += 62.0;
-                // paso 2: pegar el código
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "2 · AniList te muestra un código largo: copialo entero, volvé y tocá PEGAR.", 13.0, cw - 8.0, 60.0);
-                y += h + 10.0;
-                let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 110.0, 44.0));
-                text_field(ui, fr, &mut app.ani_code, "el código de AniList", "cfg_ani_code");
-                let pb = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(100.0, 44.0));
-                if skew_button(ui, pb, "PEGAR", WHITE, INK, dela(13.0), Id::new("cfg_ani_paste")).clicked() {
-                    match crate::platform::clipboard_text() {
-                        Some(txt) if !txt.trim().is_empty() => app.ani_code = txt.trim().to_string(),
-                        _ => app.toast("No hay nada copiado (en la compu pegá con Ctrl+V)", t),
-                    }
-                }
-                y += 58.0;
-                let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-                if app.ani_busy {
-                    skew_box(&p, cb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-                    p.text(cb.center(), Align2::CENTER_CENTER, "conectando…", body(13.0), INK);
-                    ui.ctx().request_repaint();
-                } else if skew_button(ui, cb, "CONECTAR", if app.ani_code.trim().len() > 20 { ORANGE } else { WHITE }, INK, dela(14.0), Id::new("cfg_ani_go")).clicked() {
-                    let code = app.ani_code.trim().to_string();
-                    if code.len() > 20 {
-                        app.ani_busy = true;
-                        app.jobs.send(Job::AniToken { token: code });
-                    } else {
-                        app.toast("Primero pegá el código de AniList", t);
-                    }
-                }
+                y = ani_connect(app, ui, &p, x0, y, cw, t, "cfg");
             }
             y += 80.0;
             p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android", env!("CARGO_PKG_VERSION")), body(11.0), alpha(INK, 0.6));
@@ -408,7 +373,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let mut close = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("guide").auto_shrink([false, false]).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::new(w, 1180.0), egui::Sense::hover());
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, if app.store.anilist_token.is_empty() { 1420.0 } else { 1190.0 }), egui::Sense::hover());
             let p = ui.painter().clone();
             let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 40.0), Vec2::new(w * 0.86, 58.0));
             skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
@@ -417,7 +382,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let x0 = area.left() + 18.0;
             let cw = w - 36.0;
             let mut y = band.bottom() + 24.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Tres cosas y ya estás leyendo (la cuarta es opcional). Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
+            let (h, _) = paragraph(&p, Pos2::new(x0 + 2.0, y), "Dos cosas y ya estás leyendo (las otras dos son opcionales). Lo podés volver a ver desde Ajustes.", 14.0, cw, 60.0);
             y += h + 22.0;
 
             // 1. fuente
@@ -457,12 +422,16 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             }
             y = c2.bottom() + 26.0;
 
-            // 3. AniList
-            let c3 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 132.0));
+            // 3. AniList: se conecta acá mismo
+            let connected = !app.store.anilist_token.is_empty();
+            let c3 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, if connected { 132.0 } else { 364.0 }));
             card(&p, c3, Some("3"), "ANILIST (OPCIONAL)");
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Si usás AniList, conectalo en Ajustes y cada capítulo terminado se anota solo.", 13.0, cw - 32.0, 80.0);
-            if !app.store.anilist_token.is_empty() {
-                p.text(Pos2::new(x0 + 16.0, y + 70.0 + h), Align2::LEFT_TOP, "✓ conectado", dela(13.0), INK);
+            if connected {
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Cada capítulo que terminás se anota solo, y tu lista aparece en Explorar › Mi biblioteca.", 13.0, cw - 32.0, 80.0);
+                p.text(Pos2::new(x0 + 16.0, y + 66.0 + h), Align2::LEFT_TOP, format!("✓ conectado como {}", app.store.anilist_user), dela(13.0), INK);
+            } else {
+                let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), "Si usás AniList, conectalo: trae tu lista (leyendo, planeados, en pausa) y cada capítulo que terminás se anota solo.", 13.0, cw - 32.0, 80.0);
+                ani_connect(app, ui, &p, x0 + 16.0, y + 66.0 + h, cw - 32.0, t, "g");
             }
             y = c3.bottom() + 26.0;
 
@@ -489,4 +458,47 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if close {
         app.back();
     }
+}
+
+/// Los dos pasos para conectar AniList (abrir y pegar el código). Se usa en Ajustes y en Primeros pasos.
+/// Devuelve dónde termina.
+#[allow(clippy::too_many_arguments)]
+fn ani_connect(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, x0: f32, mut y: f32, cw: f32, t: f64, tag: &str) -> f32 {
+    // paso 1: abrir AniList
+    let b1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+    if skew_button(ui, b1, "1 · ABRIR ANILIST Y ACEPTAR", if app.ani_opened { WHITE } else { ORANGE }, INK, dela(13.0), Id::new((tag, "ani"))).clicked() {
+        match crate::platform::open_url(&crate::net::ani_auth_url(crate::store::ANILIST_CLIENT_ID)) {
+            Ok(()) => app.ani_opened = true,
+            Err(e) => app.toast(format!("No se pudo abrir el navegador: {e}"), t),
+        }
+    }
+    y += 62.0;
+    // paso 2: pegar el código
+    let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), "2 · AniList te muestra un código largo: copialo entero, volvé y tocá PEGAR.", 13.0, cw - 8.0, 60.0);
+    y += h + 10.0;
+    let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 110.0, 44.0));
+    text_field(ui, fr, &mut app.ani_code, "el código de AniList", &format!("{tag}_ani_code"));
+    let pb = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(100.0, 44.0));
+    if skew_button(ui, pb, "PEGAR", WHITE, INK, dela(13.0), Id::new((tag, "ani_paste"))).clicked() {
+        match crate::platform::clipboard_text() {
+            Some(txt) if !txt.trim().is_empty() => app.ani_code = txt.trim().to_string(),
+            _ => app.toast("No hay nada copiado (en la compu pegá con Ctrl+V)", t),
+        }
+    }
+    y += 58.0;
+    let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+    if app.ani_busy {
+        skew_box(&p, cb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+        p.text(cb.center(), Align2::CENTER_CENTER, "conectando…", body(13.0), INK);
+        ui.ctx().request_repaint();
+    } else if skew_button(ui, cb, "CONECTAR", if app.ani_code.trim().len() > 20 { ORANGE } else { WHITE }, INK, dela(14.0), Id::new((tag, "ani_go"))).clicked() {
+        let code = app.ani_code.trim().to_string();
+        if code.len() > 20 {
+            app.ani_busy = true;
+            app.jobs.send(Job::AniToken { token: code });
+        } else {
+            app.toast("Primero pegá el código de AniList", t);
+        }
+    }
+    y + 48.0
 }

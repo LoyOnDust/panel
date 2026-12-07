@@ -83,10 +83,8 @@ pub struct Reader {
     pub sheet: bool,
     pub start_page: usize,
     pub positioned: bool,
-    /// Último toque (para distinguir uno de dos toques).
-    pub tap_at: f64,
-    pub tap_pos: egui::Pos2,
-    pub pending_tap: bool,
+    /// Toques en la hoja (uno muestra/oculta las barras, dos hacen zoom).
+    pub taps: crate::ui::Taps,
     pub seen: usize,
     pub finished: bool,
     pub finish_t: f64,
@@ -681,9 +679,7 @@ impl App {
             sheet: false,
             start_page,
             positioned: start_page == 0,
-            tap_at: -1.0,
-            tap_pos: egui::Pos2::ZERO,
-            pending_tap: false,
+            taps: Default::default(),
             seen: start_page,
             finished: false,
             finish_t: 0.0,

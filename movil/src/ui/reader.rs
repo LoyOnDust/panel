@@ -82,7 +82,9 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     // ---------- gestos ----------
     let resp = ui.interact(r, Id::new("rd_area"), egui::Sense::click_and_drag());
     let (zoom_delta, pinch_c, wheel, hover) = ui.input(|i| (i.zoom_delta(), i.multi_touch().map(|m| m.center_pos), i.smooth_scroll_delta, i.pointer.hover_pos()));
-    let double = resp.double_clicked();
+    // el dedo apoyó en la hoja (no en una barra ni en un botón)
+    let mine = resp.is_pointer_button_down_on() || resp.hovered();
+    let mut double_at: Option<Pos2> = None;
     {
         let rd = app.reader.as_mut().unwrap();
         let view_u = r.height() / rd.zoom;
@@ -94,23 +96,19 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             zoom_at(rd, r, c, (rd.zoom * zoom_delta).clamp(1.0, 4.0));
             rd.vel = 0.0;
         }
-        // doble toque: zoom ahí / volver a la hoja entera
-        if double {
-            let c = resp.interact_pointer_pos().unwrap_or(r.center());
-            let z = if rd.zoom > 1.05 { 1.0 } else { 2.2 };
-            zoom_at(rd, r, c, z);
-            rd.pending_tap = false;
-        } else if resp.clicked() {
-            rd.pending_tap = true;
-            rd.tap_at = t;
-        }
-        if rd.pending_tap && t - rd.tap_at > 0.28 {
-            rd.pending_tap = false;
-            rd.bars = !rd.bars;
-            rd.sheet = false;
-        }
-        if rd.pending_tap {
-            ui.ctx().request_repaint();
+        // doble toque: zoom ahí / volver a la hoja entera; un toque: barras (con zoom, un toque no hace nada)
+        let tap = rd.taps.update(ui, mine);
+        match tap {
+            Tap::Double(c) => {
+                let z = if rd.zoom > 1.05 { 1.0 } else { 2.2 };
+                zoom_at(rd, r, c, z);
+                double_at = Some(c);
+            }
+            Tap::Single if rd.zoom <= 1.05 => {
+                rd.bars = !rd.bars;
+                rd.sheet = false;
+            }
+            _ => {}
         }
         // arrastre
         if resp.dragged() && zoom_delta == 1.0 {
@@ -196,7 +194,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 let c = Pos2::new(r.center().x, pr.center().y.clamp(r.top() + 40.0, r.bottom() - 40.0));
                 p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
                 p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { "no cargó · tocá dos veces acá para reintentar" } else { "cargando…" }, body(12.0), alpha(WHITE, 0.5));
-                if failed && double && pr.contains(resp.interact_pointer_pos().unwrap_or_default()) {
+                if double_at.is_some_and(|c| failed && pr.contains(c)) {
                     app.tex.remove(&key);
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -283,13 +281,23 @@ pub(super) fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, nu
     if always {
         return;
     }
-    let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - 124.0, bb.bottom()));
+    let paged = app.store.paged;
+    // en modo páginas, un botón más: sentido y animación al pasar de hoja
+    let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - if paged { 178.0 } else { 124.0 }, bb.bottom()));
     let g = p.layout_no_wrap(title.to_string(), body(14.0), WHITE);
     p.with_clip_rect(tr).galley(Pos2::new(tr.left(), tr.top() + 2.0), g, WHITE);
     p.text(Pos2::new(tr.left(), tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("EP.{num}"), dela(13.0), ORANGE);
     // vertical ⇄ páginas (la primera vez que se pasa a páginas, se pregunta para qué lado se lee)
     let mb = Rect::from_min_size(Pos2::new(r.right() - 110.0, bb.top()), Vec2::splat(42.0));
-    let paged = app.store.paged;
+    if paged {
+        let ob = Rect::from_min_size(Pos2::new(r.right() - 164.0, bb.top()), Vec2::splat(42.0));
+        if icon_button(ui, ob, "gear", WHITE, Id::new("rd_opts")).clicked() {
+            if let Some(rd) = app.reader.as_mut() {
+                rd.dir_sheet = !rd.dir_sheet;
+                rd.sheet = false;
+            }
+        }
+    }
     if icon_button(ui, mb, if paged { "vert" } else { "pages" }, WHITE, Id::new("rd_mode")).clicked() {
         app.store.paged = !paged;
         app.dirty = true;

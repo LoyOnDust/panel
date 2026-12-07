@@ -18,7 +18,7 @@
 
 ## ドン! ¿Qué es esto?
 
-**Panel** es un lector de mangas inspirado en las interfaces de **Persona** y de los **juegos de pelea**. Me cansé de las interfaces tipo Android, todas iguales, y decidí armar algo distinto a lo normal: naranja, negro, letras gordas inclinadas, números huecos que se van llenando a medida que leés y un **COMBO** cada vez que terminás capítulos seguidos.
+**Panel** es un lector de mangas inspirado en las interfaces de **Persona** y de los **juegos de pelea**. Me cansé de las interfaces tipo Android, todas iguales, y decidí armar algo distinto a lo normal.
 
 Lo armé principalmente pensando en la PC, pero también hay una versión para Android.
 
@@ -46,7 +46,9 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 ## 第2話 · En el teléfono
 
 <p align="center">
-  <img src="docs/movil.png" alt="Panel en Android: primeros pasos, fin de capítulo con combo y ajustes" width="100%">
+  <img src="docs/movil-inicio.jpg" alt="Panel en Android: la pantalla de inicio" width="45%">
+  &nbsp;&nbsp;
+  <img src="docs/movil-lector.jpg" alt="Panel en Android: el lector" width="45%">
 </p>
 
 ## 第3話 · Instalar
