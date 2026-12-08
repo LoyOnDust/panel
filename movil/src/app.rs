@@ -909,9 +909,25 @@ impl App {
                         if before > 0 && v.len() > before {
                             s.new_count += v.len() - before;
                         }
+                        // dónde ibas se guarda por posición: si la lista nueva cambió (capítulos que se
+                        // agregan en el medio, otro orden), se vuelve a ubicar por la dirección del capítulo
+                        let at = s.chapters.get(s.chapter).map(|c| c.url.clone());
+                        let read_to = s.done.checked_sub(1).and_then(|k| s.chapters.get(k)).map(|c| c.url.clone());
                         s.chapters = v.clone();
+                        if let Some(k) = at.and_then(|u| s.chapters.iter().position(|c| c.url == u)) {
+                            s.chapter = k;
+                        }
+                        if let Some(k) = read_to.and_then(|u| s.chapters.iter().position(|c| c.url == u)) {
+                            s.done = k + 1;
+                        }
+                        s.chapter = s.chapter.min(s.chapters.len().saturating_sub(1));
+                        s.done = s.done.min(s.chapters.len());
                         s.checked = store::now();
                         self.dirty = true;
+                        // si vino de AniList sin capítulos todavía, recién ahora se puede poner al día
+                        // (antes quedaba en el capítulo 1 aunque en AniList fueras por el 300)
+                        let progress = s.ani_id.and_then(|id| self.store.ani.get(&id)).map(|a| a.progress).unwrap_or(0);
+                        self.apply_ani_progress(i, progress);
                     }
                 }
                 self.web_chapters.insert(url, Some(result));
@@ -1059,6 +1075,11 @@ impl App {
                     }
                 };
                 self.store.series[i].ani_id = Some(ani);
+                if self.store.series[i].chapters.is_empty() {
+                    // sin capítulos no se sabe dónde ibas: se piden y, al llegar, se pone al día con AniList
+                    self.jobs.send(Job::Chapters { url: item.url.clone() });
+                }
+                self.store.ani.entry(ani).or_default().progress = progress.max(self.store.ani.get(&ani).map(|a| a.progress).unwrap_or(0));
                 self.apply_ani_progress(i, progress);
                 self.dirty = true;
             }
