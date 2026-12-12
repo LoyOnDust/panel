@@ -79,6 +79,18 @@ Las fuentes viven en un repositorio aparte: **[panel-fuentes](https://github.com
 
 > Panel usa su propio formato: las extensiones de otros lectores (Tachiyomi, Mihon, etc.) no sirven acá.
 
+## 番外編 · Para aburridos: sumá tu sitio a Panel
+
+¿Tenés una tarde libre y un sitio que te gustaría leer en Panel? Armá una fuente: no hace falta programar, alcanza con saber tocar **Inspeccionar** en el navegador.
+
+1. **Creá tu repo.** Entrá a la **[plantilla de fuentes](https://github.com/LoyOnDust/panel-fuentes-plantilla)** y tocá **Use this template**. En un minuto tenés tu propio repositorio, con una fuente de ejemplo que funciona y otra en blanco para completar.
+2. **Escribí la fuente.** Copiás la de ejemplo y le cambiás las direcciones y los selectores del sitio. Si usás VS Code, te va sugiriendo cada campo con su explicación.
+3. **Probala.** En Panel: *F3 › Fuentes › PROBAR UNA FUENTE…*. Te muestra paso a paso qué encuentra (catálogo, búsqueda, capítulos, páginas) y, si algo falla, qué campo revisar.
+4. **Subila.** GitHub la revisa solo, le pone la versión y arma la lista. Si algo está mal, te dice qué y dónde.
+5. **Compartila.** Pasá la dirección de tu repo: cualquiera la pega en *F3 › Fuentes* (o *Ajustes › Otro repositorio* en el teléfono) y la instala con un clic.
+
+El paso a paso completo, con todos los campos explicados, está en el **[tutorial de la plantilla](https://github.com/LoyOnDust/panel-fuentes-plantilla#readme)**. Si tu fuente anda bien y es de un sitio que tiene permiso para lo que publica, mandá un *pull request* a [panel-fuentes](https://github.com/LoyOnDust/panel-fuentes) y la sumamos para todos. 🙌
+
 ## 第5話 · Compilar vos mismo
 
 Necesitás [Rust](https://rustup.rs).
