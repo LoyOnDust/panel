@@ -110,7 +110,9 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 zoom_at(rd, r, c, z);
                 double_at = Some(c);
             }
-            Tap::Single if rd.zoom <= 1.05 => {
+            // un toque sobre la barra de abajo o sobre la lista de capítulos es de ellas, no de la hoja
+            // (antes cerraba la lista apenas se abría)
+            Tap::Single(c) if rd.zoom <= 1.05 && !super::reader::on_controls(rd, r, c) => {
                 rd.bars = !rd.bars;
                 rd.sheet = false;
             }
@@ -344,6 +346,11 @@ pub(super) fn reader_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, 
         return Some((f * (n.max(1) - 1) as f32).round() as usize);
     }
     None
+}
+
+/// ¿El toque cayó sobre la barra de abajo o sobre una hoja abierta (capítulos, opciones)?
+pub(super) fn on_controls(rd: &crate::app::Reader, r: Rect, c: Pos2) -> bool {
+    (rd.bars && c.y > r.bottom() - 80.0) || (rd.sheet && c.y > r.top() + r.height() * 0.46 - 10.0) || rd.dir_sheet
 }
 
 /// Pasa de vertical a páginas o al revés, quedando en la misma hoja.

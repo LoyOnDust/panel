@@ -86,7 +86,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
                 }
                 double = true;
             }
-            Tap::Single if rd.zoom <= 1.05 && rd.flip.is_none() => {
+            Tap::Single(c) if rd.zoom <= 1.05 && rd.flip.is_none() && !super::reader::on_controls(rd, r, c) => {
                 rd.bars = !rd.bars;
                 rd.sheet = false;
             }

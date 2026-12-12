@@ -472,7 +472,8 @@ pub struct Taps {
 
 pub enum Tap {
     None,
-    Single,
+    /// Un toque (dónde fue).
+    Single(Pos2),
     Double(Pos2),
 }
 
@@ -488,6 +489,10 @@ impl Taps {
         if multi {
             // un pellizco: nada de lo que pase hasta soltar todo cuenta como toque
             self.pinch = true;
+            self.pending = false;
+        }
+        if pressed && !mine {
+            // apretaste un botón (capítulos, ajustes…): el toque simple que esperaba ya no vale
             self.pending = false;
         }
         if pressed && mine && !self.pinch {
@@ -525,7 +530,7 @@ impl Taps {
         // un dedo que ya bajó para el segundo toque frena el simple
         if self.pending && self.down_pos.is_none() && t - self.last_t >= TAP_GAP {
             self.pending = false;
-            out = Tap::Single;
+            out = Tap::Single(self.last_pos);
         }
         if self.pending {
             ui.ctx().request_repaint();
