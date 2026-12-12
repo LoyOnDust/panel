@@ -400,11 +400,12 @@ pub struct Trend {
 
 /// Populares: lo más leído de tu fuente principal (se puede leer directo); si no hay o no responde, AniList.
 pub fn popular() -> Result<(Vec<Trend>, String), String> {
-    if let Some(spec) = crate::sources::main() {
-        if let Ok(v) = crate::sources::browse_with(&spec, &WcQuery::default(), 0) {
-            if !v.is_empty() {
-                return Ok((v.into_iter().map(|i| Trend { title: i.title, cover: i.cover, score: 0, url: i.url }).collect(), tf!("{} · los más leídos", "{} · most read", spec.name)));
-            }
+    // lo más leído de todas tus fuentes, mezclado
+    let specs = crate::sources::installed();
+    if !specs.is_empty() {
+        if let Ok(v) = crate::sources::from_all(|s| Some(crate::sources::browse_with(s, &WcQuery::default(), 0))) {
+            let from = if specs.len() == 1 { tf!("{} · los más leídos", "{} · most read", specs[0].name) } else { i18n::tr("tus fuentes · los más leídos").to_string() };
+            return Ok((v.into_iter().map(|i| Trend { title: i.title, cover: i.cover, score: 0, url: i.url }).collect(), from));
         }
     }
     ani_trending().map(|v| (v, i18n::tr("AniList · esta semana").to_string()))

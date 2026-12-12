@@ -43,6 +43,23 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("CERRAR", "CLOSE"),
+    ("Formato", "Format"),
+    ("Catálogo", "Catalog"),
+    ("Búsqueda", "Search"),
+    ("Ficha", "Details"),
+    ("Capítulos", "Chapters"),
+    ("Páginas", "Pages"),
+    ("PROBAR UNA FUENTE…", "TEST A SOURCE…"),
+    ("La fuente que estás armando (.json)", "The source you're making (.json)"),
+    ("probando… (cada sitio pide una pausa entre pedidos)", "testing… (each site asks for a pause between requests)"),
+    ("PROBAR DE NUEVO", "TEST AGAIN"),
+    ("INSTALAR ESTA FUENTE", "INSTALL THIS SOURCE"),
+    ("no encontré sinopsis ni géneros (es opcional): revisá details", "no synopsis or genres found (optional): check details"),
+    ("Español e inglés · mangas de autores de la comunidad (de Shueisha)", "Spanish and English · community creators' manga (by Shueisha)"),
+    ("⤓ ACTUALIZAR", "⤓ UPDATE"),
+    ("tus fuentes · los más leídos", "your sources · most read"),
+    ("lo más leído de tus fuentes", "most read across your sources"),
     ("Bajá el .apk y abrilo: se instala encima y no perdés nada.", "Download the .apk and open it: it installs on top and you don't lose anything."),
     ("⤓ DESCARGAR", "⤓ DOWNLOAD"),
     ("de prueba", "test build"),

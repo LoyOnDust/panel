@@ -404,7 +404,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let mut close = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("guide").auto_shrink([false, false]).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::new(w, if app.store.anilist_token.is_empty() { 1520.0 } else { 1290.0 }), egui::Sense::hover());
+            let (area, _) = ui.allocate_exact_size(Vec2::new(w, if app.store.anilist_token.is_empty() { 1520.0 + 66.0 * (sources::SUGGESTED.len() as f32 - 2.0) } else { 1290.0 + 66.0 * (sources::SUGGESTED.len() as f32 - 2.0) }), egui::Sense::hover());
             let p = ui.painter().clone();
             let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 40.0), Vec2::new(w * 0.86, 58.0));
             skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
@@ -431,7 +431,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             y += 96.0;
 
             // 1. fuente
-            let c1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 272.0));
+            let c1 = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 140.0 + 66.0 * sources::SUGGESTED.len() as f32));
             card(&p, c1, Some("1"), i18n::tr("INSTALÁ UNA FUENTE"));
             let (h, _) = paragraph(&p, Pos2::new(x0 + 16.0, y + 56.0), i18n::tr("Panel no trae sitios adentro: vos elegís de dónde leer. Con un toque:"), 13.0, cw - 32.0, 60.0);
             let mut by = y + 64.0 + h;

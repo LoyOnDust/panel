@@ -22,7 +22,8 @@ pub enum Job {
     /// Trae tu lista de AniList (lo que estás leyendo) y la busca en tu fuente principal.
     AniImport { token: String, have: Vec<i64> },
     /// Las filas extra del inicio (RECIÉN SALIDOS, NUEVOS…).
-    Row { token: u64, sort: String },
+    /// Una fila del inicio por nombre ("RECIÉN SALIDOS"): se pide a cada fuente que la tenga y se mezcla.
+    Row { token: u64, name: String },
     /// Recorre tus carpetas del teléfono.
     LocalScan { dirs: Vec<String> },
     /// Cambia estado, progreso o nota en AniList (si hace falta, primero averigua qué manga es).
@@ -132,7 +133,7 @@ fn run(job: Job) -> Done {
         Job::RepoFetch { loc } => Done::Repo { result: sources::fetch_repo(&loc), loc },
         Job::Install { loc, entry } => Done::Installed(sources::install(&loc, &entry)),
         Job::AniToken { token } => Done::AniLogin(net::ani_viewer(&token).map(|(_, name)| (token, name)).map_err(|_| i18n::tr("ese código no anduvo: copialo entero y probá de nuevo").to_string())),
-        Job::Row { token, sort } => Done::Row { token, result: sources::browse(&Query { sort, ..Default::default() }, 0) },
+        Job::Row { token, name } => Done::Row { token, result: sources::row_mixed(&name) },
         Job::AniImport { .. } => unreachable!("se maneja aparte"),
         Job::AniSet { token, url, title, ani, status, progress, score } => {
             let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());
@@ -145,22 +146,7 @@ fn run(job: Job) -> Done {
             }
         }
         Job::AniGenres { ids } => Done::AniGenres(ids.chunks(50).filter_map(|c| net::ani_genres(c).ok()).flatten().collect()),
-        Job::ParaVos { token, genres } => {
-            // los géneros de AniList se buscan por nombre o por valor entre los de la fuente
-            let spec = sources::main();
-            let mut known = spec.as_ref().map(|s| sources::group_options(s, "tags")).unwrap_or_default();
-            if known.is_empty() {
-                // los géneros de algunas fuentes se piden al sitio la primera vez que se busca
-                let _ = sources::browse(&Query::default(), 0);
-                known = spec.as_ref().map(|s| sources::group_options(s, "tags")).unwrap_or_default();
-            }
-            let include: Vec<String> = genres.iter().filter_map(|t| known.iter().find(|(n, v)| n.eq_ignore_ascii_case(t) || v.eq_ignore_ascii_case(t) || (t == "Sci-Fi" && n.eq_ignore_ascii_case("sci-fi"))).map(|(_, v)| v.clone())).collect();
-            if include.is_empty() {
-                Done::Row { token, result: Err(i18n::tr("todavía no hay géneros para elegir").into()) }
-            } else {
-                Done::Row { token, result: sources::browse(&Query { include, ..Default::default() }, 0) }
-            }
-        }
+        Job::ParaVos { token, genres } => Done::Row { token, result: sources::para_vos(&genres) },
         Job::AniSave { token, title, ani, url, progress } => {
             // primero averigua qué manga es en AniList (por el enlace de la fuente o por el título)
             let id = ani.or_else(|| sources::anilist_id(&url).ok().flatten()).or_else(|| net::ani_search(&title).ok().flatten());

@@ -283,7 +283,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
 
 fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
-    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("POPULARES"), &tf!("lo más leído en {}", "most read on {}", crate::sources::main_name()), true, r.right() - 18.0);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("POPULARES"), &if crate::sources::installed().len() > 1 { i18n::tr("lo más leído de tus fuentes").to_string() } else { tf!("lo más leído en {}", "most read on {}", crate::sources::main_name()) }, true, r.right() - 18.0);
     let items: Vec<(Item, Option<String>)> = match &app.popular {
         Some(Ok((v, _))) => v
             .iter()

@@ -45,6 +45,14 @@ pub struct Cover {
     pub color: Color32,
 }
 
+/// La prueba de una fuente que estás armando (F3 › Fuentes › PROBAR UNA FUENTE).
+pub struct SrcTest {
+    pub path: std::path::PathBuf,
+    pub spec: Option<sources::Spec>,
+    pub steps: std::sync::Arc<std::sync::Mutex<Vec<sources::TestStep>>>,
+    pub done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
 /// El actualizador: lo que se sabe de la última versión y si se está bajando.
 #[derive(Default)]
 pub struct Upd {
@@ -59,6 +67,9 @@ pub struct Upd {
 pub struct App {
     pub upd: std::sync::Arc<std::sync::Mutex<Upd>>,
     pub upd_progress: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Se cerró el aviso de versión nueva (vuelve a aparecer la próxima vez que abrís Panel).
+    pub upd_hidden: bool,
+    pub src_test: Option<SrcTest>,
     pub music: music::Music,
     pub offline: offline::Offline,
     pub win_w: f32,
@@ -179,6 +190,8 @@ impl App {
         let mut app = App {
             upd,
             upd_progress: Default::default(),
+            upd_hidden: false,
+            src_test: None,
             offline: {
                 // la caché de portadas del disco nunca pasa de 400 MB
                 std::thread::spawn(|| net::trim_dir(&net::cache_dir(), 400 * 1024 * 1024));
@@ -474,9 +487,9 @@ impl App {
 
     /// Pide a WeebCentral: lo recién actualizado, lo nuevo, y recomendaciones con tus 2 géneros más leídos.
     pub fn ask_wc_rows(&mut self) {
-        let Some(spec) = sources::main() else { return };
-        for r in &spec.rows {
-            self.loader.send(Job::WcRow { name: r.name.clone(), query: net::WcQuery { src: spec.id.clone(), sort: r.sort.clone(), ..Default::default() } });
+        // las filas de todas tus fuentes, juntas por nombre y mezcladas adentro
+        for name in sources::all_rows() {
+            self.loader.send(Job::MixRow { name, genres: vec![] });
         }
         self.ask_para_vos();
     }
@@ -495,13 +508,9 @@ impl App {
         top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         // los nombres de AniList y de WeebCentral casi coinciden
         let tags: Vec<String> = top.into_iter().take(2).map(|(g, _)| if g == "Sci-Fi" { "Sci-fi".to_string() } else { g }).collect();
-        // solo si la fuente principal tiene esos géneros
-        let Some(spec) = sources::main() else { return };
-        // los géneros de AniList se buscan por nombre o por valor en los de la fuente (una API usa códigos)
-        let known = sources::group_options(&spec, "tags");
-        let tags: Vec<String> = tags.into_iter().filter_map(|t| known.iter().find(|(n, v)| n.eq_ignore_ascii_case(&t) || v.eq_ignore_ascii_case(&t)).map(|(_, v)| v.clone())).collect();
+        // en cada fuente que tenga esos géneros, mezclado
         if !tags.is_empty() {
-            self.loader.send(Job::WcRow { name: "PARA VOS".into(), query: net::WcQuery { src: spec.id.clone(), include: tags, ..Default::default() } });
+            self.loader.send(Job::MixRow { name: "PARA VOS".into(), genres: tags });
         }
     }
 
@@ -568,6 +577,32 @@ impl App {
         self.dirty_at = None;
     }
 
+    /// Lee el archivo de la fuente y la prueba de fondo, paso a paso.
+    pub fn start_src_test(&mut self, path: std::path::PathBuf, ctx: &egui::Context) {
+        use sources::TestStep;
+        let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::<TestStep>::new()));
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let spec = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<sources::Spec>(&t).map_err(|e| tf!("el JSON no se entiende: {e}", "the JSON doesn't parse: {e}")));
+        match &spec {
+            Err(e) => {
+                steps.lock().unwrap_or_else(|e| e.into_inner()).push(TestStep { ok: false, title: i18n::tr("Formato").into(), detail: e.clone() });
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(s) => {
+                let (s, st, dn, c) = (s.clone(), steps.clone(), done.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    sources::test_source(&s, &|step| {
+                        st.lock().unwrap_or_else(|e| e.into_inner()).push(step);
+                        c.request_repaint();
+                    });
+                    dn.store(true, std::sync::atomic::Ordering::Relaxed);
+                    c.request_repaint();
+                });
+            }
+        }
+        self.src_test = Some(SrcTest { path, spec: spec.ok(), steps, done });
+    }
+
     /// La versión nueva, si hay una más nueva que esta.
     pub fn update_available(&self) -> Option<update::Release> {
         let u = self.upd.lock().unwrap_or_else(|e| e.into_inner());
@@ -595,6 +630,36 @@ impl App {
                 Err(e) => u.error = Some(e),
             }
         });
+    }
+
+    /// Aviso arriba cuando salió una versión nueva, con el botón para actualizar ahí mismo.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        if self.upd_hidden || matches!(self.screen, Screen::Reader) {
+            return;
+        }
+        let Some(r) = self.update_available() else { return };
+        let busy = self.upd.lock().map(|u| u.busy).unwrap_or(false);
+        let full = ui.max_rect();
+        let bar = egui::Rect::from_center_size(egui::pos2(full.center().x, full.top() + 44.0), egui::vec2(560.0_f32.min(full.width() - 40.0), 50.0));
+        let p = ui.painter().clone();
+        theme::skew_box(&p, bar.translate(egui::vec2(5.0, 5.0)), 10.0, theme::INK, egui::Stroke::NONE);
+        theme::skew_box(&p, bar, 10.0, theme::ORANGE, egui::Stroke::new(3.0, theme::INK));
+        p.text(egui::pos2(bar.left() + 24.0, bar.center().y), egui::Align2::LEFT_CENTER, tf!("SALIÓ PANEL {}", "PANEL {} IS OUT", r.tag), theme::dela(16.0), theme::INK);
+        let lab = if busy {
+            let k = self.upd_progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0;
+            tf!("BAJANDO · {:.0}%", "DOWNLOADING · {:.0}%", k)
+        } else {
+            i18n::tr("⤓ ACTUALIZAR").to_string()
+        };
+        let b = egui::Rect::from_min_size(egui::pos2(bar.right() - 250.0, bar.top() + 8.0), egui::vec2(190.0, 34.0));
+        if theme::skew_button(ui, b, &lab, theme::INK, theme::WHITE, theme::body(14.0), egui::Id::new("upd_banner_go")).clicked() && !busy {
+            self.start_update();
+        }
+        let x = egui::Rect::from_center_size(egui::pos2(bar.right() - 30.0, bar.center().y), egui::vec2(34.0, 34.0));
+        p.text(x.center(), egui::Align2::CENTER_CENTER, "✕", theme::dela(16.0), theme::INK);
+        if !busy && ui.interact(x, egui::Id::new("upd_banner_x"), egui::Sense::click()).clicked() {
+            self.upd_hidden = true;
+        }
     }
 
     fn poll_update(&mut self, ctx: &egui::Context) {
@@ -1149,6 +1214,7 @@ impl eframe::App for App {
                     self.toast = None;
                 }
             }
+            self.update_banner(ui);
             self.resize_corner(ctx, ui);
         });
         ctx.request_repaint();

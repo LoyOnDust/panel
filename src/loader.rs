@@ -33,6 +33,8 @@ pub enum Job {
     Trending,
     /// Fila extra de la biblioteca sacada de WeebCentral.
     WcRow { name: String, query: net::WcQuery },
+    /// Una fila del inicio de todas tus fuentes mezcladas (o "PARA VOS" con tus géneros).
+    MixRow { name: String, genres: Vec<String> },
     Details { key: String, ani: Option<i64>, url: Option<String>, title: String },
     AniGenres { ids: Vec<i64> },
     /// Une una serie de WeebCentral con AniList por el enlace de su página.
@@ -187,6 +189,10 @@ fn run(job: Job) -> Done {
         Job::AniGenres { ids } => Done::AniGenres(net::ani_genres(&ids)),
         Job::Details { key, ani, url, title } => Done::Details { result: net::details_for(ani, url.as_deref(), &title), key },
         Job::WcRow { name, query } => Done::WcRow { name, result: net::wc_browse(&query, 0) },
+        Job::MixRow { name, genres } => {
+            let result = if genres.is_empty() { crate::sources::row_mixed(&name) } else { crate::sources::para_vos(&genres) };
+            Done::WcRow { name, result }
+        }
         Job::Trending => Done::Trending(net::popular()),
         Job::WcAniId { url } => Done::AniFind { id: net::wc_anilist_id(&url).ok().flatten(), key: url },
         Job::ImportAniList { .. } | Job::ImportSaved { .. } => Done::Msg(Err(i18n::tr("importación").into())),

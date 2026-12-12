@@ -191,6 +191,8 @@ pub struct App {
     /// La última versión publicada (la trae un hilo al abrir) y si ya se avisó.
     pub upd: std::sync::Arc<std::sync::Mutex<Option<crate::update::Release>>>,
     pub upd_told: bool,
+    /// Se tocó la ✕ del aviso de versión nueva (vuelve a aparecer la próxima vez que abrís Panel).
+    pub upd_hidden: bool,
     pub hero: usize,
     pub hero_drag: f32,
     pub dirty: bool,
@@ -269,6 +271,7 @@ impl App {
                 u
             },
             upd_told: false,
+            upd_hidden: false,
             hero: 0,
             hero_drag: 0.0,
             dirty: false,
@@ -418,7 +421,7 @@ impl App {
         }
         self.home_rows.retain(|r| r.name != "PARA VOS");
         let token = self.next_token();
-        let cached = self.home_cache.row(&sources::main_name(), "PARA VOS");
+        let cached = self.home_cache.row(&sources::installed_key(), "PARA VOS");
         self.home_rows.insert(0, HomeRow { name: "PARA VOS".into(), token, items: cached });
         self.jobs.send(Job::ParaVos { token, genres });
     }
@@ -561,17 +564,18 @@ impl App {
 
     /// Pide de nuevo populares y los capítulos de tu biblioteca (cada 3 horas como mucho por serie).
     pub fn refresh_all(&mut self) {
-        if let Some(main) = sources::main() {
+        if sources::main().is_some() {
             // lo de la última vez se ve ya; lo nuevo lo reemplaza cuando llega
-            let src = sources::main_name();
+            let src = sources::installed_key();
             self.popular = self.home_cache.popular(&src);
             self.jobs.send(Job::Popular);
             self.home_rows.clear();
-            for row in main.rows.iter() {
+            // las filas de todas tus fuentes, juntas por nombre (las mismas de siempre, mezcladas adentro)
+            for name in sources::all_rows() {
                 let token = self.next_token();
-                let cached = self.home_cache.row(&src, &row.name);
-                self.home_rows.push(HomeRow { name: row.name.clone(), token, items: cached });
-                self.jobs.send(Job::Row { token, sort: row.sort.clone() });
+                let cached = self.home_cache.row(&src, &name);
+                self.home_rows.push(HomeRow { name: name.clone(), token, items: cached });
+                self.jobs.send(Job::Row { token, name });
             }
             self.ask_para_vos();
         }
@@ -887,7 +891,7 @@ impl App {
             Done::Popular(r) => {
                 match &r {
                     Ok((list, from)) => {
-                        let src = sources::main_name();
+                        let src = sources::installed_key();
                         if self.home_cache.src != src {
                             self.home_cache = HomeCache { src, ..Default::default() };
                         }
@@ -1042,7 +1046,7 @@ impl App {
                 if let Some(r) = self.home_rows.iter_mut().find(|r| r.token == token) {
                     match &result {
                         Ok(list) => {
-                            let src = sources::main_name();
+                            let src = sources::installed_key();
                             if self.home_cache.src != src {
                                 self.home_cache = HomeCache { src, ..Default::default() };
                             }
@@ -1120,7 +1124,7 @@ impl eframe::App for App {
         if !self.upd_told {
             if let Some(r) = self.update_available() {
                 self.upd_told = true;
-                self.toast = Some((tf!("Salió Panel {} · actualizalo en Ajustes", "Panel {} is out · update it in Settings", r.tag), t));
+                let _ = (r, t);
             }
         }
         self.trim_textures(t);

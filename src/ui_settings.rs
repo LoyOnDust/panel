@@ -724,6 +724,8 @@ impl App {
         let mut install: Option<(String, sources::RepoEntry)> = None;
         let mut add_repo = false;
         let mut sug_pick: Option<String> = None;
+        let mut test_pick: Option<std::path::PathBuf> = None;
+        let (mut test_install, mut test_close) = (false, false);
         let mut set_opt: Option<(String, String, usize)> = None;
         // pedir los repositorios que todavía no se leyeron
         for loc in self.store.src_repos.clone() {
@@ -905,11 +907,71 @@ impl App {
                     let _ = std::fs::create_dir_all(sources::dir());
                     crate::net::open_browser(&sources::dir().display().to_string());
                 }
+                // para quien arma fuentes: probar un .json de la compu antes de publicarlo
+                let b3 = Rect::from_min_size(r.min + Vec2::new(328.0, 4.0), Vec2::new(200.0, 32.0));
+                if skew_button(ui, b3, i18n::tr("PROBAR UNA FUENTE…"), INK, WHITE, body(12.0), Id::new("src_test")).clicked() {
+                    if let Some(f) = rfd::FileDialog::new().set_title(i18n::tr("La fuente que estás armando (.json)")).add_filter("JSON", &["json"]).pick_file() {
+                        test_pick = Some(f);
+                    }
+                }
+                if let Some(t) = &self.src_test {
+                    ui.add_space(8.0);
+                    let r = line(ui, 28.0);
+                    let name = t.spec.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| t.path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+                    p.text(r.left_center(), Align2::LEFT_CENTER, tf!("PRUEBA · {name}", "TEST · {name}"), dela(15.0), INK);
+                    let steps = t.steps.lock().map(|v| v.clone()).unwrap_or_default();
+                    let done = t.done.load(std::sync::atomic::Ordering::Relaxed);
+                    for s in &steps {
+                        let g = p.layout(s.detail.clone(), body(12.0), INK, w - 150.0);
+                        let r = line(ui, g.size().y.max(18.0) + 12.0);
+                        p.rect_filled(Rect::from_min_size(r.min, Vec2::new(6.0, r.height() - 4.0)), 0.0, if s.ok { Color32::from_rgb(0x2e, 0xa0, 0x4f) } else { ORANGE });
+                        p.text(r.min + Vec2::new(16.0, 2.0), Align2::LEFT_TOP, format!("{} {}", if s.ok { "✓" } else { "✗" }, s.title), dela(13.0), INK);
+                        p.galley(r.min + Vec2::new(140.0, 3.0), g, INK);
+                    }
+                    if !done {
+                        let r = line(ui, 24.0);
+                        p.text(r.left_center() + Vec2::new(16.0, 0.0), Align2::LEFT_CENTER, i18n::tr("probando… (cada sitio pide una pausa entre pedidos)"), body(12.0), alpha(INK, 0.7));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                    } else {
+                        let r = line(ui, 42.0);
+                        let again = Rect::from_min_size(r.min + Vec2::new(0.0, 6.0), Vec2::new(170.0, 32.0));
+                        if skew_button(ui, again, i18n::tr("PROBAR DE NUEVO"), WHITE, INK, body(12.0), Id::new("src_test_again")).clicked() {
+                            test_pick = Some(t.path.clone());
+                        }
+                        if t.spec.is_some() {
+                            let inst = Rect::from_min_size(r.min + Vec2::new(184.0, 6.0), Vec2::new(190.0, 32.0));
+                            if skew_button(ui, inst, i18n::tr("INSTALAR ESTA FUENTE"), ORANGE, INK, body(12.0), Id::new("src_test_inst")).clicked() {
+                                test_install = true;
+                            }
+                        }
+                        let close = Rect::from_min_size(r.min + Vec2::new(388.0, 6.0), Vec2::new(110.0, 32.0));
+                        if skew_button(ui, close, i18n::tr("CERRAR"), WHITE, INK, body(12.0), Id::new("src_test_close")).clicked() {
+                            test_close = true;
+                        }
+                    }
+                }
                 ui.add_space(10.0);
             });
         });
         if let Some(id) = sug_pick {
             self.install_suggested(&id);
+        }
+        if let Some(f) = test_pick {
+            self.start_src_test(f, ui.ctx());
+        }
+        if test_close {
+            self.src_test = None;
+        }
+        if test_install {
+            if let Some(spec) = self.src_test.as_ref().and_then(|t| t.spec.clone()) {
+                match sources::install_file(&spec) {
+                    Ok(()) => {
+                        self.toast(tf!("{} instalada ✓", "{} installed ✓", spec.name));
+                        self.sources_changed();
+                    }
+                    Err(e) => self.toast(tf!("No se pudo instalar: {e}", "Couldn't install: {e}")),
+                }
+            }
         }
         if let Some((src, opt, k)) = set_opt {
             self.store.src_opts.entry(src.clone()).or_default().insert(opt, k);

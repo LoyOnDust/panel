@@ -47,7 +47,7 @@ No trae sitios adentro: **vos elegís de dónde leer** instalando *fuentes* con 
 | 🏠 **Inicio** | Lo que venís leyendo en grande, los capítulos que te faltan, lo popular, lo recién salido y una fila **Para vos** armada con tus géneros favoritos. |
 | 📚 **Tu biblioteca** | Ordenada por estado: leyendo, releyendo, planeado, en pausa, completado y abandonado. Con buscador. |
 | 🔎 **Explorar** | Cada fuente con sus filtros: tipo, estado y géneros para incluir o sacar. |
-| 🔌 **Fuentes instalables** | MangaDex (con español latino, de España, inglés…) y WeebCentral con un toque. ¿Querés otra? Pegá un repositorio y listo. |
+| 🔌 **Fuentes instalables** | MangaDex (con español latino, de España, inglés…), WeebCentral y MANGA Plus Creators con un toque. ¿Querés otra? Pegá un repositorio, o armá la tuya con la plantilla. |
 | 📖 **Lector** | Vertical o por páginas, como manga o como cómic. Al pasar de hoja, elegís cómo: la hoja se da vuelta como un tomo de papel, se desliza o cambia de una. Pellizcás o tocás dos veces para el zoom. |
 | 🗂️ **AniList** | Trae tu lista, y desde la ficha cambiás el estado, la nota y el progreso. Cada capítulo que terminás se anota solo. |
 | 📴 **Sin internet** | Baja solo los capítulos que te faltan de lo que estás leyendo, y vos decidís cuánto espacio usa (en el teléfono, también si baja solo con Wi-Fi). |
@@ -75,7 +75,7 @@ Las fuentes viven en un repositorio aparte: **[panel-fuentes](https://github.com
 **¿Querés sumar un sitio nuevo?**
 
 - **Si alguien ya armó un repositorio de fuentes para Panel:** copiá su dirección de GitHub y pegala en *Ajustes (F3) › Fuentes › Repositorios* (en el teléfono: *Ajustes › Otro repositorio*). Te va a mostrar las fuentes que trae, y las instalás con un clic.
-- **Si querés armar la tuya:** copiá `mangadex.json` (si el sitio tiene API) o `weebcentral.json` (si es una página web común), cambiá las direcciones y las reglas, y probala. En el [README de panel-fuentes](https://github.com/LoyOnDust/panel-fuentes#2-armar-tu-propio-repositorio-paso-a-paso) está todo paso a paso: cómo armar tu repositorio, cómo escribir una fuente y cómo compartirla. Si anda bien, mandá un *pull request* y la sumamos para todos.
+- **Si querés armar la tuya:** usá la **[plantilla de fuentes](https://github.com/LoyOnDust/panel-fuentes-plantilla)**: tocás *Use this template* y en un minuto tenés tu repositorio. Copiás la fuente modelo, la completás y la probás en Panel con *F3 › Fuentes › PROBAR UNA FUENTE…*, que te muestra paso a paso qué encuentra y qué no. Al subirla, GitHub la revisa, le pone la versión y arma el `index.json` solo. El tutorial completo está en el README de la plantilla.
 
 > Panel usa su propio formato: las extensiones de otros lectores (Tachiyomi, Mihon, etc.) no sirven acá.
 

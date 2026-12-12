@@ -42,6 +42,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
                 _ => settings::settings(app, ui, body, t),
             }
             nav_bar(app, ui, Rect::from_min_max(Pos2::new(full.left(), full.bottom() - NAV_H), full.max));
+            update_banner(app, ui, full, t);
         }
     }
     // avisos
@@ -334,5 +335,28 @@ impl Taps {
     pub fn cancel(&mut self) {
         self.pending = false;
         self.down_pos = None;
+    }
+}
+
+/// Aviso arriba cuando salió una versión nueva: tocarlo baja el .apk; la ✕ lo esconde hasta la próxima vez.
+fn update_banner(app: &mut App, ui: &mut egui::Ui, full: Rect, t: f64) {
+    use crate::i18n::tf;
+    if app.upd_hidden {
+        return;
+    }
+    let Some(r) = app.update_available() else { return };
+    let bar = Rect::from_min_size(Pos2::new(full.left() + 10.0, full.top() + 40.0), Vec2::new(full.width() - 20.0, 46.0));
+    let p = ui.painter();
+    skew_box(p, bar.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
+    skew_box(p, bar, 8.0, ORANGE, Stroke::new(3.0, INK));
+    p.text(Pos2::new(bar.left() + 20.0, bar.center().y), Align2::LEFT_CENTER, tf!("⤓ SALIÓ PANEL {} · TOCÁ PARA BAJARLO", "⤓ PANEL {} IS OUT · TAP TO GET IT", r.tag), dela(12.0), INK);
+    let close = Rect::from_center_size(Pos2::new(bar.right() - 24.0, bar.center().y), Vec2::splat(36.0));
+    p.text(close.center(), Align2::CENTER_CENTER, "✕", dela(14.0), INK);
+    if ui.interact(close, Id::new("upd_close"), egui::Sense::click()).clicked() {
+        app.upd_hidden = true;
+    } else if ui.interact(Rect::from_min_max(bar.min, Pos2::new(close.left(), bar.bottom())), Id::new("upd_go"), egui::Sense::click()).clicked() {
+        if let Err(e) = crate::platform::open_url(&r.apk) {
+            app.toast = Some((tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t));
+        }
     }
 }
