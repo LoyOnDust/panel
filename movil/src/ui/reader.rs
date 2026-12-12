@@ -22,7 +22,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         None => {
             let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
             p.text(r.center(), Align2::CENTER_CENTER, tf!("trayendo las páginas{dots}", "getting the pages{dots}"), body(15.0), WHITE);
-            p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · EP.{num}", s.title), body(12.0), alpha(WHITE, 0.6));
+            p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · {} {num}", s.title, i18n::tr("CAP")), body(12.0), alpha(WHITE, 0.6));
             ui.ctx().request_repaint();
             top_bar(app, ui, r, &s.title, &num, true, 0);
             return;
@@ -287,7 +287,7 @@ pub(super) fn top_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, title: &str, nu
     let tr = Rect::from_min_max(Pos2::new(bb.right() + 14.0, bb.top()), Pos2::new(r.right() - if paged { 178.0 } else { 124.0 }, bb.bottom()));
     let g = p.layout_no_wrap(title.to_string(), body(14.0), WHITE);
     p.with_clip_rect(tr).galley(Pos2::new(tr.left(), tr.top() + 2.0), g, WHITE);
-    p.text(Pos2::new(tr.left(), tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("EP.{num}"), dela(13.0), ORANGE);
+    p.text(Pos2::new(tr.left(), tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("{} {num}", i18n::tr("CAP")), dela(13.0), ORANGE);
     // vertical ⇄ páginas (la primera vez que se pasa a páginas, se pregunta para qué lado se lee)
     let mb = Rect::from_min_size(Pos2::new(r.right() - 110.0, bb.top()), Vec2::splat(42.0));
     if paged {
@@ -381,7 +381,7 @@ pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usiz
                 let on = k == ch;
                 skew_box(p, rr, 7.0, if on { ORANGE } else if k < done { Color32::from_gray(232) } else { WHITE }, Stroke::new(2.0, INK));
                 let c = &chapters[k];
-                p.text(Pos2::new(rr.left() + 16.0, rr.center().y), Align2::LEFT_CENTER, format!("EP.{}", store::chapter_number(c, k)), dela(14.0), INK);
+                p.text(Pos2::new(rr.left() + 16.0, rr.center().y), Align2::LEFT_CENTER, format!("{} {}", i18n::tr("CAP"), store::chapter_number(c, k)), dela(14.0), INK);
                 let mut name = c.name.clone();
                 if name.chars().count() > 28 {
                     name = name.chars().take(27).collect::<String>() + "…";
@@ -410,25 +410,53 @@ pub(super) fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch:
     stripes(&p, r);
     let finish_t = app.reader.as_ref().map(|r| r.finish_t).unwrap_or(t);
     let age = if finish_t > 0.0 { (t - finish_t) as f32 } else { 0.0 };
-    let pop = ease_out_back((age / 0.5).clamp(0.0, 1.0));
-    if age < 0.6 {
+    if age < 1.2 {
         ui.ctx().request_repaint();
     }
-    let x0 = r.left() + 22.0;
-    let mut y = r.top() + 30.0;
-    // FIN DEL EP.
+    // el combo entra estampado: el número cae grande, la tarjeta se sacude y salen líneas como un golpe
+    // crítico. En 3, 5, 10 (y cada 10) pega más fuerte.
+    let combo = app.store.combo.max(1);
+    let big = matches!(combo, 3 | 5) || combo % 10 == 0;
+    const HIT: f32 = 0.30;
+    let ak = (age / HIT).clamp(0.0, 1.0);
+    let since = age - HIT;
+    let shake = if (0.0..0.3).contains(&since) {
+        let amp = if big { 9.0 } else { 5.0 } * (1.0 - since / 0.3);
+        Vec2::new((age * 95.0).sin() * amp, (age * 71.0).cos() * amp * 0.6)
+    } else {
+        Vec2::ZERO
+    };
+    let x0 = r.left() + 22.0 + shake.x;
+    let mut y = r.top() + 30.0 + shake.y;
+    // FIN DEL CAP
     let band = Rect::from_min_size(Pos2::new(r.left() - 10.0, y), Vec2::new(r.width() * 0.78, 54.0));
     skew_box(&p, band.translate(Vec2::new(0.0, 6.0)), 14.0, ORANGE, Stroke::NONE);
     skew_box(&p, band, 14.0, INK, Stroke::NONE);
-    p.text(Pos2::new(x0 + 4.0, band.center().y), Align2::LEFT_CENTER, tf!("FIN DEL EP.{num}", "END OF EP.{num}"), dela(22.0), WHITE);
+    p.text(Pos2::new(x0 + 4.0, band.center().y), Align2::LEFT_CENTER, tf!("FIN DEL CAP {num}", "END OF CH {num}"), dela(22.0), WHITE);
     y = band.bottom() + 30.0;
     // ×N COMBO
-    let combo = app.store.combo.max(1);
-    let size = 76.0 * (0.6 + 0.4 * pop);
-    let cr = outlined(&p, Pos2::new(x0, y), Align2::LEFT_TOP, &format!("×{combo}"), sfx(size), ORANGE, INK, 3.0);
-    p.text(Pos2::new(cr.right() + 12.0, cr.center().y - 6.0), Align2::LEFT_CENTER, "COMBO", dela(22.0), INK);
+    let slam = 1.0 + 1.5 * (1.0 - ak) * (1.0 - ak);
+    let size = 76.0 * slam;
+    let num_pos = Pos2::new(x0, y + 38.0 * (1.0 - slam));
+    let cr = outlined(&p, num_pos, Align2::LEFT_TOP, &format!("×{combo}"), sfx(size), alpha(ORANGE, ak.sqrt()), alpha(INK, ak.sqrt()), 3.0);
+    if (0.0..0.55).contains(&since) {
+        let k = since / 0.55;
+        let n = if big { 22 } else { 14 };
+        let c = cr.center();
+        let (r0, r1) = (cr.height() * (0.45 + 0.6 * k), cr.height() * (0.75 + 0.9 * k));
+        for i in 0..n {
+            let a = i as f32 * std::f32::consts::TAU / n as f32 + 0.2;
+            let d = Vec2::new(a.cos(), a.sin());
+            p.line_segment([c + d * r0, c + d * r1], Stroke::new(if big { 5.0 } else { 4.0 } * (1.0 - k), ORANGE));
+        }
+    }
+    // lo de al lado se acomoda al tamaño final del número (no se corre mientras cae)
+    let fs = p.layout_no_wrap(format!("×{combo}"), sfx(76.0), INK).size();
+    let cr = Rect::from_min_size(Pos2::new(x0, y), fs);
+    let lk = ((since + 0.05) / 0.25).clamp(0.0, 1.0);
+    p.text(Pos2::new(cr.right() + 12.0, cr.center().y - 6.0), Align2::LEFT_CENTER, "COMBO", dela(22.0), alpha(INK, lk));
     let sub = if combo > 1 { i18n::tr("capítulos seguidos sin cortar") } else { i18n::tr("terminá otro en 20 minutos para sumar") };
-    p.text(Pos2::new(cr.right() + 12.0, cr.center().y + 18.0), Align2::LEFT_CENTER, sub, body(11.0), INK);
+    p.text(Pos2::new(cr.right() + 12.0, cr.center().y + 18.0), Align2::LEFT_CENTER, sub, body(11.0), alpha(INK, lk));
     y = cr.bottom() + 26.0;
     // hoy
     let day = app.store.stats.get(&store::today()).cloned().unwrap_or_default();
@@ -448,7 +476,7 @@ pub(super) fn end_card(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch:
     let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(r.width() - 44.0, 58.0));
     if has_next {
         let next_num = store::chapter_number(&s.chapters[ch + 1], ch + 1);
-        if skew_button(ui, b, &tf!("SIGUIENTE · EP.{next_num} ▶", "NEXT · EP.{next_num} ▶"), ORANGE, INK, dela(17.0), Id::new("rd_next")).clicked() {
+        if skew_button(ui, b, &tf!("SIGUIENTE · CAP {next_num} ▶", "NEXT · CH {next_num} ▶"), ORANGE, INK, dela(17.0), Id::new("rd_next")).clicked() {
             app.open_reader(si, ch + 1);
             return;
         }

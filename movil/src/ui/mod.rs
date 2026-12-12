@@ -16,6 +16,8 @@ pub const NAV_H: f32 = 74.0;
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
     let screen = ui.max_rect();
+    app.now = t;
+    app.tapped_cover = None;
     // con los botones de Android abajo (◁ ○ □), la app termina arriba de ellos; con gestos la
     // rayita de abajo es finita y la app llega hasta el borde
     let inset = crate::platform::bottom_inset_px() / ui.ctx().pixels_per_point();
@@ -30,7 +32,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
     stripes(&p, full);
     match app.screen() {
         Screen::Reader => reader::reader(app, ui, full, t),
-        Screen::Ficha(url) => ficha::ficha(app, ui, full, &url, t),
+        Screen::Ficha(url) => {
+            ficha::ficha(app, ui, full, &url, t);
+            ficha_entry(app, ui, full, &url, t);
+        }
         Screen::Guide => settings::guide(app, ui, full, t),
         Screen::Folders => folders::folders(app, ui, full, t),
         tab => {
@@ -41,6 +46,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
                 Screen::Search => explore::explore(app, ui, body, t),
                 _ => settings::settings(app, ui, body, t),
             }
+            tab_sweep(app, ui, body, t);
             nav_bar(app, ui, Rect::from_min_max(Pos2::new(full.left(), full.bottom() - NAV_H), full.max));
             update_banner(app, ui, full, t);
         }
@@ -205,6 +211,58 @@ pub fn cover(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, title: Option
     resp
 }
 
+/// Cambio de pestaña: una franja naranja en diagonal barre la pantalla y la pestaña nueva queda
+/// descubierta detrás. Solo dibuja encima (no frena nada ni toma toques).
+fn tab_sweep(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+    let Some(t0) = app.tab_anim else { return };
+    let k = (((t - t0) / 0.42) as f32).clamp(0.0, 1.0);
+    if k >= 1.0 {
+        app.tab_anim = None;
+        return;
+    }
+    ui.ctx().request_repaint();
+    // suave al arrancar y al frenar
+    let e = k * k * (3.0 - 2.0 * k);
+    let p = ui.painter_at(r);
+    let slant = r.height() * 0.32;
+    let bw = r.width() * 0.5;
+    let x = r.left() - bw - slant + (r.width() + bw + slant * 2.0) * e;
+    // lo que todavía no pasó la franja queda tapado con el fondo (así la nueva aparece detrás)
+    let cover = vec![Pos2::new(x + bw + slant, r.top()), Pos2::new(r.right() + slant, r.top()), Pos2::new(r.right() + slant, r.bottom()), Pos2::new(x + bw, r.bottom())];
+    p.add(Shape::convex_polygon(cover, BG, Stroke::NONE));
+    let band = vec![Pos2::new(x + slant, r.top()), Pos2::new(x + bw + slant, r.top()), Pos2::new(x + bw, r.bottom()), Pos2::new(x, r.bottom())];
+    p.add(Shape::convex_polygon(band.clone(), ORANGE, Stroke::NONE));
+    p.line_segment([band[0], band[3]], Stroke::new(5.0, INK));
+    p.line_segment([band[1], band[2]], Stroke::new(5.0, INK));
+}
+
+/// Entrada a la ficha: la portada que tocaste vuela y crece hasta su lugar, y la ficha aparece detrás.
+fn ficha_entry(app: &mut App, ui: &mut egui::Ui, full: Rect, url: &str, t: f64) {
+    let Some((from, t0)) = app.ficha_from else { return };
+    let k = (((t - t0) / 0.38) as f32).clamp(0.0, 1.0);
+    if k >= 1.0 {
+        app.ficha_from = None;
+        return;
+    }
+    ui.ctx().request_repaint();
+    let e = ease_out_back(k).min(1.04);
+    let p = ui.painter_at(full);
+    // la ficha aparece de a poco
+    p.rect_filled(full, 0.0, alpha(BG, (1.0 - k * 1.6).clamp(0.0, 1.0)));
+    let to = Rect::from_min_size(Pos2::new(full.left() + 28.0, full.top() + 92.0), Vec2::new(150.0, 212.0));
+    let cr = Rect::from_min_max(from.min.lerp(to.min, e), from.max.lerp(to.max, e));
+    let cover_url = app.store.find(url).map(|i| app.store.series[i].cover.clone()).filter(|c| !c.is_empty()).or_else(|| app.web.get(url).map(|w| w.cover.clone())).unwrap_or_default();
+    let pts = skew_points(cr, cr.height() * 0.1);
+    p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(5.0)).collect(), INK, Stroke::NONE));
+    match app.cover(&cover_url) {
+        Some(tex) => image_quad(&p, tex.id(), tex.size_vec2(), [pts[0], pts[1], pts[2], pts[3]], cr, WHITE),
+        None => {
+            p.add(Shape::convex_polygon(pts.clone(), cover_color(&cover_url), Stroke::NONE));
+        }
+    }
+    p.add(Shape::closed_line(pts, Stroke::new(3.0, INK)));
+}
+
 /// Un renglón de texto que se corta con "…" si no entra en `max_w` (en vez de cortarse a mitad de letra).
 pub fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: egui::FontId, color: Color32, max_w: f32) {
     let fits = |s: &str| p.layout_no_wrap(s.to_string(), font.clone(), color).size().x <= max_w;
@@ -229,6 +287,9 @@ pub fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: e
 /// Una portada de un manga que, además de abrirse con un toque, se amplía al mantenerla apretada.
 pub fn cover_item(app: &mut App, ui: &mut egui::Ui, r: Rect, it: &crate::sources::Item, id: Id) -> egui::Response {
     let resp = cover(app, ui, r, &it.cover, Some(&it.title), id);
+    if resp.clicked() {
+        app.tapped_cover = Some(r);
+    }
     if app.peek.is_none() && resp.is_pointer_button_down_on() {
         let (now, start, moved) = ui.input(|i| (i.time, i.pointer.press_start_time(), i.pointer.is_decidedly_dragging()));
         if let Some(s) = start {

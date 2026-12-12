@@ -190,6 +190,14 @@ pub struct App {
     /// Portada ampliada al mantener apretado: (manga, de dónde sale la portada, cuándo se abrió,
     /// cuándo se empezó a cerrar).
     pub peek: Option<(Item, egui::Rect, f64, Option<f64>)>,
+    /// La hora de este cuadro (para las animaciones que arrancan desde código sin `t` a mano).
+    pub now: f64,
+    /// Cambio de pestaña: cuándo empezó la franja naranja que barre la pantalla.
+    pub tab_anim: Option<f64>,
+    /// La portada que se tocó en este cuadro (de ahí sale volando a la ficha).
+    pub tapped_cover: Option<egui::Rect>,
+    /// Entrada a la ficha: desde dónde viene la portada y cuándo empezó.
+    pub ficha_from: Option<(egui::Rect, f64)>,
     pub busy: Option<String>,
     pub ani_busy: bool,
     /// El código de AniList que se pegó.
@@ -265,6 +273,10 @@ impl App {
             cfg_open: Default::default(),
             cfg_filter: String::new(),
             peek: None,
+            now: 0.0,
+            tab_anim: None,
+            tapped_cover: None,
+            ficha_from: None,
             busy: None,
             ani_busy: false,
             ani_code: String::new(),
@@ -529,6 +541,7 @@ impl App {
     }
 
     pub fn go_tab(&mut self, s: Screen) {
+        let changed = s != self.tab || !self.stack.is_empty();
         if self.stack.contains(&Screen::Reader) {
             self.close_reader();
         }
@@ -536,6 +549,9 @@ impl App {
         if s == Screen::Settings && self.tab == Screen::Settings {
             // tocar AJUSTES estando adentro vuelve al resumen
             self.cfg_sec = 0;
+        }
+        if changed {
+            self.tab_anim = Some(self.now);
         }
         if s == Screen::Explore && self.explore.items.is_empty() && !self.explore.loading && self.explore.src != LIB {
             self.explore_search();
@@ -727,6 +743,8 @@ impl App {
             self.jobs.send(Job::Chapters { url: url.clone() });
         }
         self.web.insert(url.clone(), item);
+        // si se abrió tocando una portada, esa portada vuela hasta su lugar en la ficha
+        self.ficha_from = self.tapped_cover.take().map(|r| (r, self.now));
         self.push(Screen::Ficha(url));
     }
 

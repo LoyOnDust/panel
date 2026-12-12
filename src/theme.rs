@@ -168,10 +168,12 @@ pub fn animated_bg(p: &Painter, r: Rect, t: f32, glow: Color32) {
 /// Botón inclinado. Devuelve la respuesta del área.
 pub fn skew_button(ui: &mut egui::Ui, r: Rect, label: &str, fill: Color32, fg: Color32, font: FontId, id: egui::Id) -> egui::Response {
     let resp = ui.interact(r, id, egui::Sense::click());
-    let lift = if resp.hovered() { -3.0 } else { 0.0 };
-    let rr = r.translate(Vec2::new(0.0, lift));
+    // al apretarlo se hunde contra su sombra y al soltar vuelve (suave, en ~0,1 s)
+    let k = ui.ctx().animate_bool_with_time(id.with("press"), resp.is_pointer_button_down_on(), 0.09);
+    let lift = if resp.hovered() && k < 0.01 { -3.0 } else { 0.0 };
+    let rr = r.translate(Vec2::new(3.5 * k, lift + 3.5 * k));
     let p = ui.painter();
-    skew_box(p, rr.translate(Vec2::splat(4.0)), 12.0, INK, Stroke::NONE);
+    skew_box(p, r.translate(Vec2::splat(4.0)), 12.0, INK, Stroke::NONE);
     skew_box(p, rr, 12.0, fill, Stroke::new(2.0, INK));
     p.text(rr.center(), Align2::CENTER_CENTER, label, font, fg);
     if resp.hovered() {

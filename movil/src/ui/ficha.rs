@@ -105,7 +105,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     let s = &app.store.series[i];
                     let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
                     let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_default();
-                    (if s.done == 0 && s.page == 0 { i18n::tr("▶ EMPEZAR").to_string() } else { tf!("▶ SEGUIR EP.{num}", "▶ CONTINUE EP.{num}") }, ch)
+                    (if s.done == 0 && s.page == 0 { i18n::tr("▶ EMPEZAR").to_string() } else { tf!("▶ SEGUIR CAP {num}", "▶ CONTINUE CH {num}") }, ch)
                 }
                 None => (i18n::tr("▶ LEER").to_string(), 0),
             };
@@ -225,7 +225,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                         let fill = if is_cur { ORANGE } else if read { Color32::from_gray(232) } else { WHITE };
                         skew_box(&p, rr, 8.0, fill, Stroke::new(if is_cur { 3.0 } else { 2.0 }, INK));
                         let num = store::chapter_number(c, k);
-                        p.text(Pos2::new(rr.left() + 18.0, rr.center().y), Align2::LEFT_CENTER, format!("EP.{num}"), dela(15.0), INK);
+                        p.text(Pos2::new(rr.left() + 18.0, rr.center().y), Align2::LEFT_CENTER, format!("{} {num}", i18n::tr("CAP")), dela(15.0), INK);
                         let mut sub = c.name.clone();
                         if sub.chars().count() > 26 {
                             sub = sub.chars().take(25).collect::<String>() + "…";

@@ -17,6 +17,8 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
     // un mismo gesto mueve una sola cosa: hacia los costados la fila, hacia arriba o abajo la pantalla
     let axis = gesture_axis(ui);
+    let pull = pull_to_refresh(app, ui, r, axis, t);
+    let r = Rect::from_min_max(Pos2::new(r.left(), r.top() + pull), r.max);
     let off = ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: if axis == Axis::Side { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::OnTouch }, ..Default::default() }).show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), total_h), egui::Sense::hover());
@@ -35,6 +37,7 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         .offset()
         .y
     });
+    ui.ctx().data_mut(|d| d.insert_temp(Id::new("home_off"), off.inner));
     // al bajar, una franja detrás de la barra del sistema (la hora y los íconos no pisan los títulos)
     let k = ((off.inner - HERO_H * 0.6) / 60.0).clamp(0.0, 1.0);
     if k > 0.0 {
@@ -42,6 +45,56 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         ui.painter().rect_filled(strip, 0.0, alpha(BG, k));
         ui.painter().line_segment([strip.left_bottom(), strip.right_bottom()], Stroke::new(3.0, alpha(ORANGE, k)));
     }
+}
+
+/// Bajar para actualizar: arriba de todo, tirar hacia abajo muestra un cartel; al soltar pasado el
+/// tope busca capítulos nuevos y lo más leído. Devuelve cuánto se corrió la pantalla.
+fn pull_to_refresh(app: &mut App, ui: &egui::Ui, r: Rect, axis: Axis, t: f64) -> f32 {
+    const TOPE: f32 = 80.0;
+    let id = Id::new("home_pull");
+    let (mut pull, mut busy): (f32, f64) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or((0.0, 0.0));
+    let at_top = ui.ctx().data(|d| d.get_temp::<f32>(Id::new("home_off"))).unwrap_or(0.0) <= 0.5;
+    let (down, origin, dy, dt) = ui.input(|i| (i.pointer.any_down(), i.pointer.press_origin(), i.pointer.delta().y, i.stable_dt.min(0.05)));
+    let mine = origin.is_some_and(|o| r.contains(o));
+    let ease = |from: f32, to: f32| from + (to - from) * (1.0 - (-dt * 14.0).exp());
+    let label;
+    if busy > 0.0 {
+        let el = t - busy;
+        let (target, lab) = if el < 1.3 { (64.0, i18n::tr("BUSCANDO…")) } else if el < 1.9 { (64.0, i18n::tr("¡LISTO!")) } else { (0.0, i18n::tr("¡LISTO!")) };
+        pull = ease(pull, target);
+        label = lab;
+        if el >= 1.9 && pull < 0.5 {
+            pull = 0.0;
+            busy = 0.0;
+        }
+    } else if down && mine && axis == Axis::Down && at_top && (dy > 0.0 || pull > 0.0) {
+        // con resistencia: cuanto más tirás, menos baja
+        pull = (pull + dy * (0.6 - pull / 300.0).max(0.2)).clamp(0.0, 120.0);
+        label = if pull >= TOPE { i18n::tr("SOLTÁ PARA BUSCAR") } else { i18n::tr("BAJÁ PARA ACTUALIZAR") };
+    } else if !down && pull >= TOPE {
+        busy = t;
+        app.refresh_all();
+        label = i18n::tr("BUSCANDO…");
+    } else {
+        pull = ease(pull, 0.0);
+        if pull < 0.5 {
+            pull = 0.0;
+        }
+        label = i18n::tr("BAJÁ PARA ACTUALIZAR");
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, (pull, busy)));
+    if pull > 0.0 || busy > 0.0 {
+        ui.ctx().request_repaint();
+        let p = ui.painter_at(Rect::from_min_size(r.min, Vec2::new(r.width(), pull)));
+        let k = (pull / TOPE).clamp(0.0, 1.0);
+        let hot = pull >= TOPE || (busy > 0.0 && t - busy >= 1.3);
+        let g = p.layout_no_wrap(label.to_string(), dela(13.0), if hot { INK } else { alpha(WHITE, 0.4 + 0.6 * k) });
+        let br = Rect::from_center_size(Pos2::new(r.center().x, r.top() + pull - 30.0), g.size() + Vec2::new(30.0, 14.0));
+        skew_box(&p, br.translate(Vec2::splat(4.0)), 10.0, ORANGE, Stroke::NONE);
+        skew_box(&p, br, 10.0, if hot { ORANGE } else { INK }, Stroke::new(2.0, INK));
+        p.galley(br.center() - g.size() / 2.0, g, INK);
+    }
+    pull
 }
 
 /// Alto de la barra del sistema (hora, batería) que queda arriba de todo.
