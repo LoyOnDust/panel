@@ -388,9 +388,9 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize) {
         }
         y += 82.0;
     }
-    let caps = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(half, 44.0));
-    let done = Rect::from_min_size(Pos2::new(x0 + half + 12.0, y), Vec2::new(half, 44.0));
-    let open_caps = skew_button(ui, caps, i18n::tr("≡ CAPÍTULOS"), WHITE, INK, dela(13.0), Id::new("opt_caps")).clicked();
+    // los capítulos tienen su propio botón en la barra
+    let done = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 44.0));
+    let open_caps = false;
     let close = skew_button(ui, done, i18n::tr("LISTO"), INK, WHITE, dela(14.0), Id::new("dir_done")).clicked() || (outside.clicked() && !inner.hovered());
     if changed || close {
         app.store.dir_asked = true;

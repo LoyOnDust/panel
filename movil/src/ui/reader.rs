@@ -30,7 +30,9 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             return;
         }
         Some(Err(e)) => {
-            paragraph(&p, Pos2::new(r.left() + 24.0, r.center().y - 60.0), &tf!("No se pudieron traer las páginas: {e}", "Couldn't get the pages: {e}"), 14.0, r.width() - 48.0, 100.0);
+            // en blanco: el fondo del lector es oscuro (antes no se leía)
+            let g = p.layout(tf!("No se pudieron traer las páginas: {e}", "Couldn't get the pages: {e}"), body(14.0), WHITE, r.width() - 48.0);
+            p.galley(Pos2::new(r.left() + 24.0, r.center().y - 30.0 - g.size().y.min(100.0)), g, WHITE);
             let b = Rect::from_center_size(r.center() + Vec2::new(0.0, 40.0), Vec2::new(170.0, 46.0));
             if skew_button(ui, b, i18n::tr("REINTENTAR"), ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
                 app.open_reader_again();
@@ -290,10 +292,9 @@ fn zoom_at(rd: &mut crate::app::Reader, r: Rect, c: Pos2, z: f32) {
 /// La barra del lector (G2): flotando abajo, con volver, el avance del capítulo, la página y la
 /// ruedita de opciones. Devuelve la página elegida si se tocó o arrastró la barrita.
 pub(super) fn reader_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, n: usize, rtl: bool, t: f64) -> Option<usize> {
+    // sin fondo: los botones y la barrita flotan sobre la página (no tapan el manga)
     let bar = Rect::from_min_max(Pos2::new(r.left() + 12.0, r.bottom() - 62.0), Pos2::new(r.right() - 12.0, r.bottom() - 14.0));
     let p = ui.painter_at(r);
-    skew_box(&p, bar.translate(Vec2::new(4.0, 4.0)), 10.0, ORANGE, Stroke::NONE);
-    skew_box(&p, bar, 10.0, alpha(INK, 0.94), Stroke::NONE);
     // volver (el toque que abrió el capítulo no cuenta)
     let bb = Rect::from_min_size(Pos2::new(bar.left() + 8.0, bar.top() + 6.0), Vec2::new(40.0, 36.0));
     let opened = app.reader.as_ref().map(|r| r.opened).unwrap_or(0.0);
@@ -301,6 +302,7 @@ pub(super) fn reader_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, 
         app.back();
         return None;
     }
+    // ajustes y capítulos, cada uno con su botón
     let gb = Rect::from_min_size(Pos2::new(bar.right() - 48.0, bar.top() + 6.0), Vec2::new(40.0, 36.0));
     if icon_button(ui, gb, "gear", WHITE, Id::new("rd_opts")).clicked() {
         if let Some(rd) = app.reader.as_mut() {
@@ -308,10 +310,18 @@ pub(super) fn reader_bar(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, 
             rd.sheet = false;
         }
     }
+    let cb = Rect::from_min_size(Pos2::new(gb.left() - 50.0, bar.top() + 6.0), Vec2::new(40.0, 36.0));
+    if icon_button(ui, cb, "caps", WHITE, Id::new("rd_caps")).clicked() {
+        if let Some(rd) = app.reader.as_mut() {
+            rd.sheet = !rd.sheet;
+            rd.dir_sheet = false;
+        }
+    }
+    // el número con borde: se lee sobre páginas blancas y negras
     let lab = if n == 0 { "…".to_string() } else { format!("{}/{}", (cur + 1).min(n), n) };
-    let g = p.layout_no_wrap(lab, dela(13.0), WHITE);
-    let lx = gb.left() - 12.0 - g.size().x;
-    p.galley(Pos2::new(lx, bar.center().y - g.size().y / 2.0), g, WHITE);
+    let lw = p.layout_no_wrap(lab.clone(), dela(13.0), WHITE).size().x;
+    let lx = cb.left() - 12.0 - lw;
+    outlined(&p, Pos2::new(lx, bar.center().y), Align2::LEFT_CENTER, &lab, dela(13.0), WHITE, INK, 2.0);
     let track = Rect::from_min_max(Pos2::new(bb.right() + 16.0, bar.center().y - 5.0), Pos2::new(lx - 14.0, bar.center().y + 5.0));
     if track.width() < 20.0 {
         return None;
@@ -415,10 +425,11 @@ pub(super) fn under_hint(app: &App, p: &egui::Painter, r: Rect, under: f32, ch: 
 }
 
 pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize) {
-    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.38), Pos2::new(r.right(), r.bottom() - 70.0));
+    // más baja y translúcida: atrás se sigue viendo el manga
+    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.46), Pos2::new(r.right(), r.bottom() - 70.0));
     let p = ui.painter_at(sh);
-    p.rect_filled(sh, 0.0, BG);
-    p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, INK));
+    p.rect_filled(sh, 0.0, alpha(INK, 0.72));
+    p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, ORANGE));
     section(&p, sh.min + Vec2::new(16.0, 14.0), i18n::tr("CAPÍTULOS"), false);
     let chapters = app.store.series[si].chapters.clone();
     let done = app.store.series[si].done;
