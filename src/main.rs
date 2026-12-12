@@ -149,6 +149,14 @@ impl App {
             style.visuals.text_cursor.stroke.color = theme::INK;
         });
         let mut store = Store::load();
+        if store.auto_scale == 0 {
+            // la velocidad automática pasó de 1-10 a 1-20 (más pasos lentos y medios): la más parecida
+            const OLD: [f32; 11] = [0.0, 25.0, 45.0, 70.0, 100.0, 140.0, 190.0, 250.0, 330.0, 430.0, 560.0];
+            let px = OLD[store.auto_speed.clamp(1, 10) as usize];
+            store.auto_speed = (1..=ui_reader::AUTO_MAX).min_by(|a, b| (ui_reader::SPEEDS[*a as usize] - px).abs().total_cmp(&(ui_reader::SPEEDS[*b as usize] - px).abs())).unwrap_or(10);
+            store.timer_secs = store.timer_secs.max(ui_reader::TIMER_STEPS[0]);
+            store.auto_scale = 1;
+        }
         i18n::set(&store.lang);
         // títulos que quedaron mal guardados ("cover" en vez del nombre): se arreglan solos
         for w in store.web_series.iter_mut() {
@@ -175,6 +183,7 @@ impl App {
         if music.idx.is_some() {
             music.resume_at = Some(store.music_pos);
         }
+        music.restore_next();
         // actualizador: borra lo que quedó de la vez anterior y se fija si hay una versión nueva
         update::cleanup();
         let upd = std::sync::Arc::new(std::sync::Mutex::new(Upd::default()));

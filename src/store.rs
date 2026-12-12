@@ -120,8 +120,11 @@ pub struct Store {
     pub combo: u32,
     #[serde(default)]
     pub combo_last: u64,
-    /// Velocidad de la bajada automática (1 a 10).
+    /// Velocidad de la bajada automática (1 a 20; ver ui_reader::SPEEDS).
     pub auto_speed: u8,
+    /// 0: `auto_speed` todavía está en la escala vieja de 1 a 10.
+    #[serde(default)]
+    pub auto_scale: u8,
     /// true: avanza una pantalla cada `timer_secs`; false: baja de forma continua.
     pub auto_timer: bool,
     pub timer_secs: f32,
@@ -199,7 +202,8 @@ impl Default for Store {
             stats: HashMap::new(),
             combo: 0,
             combo_last: 0,
-            auto_speed: 4,
+            auto_speed: 10,
+            auto_scale: 1,
             auto_timer: false,
             timer_secs: 6.0,
             title_card: true,

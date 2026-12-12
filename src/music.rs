@@ -602,10 +602,16 @@ impl Music {
     }
 
     /// Índice del tema que sigue (según aleatorio y repetir), sin moverse.
+    /// Siempre da lo mismo mientras no cambie el tema: antes, con aleatorio y la cola de la otra vez,
+    /// se sorteaba en cada cuadro y "SIGUE →" cambiaba sin parar (y se ponía a bajar temas al azar).
     pub fn peek_next(&self) -> Option<usize> {
         let i = self.idx?;
         if self.shuffle && self.queue.len() > 1 {
-            return self.shuf_next.or_else(|| self.pick_random(i));
+            return Some(self.shuf_next.unwrap_or_else(|| {
+                let n = self.queue.len();
+                let k = (i.wrapping_mul(2654435761) >> 3) % (n - 1);
+                if k >= i { k + 1 } else { k }
+            }));
         }
         if i + 1 < self.queue.len() {
             Some(i + 1)
@@ -614,6 +620,11 @@ impl Music {
         } else {
             None
         }
+    }
+
+    /// Al abrir Panel con la cola de la otra vez: deja elegido el que sigue.
+    pub fn restore_next(&mut self) {
+        self.shuf_next = self.idx.and_then(|i| self.pick_random(i));
     }
 
     pub fn set_shuffle(&mut self, on: bool) {

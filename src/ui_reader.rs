@@ -8,6 +8,34 @@ use crate::App;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, TextureHandle, Vec2};
 use std::collections::{HashMap, HashSet};
 
+/// Lectura automática continua: píxeles por segundo de cada velocidad (1 a 20). La mayoría de los
+/// pasos están entre lento y medio, que es como se lee; la más rápida no es una locura.
+pub const AUTO_MAX: u8 = 20;
+pub const SPEEDS: [f32; 21] = [0.0, 10.0, 13.0, 16.0, 19.0, 22.0, 26.0, 30.0, 34.0, 39.0, 44.0, 49.0, 55.0, 61.0, 68.0, 76.0, 85.0, 96.0, 110.0, 128.0, 150.0];
+/// Lectura automática con timer: los segundos que se pueden elegir (muchos en la zona media).
+pub const TIMER_STEPS: [f32; 24] = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 25.0, 28.0, 32.0, 36.0, 40.0, 45.0, 50.0, 60.0];
+
+pub fn speed_step(s: u8, faster: bool) -> u8 {
+    if faster { (s + 1).min(AUTO_MAX) } else { s.saturating_sub(1).max(1) }
+}
+
+/// El paso de timer siguiente: más rápido = menos segundos.
+pub fn timer_step(secs: f32, faster: bool) -> f32 {
+    let i = TIMER_STEPS.iter().enumerate().min_by(|a, b| (a.1 - secs).abs().total_cmp(&(b.1 - secs).abs())).map(|(i, _)| i).unwrap_or(2);
+    let j = if faster { i.saturating_sub(1) } else { (i + 1).min(TIMER_STEPS.len() - 1) };
+    TIMER_STEPS[j]
+}
+
+/// Cómo se siente una velocidad, en palabras.
+pub fn speed_word(s: u8) -> &'static str {
+    match s {
+        0..=4 => i18n::tr("muy lenta"),
+        5..=9 => i18n::tr("lenta"),
+        10..=15 => i18n::tr("media"),
+        _ => i18n::tr("ágil"),
+    }
+}
+
 pub struct Reader {
     pub series: usize,
     pub chapter: usize,
@@ -435,9 +463,9 @@ impl App {
                     let up = rd.wacc > 0.0;
                     rd.wacc = 0.0;
                     if self.store.auto_timer || !vertical {
-                        self.store.timer_secs = (self.store.timer_secs + if up { -1.0 } else { 1.0 }).clamp(2.0, 60.0);
+                        self.store.timer_secs = timer_step(self.store.timer_secs, up);
                     } else {
-                        self.store.auto_speed = if up { (self.store.auto_speed + 1).min(10) } else { self.store.auto_speed.saturating_sub(1).max(1) };
+                        self.store.auto_speed = speed_step(self.store.auto_speed, up);
                     }
                     self.mark_dirty();
                 }
@@ -482,9 +510,6 @@ impl App {
             if rd.auto && rd.ended.is_none() && t >= rd.timer_next && rd.pages.as_ref().is_some_and(|p| p.is_ok()) {
                 rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
                 act = Act::Next;
-            }
-            if rd.ended.is_some() {
-                rd.auto = false;
             }
             if rd.wheel < -70.0 {
                 rd.wheel = 0.0;
@@ -778,6 +803,17 @@ impl App {
             let next_n = if has_next { series.chapters[ci + 1].number(ci + 1) } else { String::new() };
             let e = (t - et) as f32;
             self.eyecatch(&p, main, e, &epn);
+            // en automático pasa solo al siguiente a los 3 s
+            if rd.auto && has_next {
+                let left = (3.0 - e).max(0.0);
+                let hb = Rect::from_min_size(Pos2::new(main.left() + 90.0, main.bottom() - 150.0), Vec2::new(360.0, 28.0));
+                p.rect_filled(hb, 0.0, alpha(INK, 0.85));
+                p.text(Pos2::new(hb.left() + 12.0, hb.center().y), Align2::LEFT_CENTER, tf!("sigue solo en {:.0} s · A para quedarte", "continues by itself in {:.0} s · A to stay", left.ceil()), body(13.0), WHITE);
+                ui.ctx().request_repaint();
+                if e >= 3.0 {
+                    act = Act::Open(si, ci + 1);
+                }
+            }
             if e > 1.1 {
                 let base = Pos2::new(main.left() + 90.0, main.bottom() - 110.0);
                 if has_next {
@@ -834,7 +870,6 @@ impl App {
     /// Después de la última página hay una placa "FIN · CONTINUAR": bajando más se pasa al siguiente.
     /// Devuelve (capítulo terminado recién, acción).
     fn vertical_ui(&mut self, ui: &mut egui::Ui, main: Rect, t: f64, wheel: f32) -> (bool, Option<Act>) {
-        const SPEEDS: [f32; 11] = [0.0, 25.0, 45.0, 70.0, 100.0, 140.0, 190.0, 250.0, 330.0, 430.0, 560.0];
         let (space, down, up, faster, slower, timer_k) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::Space),
@@ -845,7 +880,7 @@ impl App {
                 i.key_pressed(egui::Key::T),
             )
         });
-        let speed = self.store.auto_speed.clamp(1, 10);
+        let speed = self.store.auto_speed.clamp(1, AUTO_MAX);
         let (timer, secs) = (self.store.auto_timer, self.store.timer_secs.max(1.0));
         let Some(rd) = self.reader.as_mut() else { return (false, None) };
         let n = rd.len();
@@ -903,10 +938,10 @@ impl App {
         }
         let mut changed_settings = None;
         if faster {
-            changed_settings = Some(((speed + 1).min(10), timer));
+            changed_settings = Some((speed_step(speed, true), timer));
         }
         if slower {
-            changed_settings = Some(((speed.saturating_sub(1)).max(1), timer));
+            changed_settings = Some((speed_step(speed, false), timer));
         }
         if timer_k {
             changed_settings = Some((speed, !timer));
@@ -1183,7 +1218,7 @@ impl App {
         let Some(rd) = self.reader.as_ref() else { return };
         let auto = rd.auto;
         let next_in = (rd.timer_next - t).max(0.0);
-        let speed = self.store.auto_speed.clamp(1, 10);
+        let speed = self.store.auto_speed.clamp(1, AUTO_MAX);
         let secs = self.store.timer_secs.max(1.0);
         let timer = self.store.auto_timer || paged;
         let w = if paged { 400.0 } else { 560.0 };
@@ -1201,20 +1236,20 @@ impl App {
         let bm = Rect::from_min_size(Pos2::new(cx, bar.top() + 9.0), Vec2::new(34.0, 34.0));
         if skew_button(ui, bm, "−", WHITE, INK, dela(16.0), Id::new("v_slow")).clicked() {
             if timer {
-                self.store.timer_secs = (secs + 1.0).min(60.0);
+                self.store.timer_secs = timer_step(secs, false);
             } else {
-                self.store.auto_speed = speed.saturating_sub(1).max(1);
+                self.store.auto_speed = speed_step(speed, false);
             }
             changed = true;
         }
-        let label = if timer { tf!("cada {secs:.0} s", "every {secs:.0} s") } else { tf!("velocidad {speed}", "speed {speed}") };
+        let label = if timer { tf!("cada {secs:.0} s", "every {secs:.0} s") } else { format!("{speed}/{AUTO_MAX} · {}", speed_word(speed)) };
         p.text(Pos2::new(cx + 96.0, bar.center().y), Align2::CENTER_CENTER, label, body(14.0), INK);
         let bp = Rect::from_min_size(Pos2::new(cx + 158.0, bar.top() + 9.0), Vec2::new(34.0, 34.0));
         if skew_button(ui, bp, "+", WHITE, INK, dela(16.0), Id::new("v_fast")).clicked() {
             if timer {
-                self.store.timer_secs = (secs - 1.0).max(2.0);
+                self.store.timer_secs = timer_step(secs, true);
             } else {
-                self.store.auto_speed = (speed + 1).min(10);
+                self.store.auto_speed = speed_step(speed, true);
             }
             changed = true;
         }
@@ -1505,19 +1540,19 @@ impl App {
         row_lab(y, if timer { i18n::tr("Cada") } else { i18n::tr("Velocidad") });
         if chip(ui, x0, y, 34.0, "−", false, ("p_sp", 0)) {
             if timer {
-                self.store.timer_secs = (self.store.timer_secs + 1.0).min(60.0);
+                self.store.timer_secs = timer_step(self.store.timer_secs, false);
             } else {
-                self.store.auto_speed = self.store.auto_speed.saturating_sub(1).max(1);
+                self.store.auto_speed = speed_step(self.store.auto_speed, false);
             }
             reset = true;
         }
-        let v = if timer { format!("{:.0} s", self.store.timer_secs) } else { format!("{} / 10", self.store.auto_speed) };
+        let v = if timer { format!("{:.0} s", self.store.timer_secs) } else { format!("{} / {AUTO_MAX}", self.store.auto_speed) };
         p.text(Pos2::new(x0 + 76.0, y + 15.0), Align2::CENTER_CENTER, v, dela(15.0), INK);
         if chip(ui, x0 + 118.0, y, 34.0, "+", false, ("p_sp", 1)) {
             if timer {
-                self.store.timer_secs = (self.store.timer_secs - 1.0).max(2.0);
+                self.store.timer_secs = timer_step(self.store.timer_secs, true);
             } else {
-                self.store.auto_speed = (self.store.auto_speed + 1).min(10);
+                self.store.auto_speed = speed_step(self.store.auto_speed, true);
             }
             reset = true;
         }
