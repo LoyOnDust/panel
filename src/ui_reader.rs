@@ -529,7 +529,7 @@ impl App {
                 act = Act::Next;
             }
             // con HOJA, la ruedita va doblando la punta de abajo de a poco; al llegar al tope da vuelta la
-            // página. Si la soltás antes, la punta vuelve sola a su lugar.
+            // página. Si la soltás, la punta queda donde estaba hasta que sigas girando para un lado o el otro.
             let peel = self.store.page_anim == 2;
             let thr = if peel { PEEL_THR } else { 70.0 };
             let dt = (t - rd.peel_frame).clamp(0.0, 0.1) as f32;
@@ -539,13 +539,8 @@ impl App {
                 if (rd.wheel > 0.0 && rd.first(dbl) == 0) || (rd.wheel < 0.0 && rd.ended.is_some()) {
                     rd.wheel = 0.0;
                 }
-                if rd.wheel != 0.0 && t - rd.wheel_t > 0.3 {
-                    let back = (thr * 2.6 * dt).min(rd.wheel.abs());
-                    rd.wheel -= rd.wheel.signum() * back;
-                }
-                if rd.wheel != 0.0 {
-                    ui.ctx().request_repaint();
-                }
+                // la punta se queda como la dejaste: girando para el otro lado se vuelve a bajar
+                let _ = dt;
             }
             if rd.wheel <= -thr {
                 rd.wheel = 0.0;
