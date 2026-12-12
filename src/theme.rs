@@ -372,3 +372,72 @@ pub fn single_flip(a: f32) -> (bool, f32, f32) {
     let l = if a < TURN { a / TURN } else { 1.0 + (a - TURN) / (1.0 - TURN) };
     (l > 1.0, l.min(2.0), 0.0)
 }
+
+/// La punta de abajo de una hoja, doblada hacia adentro (como cuando la agarrás para dar vuelta la página).
+/// `k` va de 0 (plana) a 1 (bien doblada). Debajo de la punta se ve `under` (la página que viene); el
+/// dorso doblado muestra `back` espejado o, si no hay, papel con lo impreso apenas traslúcido.
+/// `left`: la punta de abajo a la izquierda (si no, la de la derecha).
+pub fn dog_ear(p: &Painter, page: Rect, front: Option<TextureId>, under: Option<TextureId>, back: Option<TextureId>, left: bool, k: f32) {
+    let k = k.clamp(0.0, 1.0);
+    if k < 0.005 {
+        return;
+    }
+    let (w, h) = (page.width(), page.height());
+    let s = k * w.min(h) * 0.46;
+    let dx = if left { 1.0 } else { -1.0 };
+    let c = Pos2::new(if left { page.left() } else { page.right() }, page.bottom());
+    // la línea del doblez va en diagonal (un poco más alta que ancha, como cuando se agarra con el pulgar)
+    let a = c + Vec2::new(dx * s, 0.0);
+    let b = c + Vec2::new(0.0, -s * 1.2);
+    // la punta, reflejada sobre el doblez
+    let ab = (b - a).normalized();
+    let ac = c - a;
+    let proj = a + ab * ac.dot(ab);
+    let c2 = proj + (proj - c);
+    let uv = |q: Pos2| Pos2::new((q.x - page.left()) / w, (q.y - page.top()) / h);
+    let flat_uv = egui::epaint::WHITE_UV;
+    let tri = |tex: Option<TextureId>, pts: [Pos2; 3], uvs: [Pos2; 3], cols: [Color32; 3]| {
+        let mut m = tex.map(Mesh::with_texture).unwrap_or_default();
+        for i in 0..3 {
+            m.vertices.push(egui::epaint::Vertex { pos: pts[i], uv: if tex.is_some() { uvs[i] } else { flat_uv }, color: cols[i] });
+        }
+        m.add_triangle(0, 1, 2);
+        p.add(Shape::mesh(m));
+    };
+    // 1) lo que queda al descubierto: la página que viene (o papel)
+    let uc = if under.is_some() { WHITE } else { PAPER };
+    tri(under, [a, b, c], [uv(a), uv(b), uv(c)], [uc; 3]);
+    // sombra de la punta levantada sobre lo de abajo, pegada al doblez
+    let inner = 0.28;
+    let a_in = a + (c - a) * inner;
+    let b_in = b + (c - b) * inner;
+    let dark = alpha(INK, 0.38 * k.sqrt());
+    let mut sm = Mesh::default();
+    for (q, col) in [(a, dark), (b, dark), (b_in, Color32::TRANSPARENT), (a_in, Color32::TRANSPARENT)] {
+        sm.vertices.push(egui::epaint::Vertex { pos: q, uv: flat_uv, color: col });
+    }
+    sm.add_triangle(0, 1, 2);
+    sm.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(sm));
+    // 2) sombra que la punta doblada tira sobre la hoja
+    let off = Vec2::new(dx * 5.0, -4.0) * k.sqrt();
+    p.add(Shape::convex_polygon(vec![a + off * 0.3, c2 + off, b + off * 0.3], alpha(INK, 0.22 * k.sqrt()), Stroke::NONE));
+    // 3) el dorso de la punta: más oscuro contra el doblez, más claro en la punta
+    let shade = |col: Color32, l: f32| Color32::from_rgb((col.r() as f32 * l) as u8, (col.g() as f32 * l) as u8, (col.b() as f32 * l) as u8);
+    let (near, far) = (0.78, 1.0);
+    let mirror = |q: Pos2| {
+        let u = uv(q);
+        Pos2::new(1.0 - u.x, u.y)
+    };
+    if back.is_some() {
+        tri(back, [a, b, c2], [mirror(a), mirror(b), mirror(c)], [shade(WHITE, near), shade(WHITE, near), shade(WHITE, far)]);
+    } else {
+        tri(None, [a, b, c2], [uv(a); 3], [shade(PAPER, near), shade(PAPER, near), shade(PAPER, far)]);
+        // lo impreso del frente se trasluce un poquito (espejado, como al trasluz)
+        if front.is_some() {
+            let g = alpha(INK, 0.08);
+            tri(front, [a, b, c2], [uv(a), uv(b), uv(c)], [g; 3]);
+        }
+    }
+    p.add(Shape::line(vec![a, c2, b], Stroke::new(1.0, alpha(INK, 0.35))));
+}

@@ -11,6 +11,11 @@ use std::collections::{HashMap, HashSet};
 /// Lectura automática continua: píxeles por segundo de cada velocidad (1 a 20). La mayoría de los
 /// pasos están entre lento y medio, que es como se lee; la más rápida no es una locura.
 pub const AUTO_MAX: u8 = 20;
+/// Cuánta ruedita hace falta para dar vuelta la hoja con la animación HOJA (la punta se va doblando).
+const PEEL_THR: f32 = 170.0;
+/// HOJA: lo que tarda en doblarse la punta antes de girar (si no la doblaste con la ruedita) y el giro.
+const PEEL_SECS: f64 = 0.22;
+const FLIP_SECS: f64 = 0.62;
 pub const SPEEDS: [f32; 21] = [0.0, 10.0, 13.0, 16.0, 19.0, 22.0, 26.0, 30.0, 34.0, 39.0, 44.0, 49.0, 55.0, 61.0, 68.0, 76.0, 85.0, 96.0, 110.0, 128.0, 150.0];
 /// Lectura automática con timer: los segundos que se pueden elegir (muchos en la zona media).
 pub const TIMER_STEPS: [f32; 24] = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 25.0, 28.0, 32.0, 36.0, 40.0, 45.0, 50.0, 60.0];
@@ -52,6 +57,13 @@ pub struct Reader {
     card_time: f64,
     ended: Option<f64>,
     wheel: f32,
+    /// Última vez que se movió la ruedita (con HOJA, la punta vuelve a su lugar si la soltás).
+    wheel_t: f64,
+    /// Último cuadro dibujado en simple/doble (para que la punta vuelva suave).
+    peel_frame: f64,
+    /// Con cuánto de punta doblada arrancó la vuelta de hoja (1 si la llevaste con la ruedita).
+    turn_peel: f32,
+    peel_commit: f32,
     /// Modo vertical: posición como "página + fracción".
     pub vpos: f32,
     pub aspects: HashMap<usize, f32>,
@@ -118,6 +130,10 @@ impl Reader {
             card_time: now,
             ended: None,
             wheel: 0.0,
+            wheel_t: 0.0,
+            peel_frame: 0.0,
+            turn_peel: 0.0,
+            peel_commit: 0.0,
             vpos: page as f32,
             aspects: HashMap::new(),
             auto: false,
@@ -485,6 +501,7 @@ impl App {
         if let Some(rd) = self.reader.as_mut().filter(|_| !vertical) {
             if in_main && wheel != 0.0 {
                 rd.scroll_time = t;
+                rd.wheel_t = t;
             }
             if in_main && wheel != 0.0 {
                 if zoom > 1.01 && rd.pan_max.y > 0.0 {
@@ -511,11 +528,32 @@ impl App {
                 rd.timer_next = t + self.store.timer_secs.max(1.0) as f64;
                 act = Act::Next;
             }
-            if rd.wheel < -70.0 {
+            // con HOJA, la ruedita va doblando la punta de abajo de a poco; al llegar al tope da vuelta la
+            // página. Si la soltás antes, la punta vuelve sola a su lugar.
+            let peel = self.store.page_anim == 2;
+            let thr = if peel { PEEL_THR } else { 70.0 };
+            let dt = (t - rd.peel_frame).clamp(0.0, 0.1) as f32;
+            rd.peel_frame = t;
+            if peel {
+                // no hay para dónde doblar: en la primera página para atrás, o con el capítulo terminado
+                if (rd.wheel > 0.0 && rd.first(dbl) == 0) || (rd.wheel < 0.0 && rd.ended.is_some()) {
+                    rd.wheel = 0.0;
+                }
+                if rd.wheel != 0.0 && t - rd.wheel_t > 0.3 {
+                    let back = (thr * 2.6 * dt).min(rd.wheel.abs());
+                    rd.wheel -= rd.wheel.signum() * back;
+                }
+                if rd.wheel != 0.0 {
+                    ui.ctx().request_repaint();
+                }
+            }
+            if rd.wheel <= -thr {
                 rd.wheel = 0.0;
+                rd.peel_commit = if peel { 1.0 } else { 0.0 };
                 act = Act::Next;
-            } else if rd.wheel > 70.0 {
+            } else if rd.wheel >= thr {
                 rd.wheel = 0.0;
+                rd.peel_commit = if peel { 1.0 } else { 0.0 };
                 act = Act::Prev;
             }
         }
@@ -573,7 +611,8 @@ impl App {
                 let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), if h > main.height() * 0.9 { (h - main.height()) / 2.0 + margin_y } else { 0.0 });
                 let pan = Vec2::new(rd.pan.x.clamp(-pan_max.x, pan_max.x), rd.pan.y.clamp(-pan_max.y, pan_max.y));
                 let anim = self.store.page_anim;
-                let a = ((t - rd.turn_time) / if anim == 2 { 0.62 } else { 0.45 }) as f32;
+                let ph1 = if anim == 2 { PEEL_SECS * (1.0 - rd.turn_peel.clamp(0.0, 1.0)) as f64 } else { 0.0 };
+                let a = ((t - rd.turn_time) / if anim == 2 { ph1 + FLIP_SECS } else { 0.45 }) as f32;
                 // mientras dura el cambio de página hay que seguir dibujando (si no, queda congelado en blanco
                 // hasta que muevas el mouse)
                 if a < 1.0 {
@@ -600,13 +639,33 @@ impl App {
                 };
                 let tid = |idx: usize| rd.tex.get(&idx).map(|tx| tx.id());
                 if flipping {
-                    // la hoja se da vuelta como en un tomo de papel (derecha a izquierda)
-                    let e = ease_out(a.clamp(0.0, 1.0));
+                    // la hoja se da vuelta como en un tomo de papel (derecha a izquierda): primero se dobla
+                    // la punta de abajo y después gira
+                    let el = t - rd.turn_time;
+                    let e = ease_out((((el - ph1) / FLIP_SECS) as f32).clamp(0.0, 1.0));
                     let n_all = rd.len();
                     let of = rd.turn_from;
                     let old: Vec<usize> = if dbl { (of..(of + 2).min(n_all)).collect() } else { vec![of] };
                     let fwd = rd.turn_dir > 0.0;
-                    if dbl && view.len() == 2 && old.len() == 2 {
+                    if el < ph1 {
+                        let k = rd.turn_peel + (1.0 - rd.turn_peel) * ease_out((el / ph1) as f32);
+                        if dbl && view.len() == 2 && old.len() == 2 {
+                            let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
+                            let right = Rect::from_min_size(Pos2::new(left.right() + 4.0, y), Vec2::new(widths[0], h));
+                            let (nl, nr, ol, or) = (view[1], view[0], old[1], old[0]);
+                            flat(ol, left);
+                            flat(or, right);
+                            if fwd {
+                                dog_ear(&p, left, tid(ol), tid(nl), tid(nr), true, k);
+                            } else {
+                                dog_ear(&p, right, tid(or), tid(nr), tid(nl), false, k);
+                            }
+                        } else {
+                            let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                            flat(old[0], pr);
+                            dog_ear(&p, pr, tid(old[0]), tid(view[0]), None, fwd, k);
+                        }
+                    } else if dbl && view.len() == 2 && old.len() == 2 {
                         // doble: la hoja de la izquierda gira sobre el lomo y cae del lado derecho
                         let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
                         let right = Rect::from_min_size(Pos2::new(left.right() + 4.0, y), Vec2::new(widths[0], h));
@@ -652,6 +711,27 @@ impl App {
                         }
                     }
                     x += w + 4.0;
+                }
+                // HOJA: la punta doblada mientras girás la ruedita (te avisa que estás por pasar)
+                if anim == 2 && !flipping && rd.wheel != 0.0 && rd.ended.is_none() {
+                    let k = ease_out((rd.wheel.abs() / PEEL_THR).clamp(0.0, 1.0));
+                    let fwd = rd.wheel < 0.0;
+                    let n_all = rd.len();
+                    let f = rd.first(dbl);
+                    let at = |i: Option<usize>| i.filter(|i| *i < n_all).and_then(|i| tid(i));
+                    if dbl && view.len() == 2 {
+                        let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
+                        let right = Rect::from_min_size(Pos2::new(left.right() + 4.0, y), Vec2::new(widths[0], h));
+                        if fwd {
+                            dog_ear(&p, left, tid(view[1]), at(Some(f + 3)), at(Some(f + 2)), true, k);
+                        } else {
+                            dog_ear(&p, right, tid(view[0]), at(f.checked_sub(2)), at(f.checked_sub(1)), false, k);
+                        }
+                    } else if let Some(&cur) = view.first() {
+                        let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                        let under = if fwd { at(Some(f + if dbl { 2 } else { 1 })) } else { at(f.checked_sub(1)) };
+                        dog_ear(&p, pr, tid(cur), under, None, fwd, k);
+                    }
                 }
                 if anim == 1 && a < 0.55 {
                     p.rect_filled(main, 0.0, alpha(WHITE, 0.85 * (1.0 - a / 0.55)));
@@ -2022,6 +2102,7 @@ impl App {
             }
             Act::Next | Act::Prev => {
                 let Some(rd) = self.reader.as_mut() else { return };
+                let peel = std::mem::take(&mut rd.peel_commit);
                 if rd.card_time + 2.5 > t {
                     rd.card_time = t - 10.0;
                 }
@@ -2061,6 +2142,8 @@ impl App {
                     rd.pan = Vec2::new(0.0, -1e6);
                 }
                 rd.turn_time = t;
+                rd.turn_peel = peel;
+                rd.wheel = 0.0;
                 self.save_progress();
             }
         }
