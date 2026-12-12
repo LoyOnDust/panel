@@ -381,6 +381,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("SEGUÍ LEYENDO", "KEEP READING"),
     ("SENTIDO", "DIRECTION"),
     ("SIGUE → (aleatorio)", "NEXT → (shuffle)"),
+    ("Varios temas seguidos no sonaron, así que paré la música. Probá de nuevo con ▶ (se vuelven a bajar) o tocá ACTUALIZAR en F3 › Música.", "Several tracks in a row didn't play, so I stopped the music. Try ▶ again (they'll download again) or tap UPDATE in F3 › Music."),
     ("SIGUE →", "NEXT →"),
     ("SIGUE", "UP NEXT"),
     ("SIMPLE", "SINGLE"),

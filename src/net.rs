@@ -53,6 +53,16 @@ pub fn get_text_with(url: &str, headers: &[(String, String)], delay_ms: u64) -> 
     rq.call().map_err(|e| e.to_string())?.body_mut().read_to_string().map_err(|e| e.to_string())
 }
 
+/// POST sin cuerpo (lo que piden algunos sitios WordPress para dar la lista de capítulos).
+pub fn post_text_with(url: &str, headers: &[(String, String)], delay_ms: u64) -> Result<String, String> {
+    throttle(url, delay_ms);
+    let mut rq = agent().post(url);
+    for (k, v) in headers {
+        rq = rq.header(k.as_str(), v.as_str());
+    }
+    rq.header("X-Requested-With", "XMLHttpRequest").send_empty().map_err(|e| e.to_string())?.body_mut().read_to_string().map_err(|e| e.to_string())
+}
+
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     if let Some(path) = url.strip_prefix("file:") {
         return std::fs::read(path).map_err(|e| e.to_string());

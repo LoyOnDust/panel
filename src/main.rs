@@ -582,7 +582,10 @@ impl App {
         use sources::TestStep;
         let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::<TestStep>::new()));
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let spec = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<sources::Spec>(&t).map_err(|e| tf!("el JSON no se entiende: {e}", "the JSON doesn't parse: {e}")));
+        let spec = std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| sources::resolve_extends(&t, &path.to_string_lossy()))
+            .and_then(|t| serde_json::from_str::<sources::Spec>(&t).map_err(|e| tf!("el JSON no se entiende: {e}", "the JSON doesn't parse: {e}")));
         match &spec {
             Err(e) => {
                 steps.lock().unwrap_or_else(|e| e.into_inner()).push(TestStep { ok: false, title: i18n::tr("Formato").into(), detail: e.clone() });

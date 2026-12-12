@@ -64,6 +64,9 @@ pub struct Spec {
     /// Opciones que elige quien la usa (por ejemplo el idioma). Cada elección define variables para las direcciones.
     #[serde(default)]
     pub options: Vec<SrcOption>,
+    /// Tema del que sale el resto ("madara"): se completa al instalar, así que acá ya viene resuelto.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub extends: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -161,6 +164,10 @@ pub struct Chapters {
     /// Si la lista viene en varias páginas: el enlace a la siguiente (por ejemplo "a.next@href").
     #[serde(default)]
     pub next_page: String,
+    /// Si en `url` no aparece ningún capítulo: se pide esta dirección por POST (sitios WordPress que
+    /// cargan la lista aparte, como "{series}/ajax/chapters/").
+    #[serde(default)]
+    pub post_url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -190,6 +197,10 @@ pub struct Pages {
     /// se lee ese JSON y se usan `item` e `image` como en las fuentes con API.
     #[serde(default)]
     pub json_attr: String,
+    /// Páginas que arman la lista con un script ("images": [...]): textos que van justo antes de la lista
+    /// en el código de la página; se toma la lista que sigue y cada elemento es una imagen.
+    #[serde(default)]
+    pub script_after: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -507,7 +518,12 @@ pub fn for_url(url: &str) -> Option<Spec> {
 
 /// Encabezados para bajar algo de esa dirección (vacío si no es de ninguna fuente).
 pub fn headers_for(url: &str) -> Vec<(String, String)> {
-    for_url(url).map(|s| s.headers.into_iter().collect()).unwrap_or_default()
+    for_url(url).map(|s| spec_headers(&s)).unwrap_or_default()
+}
+
+/// Los encabezados de la fuente, con {base} reemplazado (los temas dicen "Referer": "{base}/").
+fn spec_headers(spec: &Spec) -> Vec<(String, String)> {
+    spec.headers.iter().map(|(k, v)| (k.clone(), v.replace("{base}", spec.base.trim_end_matches('/')))).collect()
 }
 
 /// Nombre de la fuente de una serie ("WeebCentral"), para los textos.
@@ -609,9 +625,63 @@ fn sibling(index: &str, file: &str) -> String {
 }
 
 /// Baja una fuente del repositorio, revisa que se entienda y la deja instalada.
+/// Donde están los temas para todos (si el repo de la fuente no trae el suyo).
+pub const THEMES_URL: &str = "https://raw.githubusercontent.com/LoyOnDust/panel-fuentes-plantilla/main/temas";
+
+/// Junta `over` encima de `base` (los objetos se mezclan campo por campo; lo demás, gana `over`).
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(b), Value::Object(o)) => {
+            for (k, v) in o {
+                match b.get_mut(&k) {
+                    Some(bv) if bv.is_object() && v.is_object() => merge(bv, v),
+                    _ => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o,
+    }
+}
+
+/// Si la fuente dice "extends": "madara", la completa con ese tema: primero el de la carpeta temas/
+/// junto a la fuente (o al index.json), si no el de la plantilla pública. Lo que diga la fuente gana.
+pub fn resolve_extends(txt: &str, origin: &str) -> Result<String, String> {
+    let mut v: Value = serde_json::from_str(txt).map_err(|e| e.to_string())?;
+    for _ in 0..3 {
+        let Some(name) = v.get("extends").and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()) else { break };
+        if safe_id(&name) != name {
+            return Err(tf!("tema raro: {name}", "odd theme: {name}"));
+        }
+        // junto al index.json (temas/) o, si la fuente está en fuentes/, un nivel más arriba
+        let file = format!("temas/{name}.json");
+        let up = origin.replace('\\', "/").rsplit_once("/fuentes/").map(|(root, _)| format!("{root}/{file}"));
+        let theme_txt = read_any(&sibling(origin, &file))
+            .or_else(|e| up.as_deref().map(read_any).unwrap_or(Err(e)))
+            .or_else(|_| read_any(&format!("{THEMES_URL}/{name}.json"))).map_err(|_| tf!("no encontré el tema «{name}»", "theme «{name}» not found"))?;
+        let mut theme: Value = serde_json::from_str(&theme_txt).map_err(|e| tf!("el tema «{name}» no se entiende: {e}", "theme «{name}» doesn't parse: {e}"))?;
+        if let Some(o) = v.as_object_mut() {
+            o.remove("extends");
+            o.remove("$schema");
+        }
+        if let Some(t) = theme.as_object_mut() {
+            t.remove("$schema");
+            t.remove("version");
+        }
+        merge(&mut theme, v);
+        v = theme;
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("$schema");
+    }
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
 pub fn install(repo_loc: &str, entry: &RepoEntry) -> Result<Spec, String> {
     let idx = repo_index(repo_loc);
-    let txt = read_any(&sibling(&idx, &entry.file))?;
+    let src = sibling(&idx, &entry.file);
+    let txt = resolve_extends(&read_any(&src)?, &idx)?;
     let spec: Spec = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", entry.file))?;
     validate(&spec)?;
     std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
@@ -720,7 +790,7 @@ fn fill(tpl: &str, vars: &[(&str, String)]) -> String {
 }
 
 fn get(spec: &Spec, url: &str, extra: &BTreeMap<String, String>) -> Result<String, String> {
-    let mut h: Vec<(String, String)> = spec.headers.clone().into_iter().collect();
+    let mut h: Vec<(String, String)> = spec_headers(spec);
     h.extend(extra.clone());
     crate::net::get_text_with(url, &h, spec.delay_ms)
 }
@@ -859,6 +929,15 @@ pub fn chapters_with(spec: &Spec, series_url: &str) -> Result<Vec<ChapterRef>, S
         let first = url_of(&spec, &c.url, &own(0));
         let mut html = get(&spec, &first, &BTreeMap::new())?;
         let mut all = parse_chapters(&spec, &html);
+        if all.is_empty() && !c.post_url.is_empty() {
+            let mut h: Vec<(String, String)> = spec_headers(&spec);
+            h.retain(|(k, _)| !k.eq_ignore_ascii_case("referer"));
+            h.push(("Referer".into(), series_url.to_string()));
+            if let Ok(txt) = crate::net::post_text_with(&url_of(&spec, &c.post_url, &own(0)), &h, spec.delay_ms) {
+                all = parse_chapters(&spec, &txt);
+                html = txt;
+            }
+        }
         // lista en varias páginas: se siguen los enlaces "siguiente" (con un tope)
         if !c.next_page.is_empty() {
             let mut seen = std::collections::HashSet::from([first.clone()]);
@@ -932,7 +1011,80 @@ pub fn pages_with(spec: &Spec, chapter_url: &str) -> Result<Vec<String>, String>
     Ok(out)
 }
 
+/// Base64 común (lo justo para leer scripts escondidos; lo que no entiende lo saltea).
+fn b64_decode(s: &str) -> Vec<u8> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let (mut out, mut acc, mut bits) = (vec![], 0u32, 0u32);
+    for c in s.bytes().filter_map(val) {
+        acc = (acc << 6) | c;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+/// La lista JSON ("[...]" o "{...}") que empieza después de `marker` en `txt`.
+fn json_after(txt: &str, marker: &str) -> Option<Value> {
+    let at = txt.find(marker)? + marker.len();
+    let rest = &txt[at..];
+    let start = rest.find(['[', '{'])?;
+    let (open, close) = if rest[start..].starts_with('[') { ('[', ']') } else { ('{', '}') };
+    let (mut depth, mut in_str, mut esc) = (0i32, false, false);
+    for (i, ch) in rest[start..].char_indices() {
+        if in_str {
+            match ch {
+                _ if esc => esc = false,
+                '\\' => esc = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            c if c == open => depth += 1,
+            c if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return serde_json::from_str(&rest[start..start + i + 1]).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn parse_pages(spec: &Spec, html: &str) -> Vec<String> {
+    if !spec.pages.script_after.is_empty() {
+        // a veces el script viene escondido en base64 (src="data:text/javascript;base64,...")
+        let mut txt = html.to_string();
+        for part in html.split("data:text/javascript;base64,").skip(1) {
+            let b64: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')).collect();
+            txt.push_str(&String::from_utf8_lossy(&b64_decode(&b64)));
+        }
+        for m in &spec.pages.script_after {
+            if let Some(Value::Array(a)) = json_after(&txt, m) {
+                let v: Vec<String> = a.iter().filter_map(|x| x.as_str().map(|s| s.to_string()).or_else(|| jpick(x, x, &spec.pages.image))).filter(|s| !s.is_empty()).map(|u| abs(spec, &u)).collect();
+                if v.len() >= 2 {
+                    return v;
+                }
+            }
+        }
+    }
     let doc = Html::parse_document(html);
     if !spec.pages.json_attr.is_empty() {
         if let Some(txt) = pick(doc.root_element(), &spec.pages.json_attr) {
@@ -1774,6 +1926,53 @@ mod probar_tests {
         let p = std::env::var("PANEL_PROBAR").expect("PANEL_PROBAR");
         let spec: super::Spec = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         super::test_source(&spec, &|s| println!("{} {} · {}", if s.ok { "✓" } else { "✗" }, s.title, s.detail));
+    }
+}
+
+#[cfg(test)]
+mod temas_tests {
+    use super::*;
+
+    #[test]
+    fn extends_completa_con_el_tema_de_la_carpeta() {
+        let root = std::env::temp_dir().join(format!("panel_temas_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("temas")).unwrap();
+        std::fs::create_dir_all(root.join("fuentes")).unwrap();
+        std::fs::write(
+            root.join("temas/mitema.json"),
+            r#"{"id":"tema","name":"Tema","version":3,"base":"https://x","delay_ms":900,"headers":{"Referer":"{base}/"},
+            "browse":{"url":"{base}/b?q={query}","item":"div.s","title":"a"},"chapters":{"url":"{series}/","item":"li","name":"a"},"pages":{"url":"{chapter}","images":["img"]}}"#,
+        )
+        .unwrap();
+        let src = r#"{"$schema":"../fuente.schema.json","id":"misitio","name":"Mi Sitio","extends":"mitema","base":"https://misitio.com","browse":{"title":"h3"}}"#;
+        let file = root.join("fuentes/misitio.json");
+        // desde un archivo dentro de fuentes/ (el probador)
+        let txt = resolve_extends(src, &file.to_string_lossy()).unwrap();
+        let spec: Spec = serde_json::from_str(&txt).unwrap();
+        assert_eq!(spec.id, "misitio");
+        assert_eq!(spec.base, "https://misitio.com");
+        assert_eq!(spec.browse.title, "h3");
+        assert_eq!(spec.browse.item, "div.s");
+        assert_eq!(spec.delay_ms, 900);
+        assert!(spec.extends.is_empty());
+        assert_eq!(spec_headers(&spec), vec![("Referer".to_string(), "https://misitio.com/".to_string())]);
+        // desde el index.json de la raíz (al instalar desde un repo)
+        assert!(resolve_extends(src, &root.join("index.json").to_string_lossy()).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paginas_desde_un_script() {
+        let mut spec: Spec = serde_json::from_str(r#"{"id":"t","name":"T","base":"https://x.com","browse":{"url":"","item":"a","title":""},"chapters":{"url":"","item":"a","name":""},"pages":{"url":"{chapter}","script_after":["\"images\""]}}"#).unwrap();
+        let html = r#"<script>ts_reader.run({"sources":[{"source":"S1","images":["https://x.com/1.jpg","https://x.com/2.jpg"]}]});</script>"#;
+        assert_eq!(parse_pages(&spec, html), vec!["https://x.com/1.jpg", "https://x.com/2.jpg"]);
+        // escondido en base64
+        // "ts_reader.run({"images":["/a.jpg","/b.jpg"]})" en base64
+        let b64 = "dHNfcmVhZGVyLnJ1bih7ImltYWdlcyI6WyIvYS5qcGciLCIvYi5qcGciXX0p";
+        let html = format!(r#"<script src="data:text/javascript;base64,{b64}"></script>"#);
+        assert_eq!(parse_pages(&spec, &html), vec!["https://x.com/a.jpg", "https://x.com/b.jpg"]);
+        spec.pages.script_after.clear();
+        assert!(parse_pages(&spec, &html).is_empty());
     }
 }
 

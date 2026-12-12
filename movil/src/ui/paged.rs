@@ -161,10 +161,11 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
             rd.page = pg;
             rd.flip = None;
         }
-        // el zoom no deja que la hoja se vaya de la pantalla
+        // el zoom no deja que la hoja se vaya de la pantalla, pero arriba y abajo deja un margen
+        // para correr el borde de la hoja hacia el centro y leer cómodo los globitos de las puntas
         let base = fit(r, ratio_of(rd.page));
         let mx = ((base.width() * rd.zoom - r.width()) / 2.0).max(0.0);
-        let my = ((base.height() * rd.zoom - r.height()) / 2.0).max(0.0);
+        let my = if rd.zoom > 1.01 { ((base.height() * rd.zoom - r.height()) / 2.0).max(0.0) + r.height() * 0.18 } else { 0.0 };
         rd.pan_x = rd.pan_x.clamp(-mx, mx);
         rd.pan_y = rd.pan_y.clamp(-my, my);
         if !zoomed && rd.flip.is_none() {

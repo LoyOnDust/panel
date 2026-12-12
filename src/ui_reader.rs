@@ -309,7 +309,7 @@ impl App {
         }
         // F1 menú · M pausa música · N siguiente tema
         let typing = ui.ctx().egui_wants_keyboard_input();
-        let (f1, mk, nk) = ui.input(|i| (i.key_pressed(egui::Key::F1), i.key_pressed(egui::Key::M) && !i.modifiers.ctrl, i.key_pressed(egui::Key::N) && !i.modifiers.ctrl));
+        let (f1, mk, nk) = ui.input(|i| (i.key_pressed(egui::Key::F1), !typing && i.key_pressed(egui::Key::M) && !i.modifiers.ctrl, !typing && i.key_pressed(egui::Key::N) && !i.modifiers.ctrl));
         if !typing {
             let br = self.store.yt_browser.clone();
             if f1 {
@@ -542,7 +542,10 @@ impl App {
                 let h = h_fit * scale * zoom;
                 let widths: Vec<f32> = sizes.iter().map(|s| s.x / s.y * h).collect();
                 let tw: f32 = widths.iter().sum::<f32>() + 4.0 * (widths.len() as f32 - 1.0);
-                let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), ((h - main.height()) / 2.0 + 40.0).max(0.0));
+                // arriba y abajo hay margen de sobra: con zoom se puede llevar el borde de la hoja hasta
+                // cerca del centro y leer cómodo lo de las puntas
+                let margin_y = (main.height() * 0.2).max(80.0);
+                let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), if h > main.height() * 0.9 { (h - main.height()) / 2.0 + margin_y } else { 0.0 });
                 let pan = Vec2::new(rd.pan.x.clamp(-pan_max.x, pan_max.x), rd.pan.y.clamp(-pan_max.y, pan_max.y));
                 let anim = self.store.page_anim;
                 let a = ((t - rd.turn_time) / if anim == 2 { 0.62 } else { 0.45 }) as f32;

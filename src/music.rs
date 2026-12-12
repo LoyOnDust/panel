@@ -74,6 +74,10 @@ pub struct Music {
     pub busy_dl: bool,
     /// Al reanudar la cola guardada: arrancar el tema en este segundo.
     pub resume_at: Option<f32>,
+    /// Cuándo arrancó el tema actual y qué archivo es (para darse cuenta si "terminó" sin sonar).
+    started: Option<(std::time::Instant, PathBuf)>,
+    /// Temas seguidos que no sonaron: a los 3 se frena (antes saltaba de tema en tema sin parar).
+    fails: u32,
     /// Aleatorio y repetir (0 no · 1 toda la cola · 2 este tema).
     pub shuffle: bool,
     pub repeat: u8,
@@ -376,9 +380,14 @@ fn audio_thread(rx: Receiver<Cmd>, shared: Arc<Shared>, ctx: egui::Context, volu
                 if let Some(p) = player.take() {
                     p.stop();
                 }
-                let Ok(file) = std::fs::File::open(&path) else { continue };
+                let Ok(file) = std::fs::File::open(&path) else {
+                    shared.state.store(4, Ordering::Relaxed);
+                    ctx.request_repaint();
+                    continue;
+                };
                 let Ok(dec) = Decoder::try_from(file) else {
-                    shared.state.store(3, Ordering::Relaxed);
+                    shared.state.store(4, Ordering::Relaxed);
+                    ctx.request_repaint();
                     continue;
                 };
                 let dur = dec.total_duration().map(|d| d.as_millis() as u32).unwrap_or(0);
@@ -464,6 +473,8 @@ impl Music {
             ytdlp_status: None,
             busy_dl: false,
             resume_at: None,
+            started: None,
+            fails: 0,
             shuffle: false,
             repeat: 0,
             shuf_next: None,
@@ -808,6 +819,7 @@ impl Music {
                     }
                     match path {
                         Ok(p) if cur.as_deref() == Some(id.as_str()) => {
+                            self.started = Some((std::time::Instant::now(), p.clone()));
                             let _ = self.tx.send(Cmd::Play(p));
                             if let Some(secs) = self.resume_at.take() {
                                 if secs > 2.0 {
@@ -820,7 +832,10 @@ impl Music {
                             }
                         }
                         Ok(_) => {}
-                        Err(e) if cur.as_deref() == Some(id.as_str()) => toasts.push(tf!("No pude reproducir: {e}", "Couldn't play: {e}")),
+                        Err(e) if cur.as_deref() == Some(id.as_str()) => {
+                            self.started = None;
+                            toasts.push(tf!("No pude reproducir: {e}", "Couldn't play: {e}"))
+                        }
                         Err(_) => {}
                     }
                 }
@@ -836,9 +851,32 @@ impl Music {
                 }
             }
         }
-        // terminó el tema: sigue con el próximo
-        if !self.remote && self.state() == 3 && self.loading.is_none() {
+        // sonó un rato de verdad: se olvidan las fallas
+        if self.fails > 0 && self.state() == 1 && self.position().0 > 5.0 {
+            self.fails = 0;
+        }
+        // terminó el tema: sigue con el próximo. Si "terminó" sin llegar a sonar (archivo roto o vacío,
+        // que pasa a veces cuando YouTube cambia algo al entrar con tu cuenta), el archivo se borra para
+        // bajarlo de nuevo, y a la tercera falla seguida se frena en vez de saltar de tema en tema sin parar.
+        let st = self.state();
+        if !self.remote && (st == 3 || st == 4) && self.loading.is_none() {
             self.shared.state.store(0, Ordering::Relaxed);
+            let quick = self.started.as_ref().is_some_and(|(t, _)| t.elapsed().as_secs_f32() < 3.0) && self.position().0 < 1.5;
+            if st == 4 || quick {
+                if let Some((_, p)) = self.started.take() {
+                    if p.starts_with(crate::offline::music_dir()) {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+                self.fails += 1;
+                if self.fails >= 3 {
+                    self.fails = 0;
+                    self.msg = i18n::tr("Varios temas seguidos no sonaron, así que paré la música. Probá de nuevo con ▶ (se vuelven a bajar) o tocá ACTUALIZAR en F3 › Música.").into();
+                    toasts.push(self.msg.clone());
+                    return toasts;
+                }
+            }
+            self.started = None;
             match (self.repeat, self.idx) {
                 (2, Some(i)) => self.play_index(i, browser),
                 _ => self.next(browser),
