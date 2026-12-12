@@ -106,6 +106,12 @@ pub struct Reader {
     pub pan_y: f32,
     /// Se está preguntando para qué lado se lee.
     pub dir_sheet: bool,
+    /// Cuándo se abrió (para el cartel del capítulo y para no tomar el toque que lo abrió).
+    pub opened: f64,
+    /// Arrancar desde el final (al volver deslizando desde el capítulo siguiente).
+    pub at_end: bool,
+    /// Cuánto se tiró más allá del principio (para volver al capítulo anterior).
+    pub under: f32,
 }
 
 /// Una hoja pasándose: de `from` a `to`, con `a` de 0 (apoyada) a 1 (pasada).
@@ -198,6 +204,8 @@ pub struct App {
     pub tapped_cover: Option<egui::Rect>,
     /// Entrada a la ficha: desde dónde viene la portada y cuándo empezó.
     pub ficha_from: Option<(egui::Rect, f64)>,
+    /// Cuándo se abrió la última pantalla (un "atrás" pegado a eso no la cierra).
+    pub pushed_at: f64,
     pub busy: Option<String>,
     pub ani_busy: bool,
     /// El código de AniList que se pegó.
@@ -277,6 +285,7 @@ impl App {
             tab_anim: None,
             tapped_cover: None,
             ficha_from: None,
+            pushed_at: 0.0,
             busy: None,
             ani_busy: false,
             ani_code: String::new(),
@@ -775,6 +784,18 @@ impl App {
     }
 
     /// Abre el lector en un capítulo (en la página donde quedaste si es el mismo).
+    /// Abre el capítulo anterior desde su última página (al deslizar hacia atrás en la primera).
+    pub fn open_reader_at_end(&mut self, si: usize, ch: usize) {
+        self.open_reader(si, ch);
+        if let Some(rd) = self.reader.as_mut() {
+            rd.at_end = true;
+            rd.positioned = false;
+            rd.start_page = 0;
+            rd.page = 0;
+            rd.seen = 0;
+        }
+    }
+
     pub fn open_reader(&mut self, si: usize, ch: usize) {
         let Some(c) = self.store.series.get(si).and_then(|s| s.chapters.get(ch)).cloned() else { return };
         let token = self.next_token();
@@ -819,8 +840,12 @@ impl App {
             drag_dx: 0.0,
             pan_y: 0.0,
             dir_sheet: false,
+            opened: self.now,
+            at_end: false,
+            under: 0.0,
         });
         self.push(Screen::Reader);
+        self.pushed_at = self.now;
     }
 
     /// Vuelve a pedir el capítulo abierto (si falló).
@@ -1172,7 +1197,7 @@ impl eframe::App for App {
             } else if self.stack.is_empty() && self.tab == Screen::Settings && self.cfg_sec != 0 {
                 // dentro de una categoría de Ajustes, "atrás" vuelve al resumen
                 self.cfg_sec = 0;
-            } else if !self.stack.is_empty() {
+            } else if !self.stack.is_empty() && t - self.pushed_at > 0.5 {
                 self.back();
             }
         }

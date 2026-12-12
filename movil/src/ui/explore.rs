@@ -118,8 +118,9 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     title_band(&p, r, i18n::tr("EXPLORAR"));
     let installed = sources::installed();
     let lib = crate::app::LIB;
-    let all = app.explore.src == sources::ALL;
-    if app.explore.src != lib && !all && sources::by_id(&app.explore.src).is_none() {
+    // TODAS ya no existe (el buscador de arriba busca en todas): si quedó elegida, vuelve a MIS MANGAS
+    let all = false;
+    if app.explore.src != lib && sources::by_id(&app.explore.src).is_none() {
         app.explore.src = lib.to_string();
     }
     // el buscador de arriba busca en tus mangas y en todas tus fuentes a la vez (era la pestaña BUSCAR)
@@ -145,9 +146,6 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let ty = sr.bottom() + 14.0;
     let mut pick: Option<String> = None;
     let mut tabs: Vec<(String, String)> = vec![(lib.to_string(), i18n::tr("MIS MANGAS").to_string())];
-    if installed.len() > 1 {
-        tabs.push((sources::ALL.to_string(), i18n::tr("TODAS").to_string()));
-    }
     tabs.extend(installed.iter().map(|s| (s.id.clone(), s.name.to_uppercase())));
     let tab_w = |n: &str| n.chars().count() as f32 * 9.0 + 32.0;
     let total: f32 = tabs.iter().map(|(_, n)| tab_w(n) + 10.0).sum::<f32>() + 24.0;
