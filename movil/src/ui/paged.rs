@@ -117,27 +117,26 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
                                 rd.flip = None;
                             }
                             rd.flip = Some(Flip { from, to, a, settle: None });
+                            rd.over = 0.0;
+                            rd.under = 0.0;
                         }
                     }
                     _ => {
+                        // la barrita sigue al dedo: para un lado se llena, para el otro se vacía
                         // en la tarjeta del final, seguir avanzando abre el capítulo siguiente
-                        if fwd && rd.page == n && rd.drag_dx.abs() > r.width() * 0.35 {
-                            rd.over = 1.0;
-                        }
+                        rd.over = if fwd && rd.page == n { (rd.drag_dx.abs() - 6.0).max(0.0) * 0.9 } else { 0.0 };
                         // en la primera hoja, seguir para atrás vuelve al capítulo anterior (desde el final)
-                        if !fwd && rd.page == 0 {
-                            rd.under = (rd.drag_dx.abs() - 6.0).max(0.0) * 0.9;
-                        }
+                        rd.under = if !fwd && rd.page == 0 { (rd.drag_dx.abs() - 6.0).max(0.0) * 0.9 } else { 0.0 };
                         rd.flip = None;
                     }
                 }
             }
         }
         if resp.drag_stopped() {
-            if rd.over > 0.0 {
+            if rd.over >= super::reader::PULL {
                 go_next_chapter = true;
-                rd.over = 0.0;
             }
+            rd.over = 0.0;
             if rd.under >= super::reader::PULL {
                 go_prev_chapter = true;
             }
@@ -311,8 +310,9 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
     }
 
     // ---------- barras ----------
-    let under = app.reader.as_ref().map(|r| r.under).unwrap_or(0.0);
+    let (under, over) = app.reader.as_ref().map(|r| (r.under, r.over)).unwrap_or_default();
     under_hint(app, &ui.painter_at(r), r, under, ch);
+    over_hint(&ui.painter_at(r), r, over, ch + 1 >= app.store.series[si].chapters.len());
     let chname = app.store.series[si].chapters.get(ch).map(|c| c.name.clone()).unwrap_or_default();
     title_card(app, ui, r, t, num, title, &chname);
     let (bars, sheet, dir_sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet, r.dir_sheet)).unwrap_or_default();
@@ -405,4 +405,4 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize) {
 }
 
 /// Lo que se usa del lector vertical.
-use super::reader::{chapters_sheet, end_card, reader_bar, switch_mode, title_card, under_hint};
+use super::reader::{chapters_sheet, end_card, over_hint, reader_bar, switch_mode, title_card, under_hint};

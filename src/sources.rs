@@ -268,6 +268,10 @@ pub struct Group {
     /// O pedirlas al sitio (por ejemplo los géneros de una API).
     #[serde(default)]
     pub options_from: Option<OptionsFrom>,
+    /// Valor que se manda si no se eligió ninguno (sitios que lo piden siempre, como WEBTOON con
+    /// `genreTab=ALL`).
+    #[serde(default)]
+    pub default: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -356,6 +360,7 @@ pub const SUGGESTED: &[(&str, &str, &str)] = &[
     ("mangadex", "MangaDex", "Español, inglés y más · elegís el idioma"),
     ("weebcentral", "WeebCentral", "Inglés · catálogo enorme y al día"),
     ("mangapluscreators", "MANGA Plus Creators", "Español e inglés · mangas de autores de la comunidad (de Shueisha)"),
+    ("webtoon-canvas", "WEBTOON CANVAS", "Español, inglés y más · webtoons y cómics de la comunidad"),
 ];
 
 /// Dónde está el repositorio de Panel (vacío si no hay).
@@ -814,24 +819,27 @@ pub fn browse_url(spec: &Spec, q: &Query, offset: usize) -> String {
     };
     let order = b.order_values.clone().map(|o| if q.ascending { o[0].clone() } else { o[1].clone() }).unwrap_or_default();
     let mut filt = String::new();
-    let mut add = |param: &str, vals: &[String]| {
+    let mut add = |param: &str, vals: &[String], default: &str| {
         if param.is_empty() {
             return;
+        }
+        if vals.is_empty() && !default.is_empty() {
+            filt += &format!("&{param}={}", enc(default));
         }
         for v in vals {
             filt += &format!("&{param}={}", enc(v));
         }
     };
     if let Some(g) = &f.types {
-        add(&g.param, &q.types);
+        add(&g.param, &q.types, &g.default);
     }
     if let Some(g) = &f.status {
-        add(&g.param, &q.status);
+        add(&g.param, &q.status, &g.default);
     }
     if let Some(g) = &f.tags {
-        add(&g.param, &q.include);
+        add(&g.param, &q.include, &g.default);
         let ex: Vec<String> = q.exclude.iter().cloned().chain(f.always_exclude.iter().cloned()).collect();
-        add(&g.exclude_param, &ex);
+        add(&g.exclude_param, &ex, "");
     }
     let ps = b.page_size.max(1);
     let query_part = if clean.trim().is_empty() || b.query_param.is_empty() { String::new() } else { format!("&{}={}", b.query_param, enc(clean.trim())) };
@@ -1947,6 +1955,140 @@ mod probar_tests {
         let p = std::env::var("PANEL_PROBAR").expect("PANEL_PROBAR");
         let spec: super::Spec = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         super::test_source(&spec, &|s| println!("{} {} · {}", if s.ok { "✓" } else { "✗" }, s.title, s.detail));
+    }
+}
+
+#[cfg(test)]
+mod webtoon_tests {
+    use super::*;
+
+    const SPEC: &str = r##"{
+  "id": "webtoon-canvas",
+  "name": "WEBTOON CANVAS",
+  "lang": "multi",
+  "version": 1,
+  "base": "https://www.webtoons.com",
+  "hosts": ["webtoon-phinf.pstatic.net", "swebtoon-phinf.pstatic.net"],
+  "delay_ms": 300,
+  "headers": {
+    "Referer": "https://www.webtoons.com/"
+  },
+  "series_path": "/canvas/",
+  "nsfw": false,
+  "options": [
+    {
+      "id": "lang",
+      "name": "Idioma",
+      "default": 0,
+      "choices": [
+        { "name": "Español", "vars": { "lang": "es" } },
+        { "name": "English", "vars": { "lang": "en" } },
+        { "name": "Français", "vars": { "lang": "fr" } },
+        { "name": "Deutsch", "vars": { "lang": "de" } }
+      ]
+    }
+  ],
+  "browse": {
+    "url": "{base}/{lang}/canvas/list?sortOrder={sort}&page={page}{filters}",
+    "search_url": "{base}/{lang}/search/canvas?keyword={query}&page={page}",
+    "page_size": 20,
+    "item": "a.challenge_item, a._card_item",
+    "title": "p.subj | strong.title",
+    "link": "@href",
+    "cover": "img@src"
+  },
+  "filters": {
+    "sorts": [
+      ["Populares", "MANA"],
+      ["Más me gusta", "LIKEIT"],
+      ["Actualizados", "UPDATE"]
+    ],
+    "tags": {
+      "param": "genreTab",
+      "default": "ALL",
+      "options": [
+        ["Romance", "ROMANCE"],
+        ["Vida cotidiana", "SLICE_OF_LIFE"],
+        ["Drama", "DRAMA"],
+        ["Fantasía", "FANTASY"],
+        ["Comedia", "COMEDY"],
+        ["Ciencia ficción", "SF"],
+        ["Terror", "HORROR"],
+        ["Acción", "ACTION"],
+        ["Suspenso", "THRILLER"],
+        ["Conmovedor", "HEARTWARMING"],
+        ["Superhéroes", "SUPER_HERO"],
+        ["Histórico", "HISTORICAL"],
+        ["Deportes", "SPORTS"],
+        ["Informativo", "TIPTOON"],
+        ["Paranormal", "SUPERNATURAL"],
+        ["Historia corta", "SHORT_STORY"],
+        ["Postapocalíptico", "POST_APOCALYPTIC"],
+        ["Zombis", "ZOMBIES"],
+        ["Escuela", "SCHOOL"],
+        ["Animales", "ANIMALS"],
+        ["Crimen y misterio", "CRIME_MYSTERY"],
+        ["Inspirador", "INSPIRATIONAL"],
+        ["Todas las edades", "ALL_AGES"],
+        ["Fantasía romántica", "ROMANTIC_FANTASY"],
+        ["LGBTQ+", "BL_GL"]
+      ]
+    }
+  },
+  "rows": [
+    { "name": "RECIÉN SALIDOS", "sort": "UPDATE" }
+  ],
+  "chapters": {
+    "url": "{series}",
+    "item": "li._episodeItem",
+    "name": "span.subj > span",
+    "link": "a@href",
+    "date": "span.date",
+    "newest_first": true,
+    "next_page": ".paginate a[aria-current=true] + a@href"
+  },
+  "pages": {
+    "url": "{chapter}",
+    "images": ["#_imageList img"],
+    "attrs": ["data-url", "src"]
+  },
+  "details": {
+    "title": "h3._challengeTitle | h1.subj",
+    "synopsis": "p.summary",
+    "genres": "div.info p.genre | p.genre"
+  }
+}"##;
+
+    fn spec() -> Spec {
+        // copia de panel-fuentes/webtoon-canvas.json
+        serde_json::from_str(SPEC).unwrap()
+    }
+
+    #[test]
+    fn webtoon_lista_capitulos_y_paginas() {
+        let spec = spec();
+        let list = r#"<div class="challenge_lst"><ul><li><a href="https://www.webtoons.com/es/canvas/te-quiero/list?title_no=690399" class="challenge_item"><span class="img_area"><img src="https://webtoon-phinf.pstatic.net/a.jpg?type=f164_164" alt="Te quiero"></span><p class="genre">Romance</p><p class="subj">Te quiero</p></a></li></ul></div>"#;
+        let v = parse_browse(&spec, list);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].title, "Te quiero");
+        assert!(v[0].url.contains("title_no=690399"));
+        let search = r#"<a href="https://www.webtoons.com/es/canvas/mi-dulce/list?title_no=759586" class="link _card_item"><div class="image_wrap"><img src="https://webtoon-phinf.pstatic.net/b.png"></div><div class="info_text"><strong class="title">Mi dulce, dulce amor</strong></div></a>"#;
+        assert_eq!(parse_browse(&spec, search)[0].title, "Mi dulce, dulce amor");
+        let eps = r##"<ul id="_listUl"><li class="_episodeItem detail_list_item"><a href="https://www.webtoons.com/es/canvas/te-quiero/ep-121/viewer?title_no=690399&amp;episode_no=199" class="detail_list_link"><span class="subj"><span>EP 121</span><em class="tx_up">NUEVO</em></span><span class="date">12 dic. 2026</span></a></li></ul>
+            <div class="paginate"><a href="#" class="pg_page" aria-current="true"><span>1</span></a><a href="/es/canvas/te-quiero/list?title_no=690399&amp;page=2" class="pg_page"><span>2</span></a></div>"##;
+        let ch = parse_chapters(&spec, eps);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0].name, "EP 121");
+        assert!(ch[0].url.ends_with("episode_no=199"));
+        let doc = Html::parse_document(eps);
+        assert_eq!(pick(doc.root_element(), &spec.chapters.next_page).as_deref(), Some("/es/canvas/te-quiero/list?title_no=690399&page=2"));
+        let viewer = r#"<div id="_imageList"><img src="x" data-url="https://webtoon-phinf.pstatic.net/1.png?type=opti" class="_images"><img src="y" data-url="https://webtoon-phinf.pstatic.net/2.png?type=opti" class="_images"></div>"#;
+        assert_eq!(parse_pages(&spec, viewer).len(), 2);
+        // sin género elegido va genreTab=ALL (WEBTOON lo pide siempre); con uno, ese
+        let u = browse_url(&spec, &Query { sort: "MANA".into(), ..Default::default() }, 0);
+        assert!(u.ends_with("sortOrder=MANA&page=1&genreTab=ALL"), "{u}");
+        let u = browse_url(&spec, &Query { sort: "MANA".into(), include: vec!["DRAMA".into()], ..Default::default() }, 20);
+        assert!(u.ends_with("page=2&genreTab=DRAMA"), "{u}");
     }
 }
 

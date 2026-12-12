@@ -180,12 +180,6 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     m.add_triangle(0, 1, 2);
     m.add_triangle(0, 2, 3);
     p.add(Shape::mesh(m));
-    // etiqueta
-    let lab = tf!("SEGUÍ LEYENDO · {}/{}", "KEEP READING · {}/{}", app.hero + 1, reading.len());
-    let g = p.layout_no_wrap(lab, dela(11.0), WHITE);
-    let lr = Rect::from_min_size(Pos2::new(r.left() + 16.0, r.top() + 38.0), g.size() + Vec2::new(20.0, 8.0));
-    skew_box(&p, lr, 8.0, INK, Stroke::NONE);
-    p.galley(lr.min + Vec2::new(10.0, 4.0), g, WHITE);
     // número del episodio que se llena con el avance del capítulo
     let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
     let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_else(|| "1".into());

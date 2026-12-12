@@ -383,6 +383,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("SIGUE → (aleatorio)", "NEXT → (shuffle)"),
     ("1 carpeta", "1 folder"),
     ("INICIO", "HOME"),
+    ("Español, inglés y más · webtoons y cómics de la comunidad", "Spanish, English and more · community webtoons and comics"),
     ("≡ CAPÍTULOS", "≡ CHAPTERS"),
     ("soltá: capítulo anterior", "release: previous chapter"),
     ("es el primer capítulo", "this is the first chapter"),

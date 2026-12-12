@@ -126,7 +126,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             if rd.scroll <= 0.5 && du < 0.0 && rd.zoom <= 1.05 && rd.over <= 0.0 {
                 rd.under += -du * rd.zoom;
             } else if rd.under > 0.0 {
-                rd.under = (rd.under + du * rd.zoom).max(0.0);
+                rd.under = (rd.under - du * rd.zoom).max(0.0);
             } else if rd.scroll >= end_scroll - 0.5 && du > 0.0 && rd.finished && t - rd.finish_t > 0.8 {
                 rd.over += du * rd.zoom;
             } else if rd.over > 0.0 {
@@ -250,14 +250,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             return;
         }
     }
-    if over > 4.0 {
-        let k = (over / PULL).min(1.0);
-        let br = Rect::from_min_size(Pos2::new(r.left() + 30.0, r.bottom() - 64.0), Vec2::new(r.width() - 60.0, 34.0));
-        skew_box(&p, br, 8.0, INK, Stroke::new(2.0, WHITE));
-        skew_box(&p, Rect::from_min_size(br.min, Vec2::new(br.width() * k, br.height())), 8.0, ORANGE, Stroke::NONE);
-        let lab = if ch + 1 >= s.chapters.len() { i18n::tr("es el último capítulo") } else if k >= 1.0 { i18n::tr("soltá: siguiente capítulo") } else { i18n::tr("seguí tirando…") };
-        p.text(br.center(), Align2::CENTER_CENTER, lab, dela(13.0), WHITE);
-    }
+    over_hint(&p, r, over, ch + 1 >= s.chapters.len());
 
     // ---------- barras ----------
     under_hint(app, &p, r, under, ch);
@@ -414,6 +407,20 @@ pub(super) fn title_card(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, num:
     if ta2 > 0.0 && !chname.trim().is_empty() && chname.trim() != num {
         clip_text(&p, Pos2::new(r.left() + 56.0, b3.center().y), Align2::LEFT_CENTER, &format!("「{}」", chname.trim()), dela(18.0), alpha(INK, ta2), r.width() - 90.0);
     }
+}
+
+/// Pasar al siguiente tirando más allá del final: el cartelito de abajo que se llena o se vacía
+/// según para dónde vaya el dedo.
+pub(super) fn over_hint(p: &egui::Painter, r: Rect, over: f32, last: bool) {
+    if over <= 4.0 {
+        return;
+    }
+    let k = (over / PULL).min(1.0);
+    let br = Rect::from_min_size(Pos2::new(r.left() + 30.0, r.bottom() - 110.0), Vec2::new(r.width() - 60.0, 34.0));
+    skew_box(p, br, 8.0, INK, Stroke::new(2.0, WHITE));
+    skew_box(p, Rect::from_min_size(br.min, Vec2::new(br.width() * k, br.height())), 8.0, ORANGE, Stroke::NONE);
+    let lab = if last { i18n::tr("es el último capítulo") } else if k >= 1.0 { i18n::tr("soltá: siguiente capítulo") } else { i18n::tr("seguí tirando…") };
+    p.text(br.center(), Align2::CENTER_CENTER, lab, dela(13.0), WHITE);
 }
 
 /// Volver al capítulo anterior tirando hacia abajo desde la primera página (vertical) o hacia atrás
