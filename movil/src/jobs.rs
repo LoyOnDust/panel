@@ -165,13 +165,12 @@ fn norm(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Busca un manga de AniList en la fuente principal: primero por el enlace a AniList de la ficha,
+/// Busca un manga de AniList en todas tus fuentes: primero por el enlace a AniList de la ficha,
 /// si no, por un nombre idéntico.
 fn find_in_source(it: &net::ImportItem) -> Option<Item> {
-    let sort = sources::main().map(|s| s.filters.search_sort).unwrap_or_default();
     for t in it.titles.iter().take(2) {
-        let Ok(res) = sources::browse(&Query { text: t.clone(), sort: sort.clone(), ..Default::default() }, 0) else { continue };
-        for r in res.iter().take(2) {
+        let Ok(res) = sources::browse(&Query { src: sources::ALL.into(), text: t.clone(), ..Default::default() }, 0) else { continue };
+        for r in res.iter().take(6) {
             if sources::anilist_id(&r.url).ok().flatten() == Some(it.id) {
                 return Some(r.clone());
             }

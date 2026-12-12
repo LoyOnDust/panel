@@ -462,7 +462,8 @@ fn id_from(url: &str, after: &str) -> String {
     url.split(after).nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("").to_string()
 }
 
-/// La fuente que alimenta Populares y las filas de Explorar (la elegís en F3 › Fuentes).
+/// Ya no hay fuente principal para el usuario (todo se mezcla); queda una "primera" por dentro para
+/// lo que necesita una sola (el tamaño de página al mezclar, el orden de las filas).
 pub fn set_main(id: &str) {
     *main_id().write().unwrap_or_else(|e| e.into_inner()) = id.to_string();
 }
@@ -531,8 +532,13 @@ pub fn name_for(url: &str) -> String {
     for_url(url).map(|s| s.name).unwrap_or_else(|| i18n::tr("la fuente").into())
 }
 
+/// Para los textos ("buscando en …"): la fuente si tenés una sola, si no "tus fuentes".
 pub fn main_name() -> String {
-    main().map(|s| s.name).unwrap_or_else(|| i18n::tr("tus fuentes").into())
+    let all = installed();
+    if all.len() == 1 {
+        return all[0].name.clone();
+    }
+    i18n::tr("tus fuentes").into()
 }
 
 /// Títulos que no son títulos: a veces una página trae el texto de la imagen ("cover") en vez del nombre.
@@ -847,7 +853,22 @@ pub fn browse_url(spec: &Spec, q: &Query, offset: usize) -> String {
 }
 
 /// Una tanda del catálogo o de una búsqueda.
+/// `src` de una búsqueda en todas las fuentes juntas.
+pub const ALL: &str = "*";
+
+/// Busca o recorre el catálogo. Sin fuente (o con `ALL`) pregunta a todas las instaladas a la vez y
+/// mezcla lo que traen; los órdenes y filtros son de cada sitio, así que ahí se usa el de cada uno.
 pub fn browse(q: &Query, offset: usize) -> Result<Vec<Item>, String> {
+    if q.src.is_empty() || q.src == ALL {
+        let step = main().map(|s| s.browse.page_size.max(1)).unwrap_or(20);
+        let page = offset / step;
+        let text = q.text.trim().to_string();
+        return from_all(|s| {
+            let sort = if text.is_empty() { s.filters.sorts.first().map(|x| x[1].clone()).unwrap_or_default() } else { s.filters.search_sort.clone() };
+            let qq = Query { src: s.id.clone(), text: text.clone(), sort, ..Default::default() };
+            Some(browse_with(s, &qq, page * s.browse.page_size))
+        });
+    }
     let spec = by_id(&q.src).ok_or(i18n::tr("no hay fuentes instaladas: agregá una en F3 › Fuentes"))?;
     browse_with(&spec, q, offset)
 }

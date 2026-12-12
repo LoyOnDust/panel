@@ -62,24 +62,50 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     title_band(&p, r, i18n::tr("EXPLORAR"));
     let installed = sources::installed();
     let lib = crate::app::LIB;
-    if app.explore.src != lib && sources::by_id(&app.explore.src).is_none() {
+    let all = app.explore.src == sources::ALL;
+    if app.explore.src != lib && !all && sources::by_id(&app.explore.src).is_none() {
         app.explore.src = lib.to_string();
     }
-    // pestañas: MI BIBLIOTECA y una por fuente
-    let mut x = r.left() + 16.0;
+    // pestañas: MI BIBLIOTECA y una por fuente (la principal primero). Si no entran en la pantalla,
+    // la fila se desliza de costado (antes las que no entraban directamente no aparecían).
     let ty = r.top() + 112.0;
     let mut pick: Option<String> = None;
-    let tabs: Vec<(String, String)> = std::iter::once((lib.to_string(), i18n::tr("MI BIBLIOTECA").to_string())).chain(installed.iter().map(|s| (s.id.clone(), s.name.to_uppercase()))).collect();
-    for (id, name) in &tabs {
-        let on = *id == app.explore.src;
-        let w = name.chars().count() as f32 * 9.0 + 32.0;
-        if x + w > r.right() - 8.0 {
-            break;
-        }
-        if skew_button(ui, Rect::from_min_size(Pos2::new(x, ty), Vec2::new(w, 36.0)), name, if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("ex_src", id))).clicked() && !on {
-            pick = Some(id.clone());
-        }
-        x += w + 10.0;
+    let mut tabs: Vec<(String, String)> = vec![(lib.to_string(), i18n::tr("MI BIBLIOTECA").to_string())];
+    if installed.len() > 1 {
+        tabs.push((sources::ALL.to_string(), i18n::tr("TODAS").to_string()));
+    }
+    tabs.extend(installed.iter().map(|s| (s.id.clone(), s.name.to_uppercase())));
+    let tab_w = |n: &str| n.chars().count() as f32 * 9.0 + 32.0;
+    let total: f32 = tabs.iter().map(|(_, n)| tab_w(n) + 10.0).sum::<f32>() + 24.0;
+    let strip = Rect::from_min_max(Pos2::new(r.left(), ty - 4.0), Pos2::new(r.right(), ty + 44.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
+        egui::ScrollArea::horizontal().id_salt("ex_tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::new(total.max(strip.width()), strip.height()), egui::Sense::hover());
+            let mut x = area.left() + 16.0;
+            for (id, name) in &tabs {
+                let on = *id == app.explore.src;
+                let w = tab_w(name);
+                if skew_button(ui, Rect::from_min_size(Pos2::new(x, area.top() + 4.0), Vec2::new(w, 36.0)), name, if on { ORANGE } else { WHITE }, INK, body(12.0), Id::new(("ex_src", id))).clicked() && !on {
+                    pick = Some(id.clone());
+                }
+                x += w + 10.0;
+            }
+        });
+    });
+    if total > strip.width() {
+        // aviso de que hay más para el costado
+        let pp = ui.painter_at(strip);
+        let fx = strip.right() - 28.0;
+        let mut m = egui::Mesh::default();
+        let c0 = Color32::from_rgba_unmultiplied(PAPER.r(), PAPER.g(), PAPER.b(), 0);
+        m.colored_vertex(Pos2::new(fx, strip.top()), c0);
+        m.colored_vertex(Pos2::new(strip.right(), strip.top()), PAPER);
+        m.colored_vertex(Pos2::new(strip.right(), strip.bottom()), PAPER);
+        m.colored_vertex(Pos2::new(fx, strip.bottom()), c0);
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        pp.add(egui::Shape::mesh(m));
+        pp.text(Pos2::new(strip.right() - 12.0, strip.center().y), egui::Align2::CENTER_CENTER, "›", dela(18.0), INK);
     }
     if let Some(id) = pick {
         app.explore.src = id;
@@ -102,14 +128,19 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     }
     // buscador
     let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, ty + 50.0), Vec2::new(r.width() - 32.0, 44.0));
-    let name = sources::by_id(&app.explore.src).map(|s| s.name).unwrap_or_default();
+    let name = if all { i18n::tr("todas tus fuentes").to_string() } else { sources::by_id(&app.explore.src).map(|s| s.name).unwrap_or_default() };
     let resp = text_field(ui, sr, &mut app.explore.query, &tf!("Buscar en {name}…", "Search {name}…"), "ex_q");
     if resp.lost_focus() && (ui.input(|i| i.key_pressed(egui::Key::Enter)) || !app.explore.query.trim().is_empty()) {
         app.explore_search();
     }
     // orden (solo sin texto)
     let mut gy = sr.bottom() + 12.0;
-    if app.explore.query.trim().is_empty() {
+    if app.explore.query.trim().is_empty() && all {
+        // todas juntas: lo más leído de cada una, mezclado (los filtros son de cada sitio)
+        let p = ui.painter_at(r);
+        p.text(Pos2::new(r.left() + 18.0, gy + 6.0), Align2::LEFT_TOP, i18n::tr("lo más leído de todas, mezclado · para filtrar, elegí una fuente"), body(12.0), alpha(INK, 0.75));
+        gy += 34.0;
+    } else if app.explore.query.trim().is_empty() {
         let sorts = sources::by_id(&app.explore.src).map(|s| s.filters.sorts.clone()).unwrap_or_default();
         // FILTROS primero (se ve siempre), después los órdenes
         let nf = app.explore.include.len() + app.explore.exclude.len() + app.explore.status.len() + app.explore.types.len();

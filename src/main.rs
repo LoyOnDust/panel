@@ -189,11 +189,13 @@ impl App {
         let upd = std::sync::Arc::new(std::sync::Mutex::new(Upd::default()));
         if !update::current().is_empty() {
             let (u, c) = (upd.clone(), cc.egui_ctx.clone());
-            std::thread::spawn(move || {
+            // al abrir y después cada 20 minutos (si publicás con Panel abierto, aparece igual)
+            std::thread::spawn(move || loop {
                 if let Ok(r) = update::latest() {
                     u.lock().unwrap_or_else(|e| e.into_inner()).latest = Some(r);
                     c.request_repaint();
                 }
+                std::thread::sleep(update::RECHECK);
             });
         }
         let mut app = App {
@@ -963,7 +965,7 @@ impl App {
                         if !items.is_empty() {
                             self.wc_rows.retain(|(n, _)| *n != name);
                             self.wc_rows.push((name, items));
-                            let order: Vec<String> = std::iter::once("PARA VOS".to_string()).chain(sources::main().map(|s| s.rows.into_iter().map(|r| r.name).collect::<Vec<_>>()).unwrap_or_default()).collect();
+                            let order: Vec<String> = std::iter::once("PARA VOS".to_string()).chain(sources::all_rows()).collect();
                             self.wc_rows.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(9));
                         }
                     }

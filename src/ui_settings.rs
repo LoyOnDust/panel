@@ -718,7 +718,6 @@ impl App {
         let area = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - 26.0));
         let w = area.width() - 12.0;
         let installed = sources::installed();
-        let mut set_main: Option<String> = None;
         let mut remove: Option<String> = None;
         let mut drop_repo: Option<String> = None;
         let mut install: Option<(String, sources::RepoEntry)> = None;
@@ -734,35 +733,16 @@ impl App {
                 self.loader.send(Job::RepoFetch { loc });
             }
         }
-        let main_id = sources::main().map(|s| s.id).unwrap_or_default();
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             egui::ScrollArea::vertical().id_salt("src_set").auto_shrink([false, false]).show(ui, |ui| {
                 let line = |ui: &mut egui::Ui, h: f32| -> Rect { ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover()).0 };
                 let p = ui.painter().clone();
-                let r = line(ui, 24.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("FUENTE PRINCIPAL"), dela(15.0), INK);
                 let r = line(ui, 20.0);
-                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("De acá salen Populares, las filas de Explorar y el buscador."), body(12.0), INK);
+                p.text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("Todas tus fuentes se mezclan en Populares, en las filas, en el buscador y al traer tu lista de AniList."), body(12.0), INK);
                 if installed.is_empty() {
                     let r = line(ui, 50.0);
                     let g = p.layout(i18n::tr("Todavía no tenés fuentes. Agregá un repositorio abajo y elegí qué instalar.").to_string(), body(14.0), INK, w);
                     p.galley(r.min + Vec2::new(0.0, 8.0), g, INK);
-                } else {
-                    let mut x = 0.0;
-                    let mut r = line(ui, 40.0);
-                    for s in &installed {
-                        let bw = s.name.chars().count() as f32 * 8.2 + 34.0;
-                        if x + bw > w && x > 0.0 {
-                            r = line(ui, 40.0);
-                            x = 0.0;
-                        }
-                        let b = Rect::from_min_size(Pos2::new(r.left() + x, r.top() + 6.0), Vec2::new(bw, 30.0));
-                        let on = s.id == main_id;
-                        if skew_button(ui, b, &s.name, if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("src_main", &s.id))).clicked() && !on {
-                            set_main = Some(s.id.clone());
-                        }
-                        x += bw + 10.0;
-                    }
                 }
                 // sugeridas: un clic y listo
                 let sug: Vec<_> = sources::SUGGESTED.iter().filter(|s| !installed.iter().any(|i| i.id == s.0)).collect();
@@ -1014,12 +994,6 @@ impl App {
             self.save_now();
             self.sources_changed();
             self.toast(i18n::tr("Fuente quitada · tus series de ahí quedan en la biblioteca"));
-        }
-        if let Some(id) = set_main {
-            self.store.src_main = id.clone();
-            sources::set_main(&id);
-            self.save_now();
-            self.sources_changed();
         }
     }
 

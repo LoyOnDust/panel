@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-const API: &str = "https://api.github.com/repos/LoyOnDust/panel/releases/latest";
+const API_LIST: &str = "https://api.github.com/repos/LoyOnDust/panel/releases";
 
 /// La versión de este Panel ("v0.2.1"). Solo la tienen las versiones publicadas (las arma GitHub con la
 /// etiqueta); las de prueba (Actions › Artifacts o compiladas a mano) quedan vacías y no se actualizan solas.
@@ -34,10 +34,12 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
-/// Pregunta a GitHub cuál es la última versión publicada.
+/// Pregunta a GitHub cuál es la última versión publicada que ya tiene el archivo para este sistema
+/// (el .apk en Android, el .exe en Windows). Una versión recién publicada tarda unos minutos en tener
+/// sus archivos: mientras tanto se ofrece la anterior que sí los tiene (antes no aparecía nada).
 pub fn latest() -> Result<Release, String> {
     let txt = agent()
-        .get(API)
+        .get(&format!("{API_LIST}?per_page=10"))
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| e.to_string())?
@@ -45,25 +47,36 @@ pub fn latest() -> Result<Release, String> {
         .read_to_string()
         .map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
-    let mut r = Release {
-        tag: v["tag_name"].as_str().unwrap_or_default().to_string(),
-        page: v["html_url"].as_str().unwrap_or_default().to_string(),
-        ..Default::default()
-    };
-    for a in v["assets"].as_array().into_iter().flatten() {
-        let name = a["name"].as_str().unwrap_or_default().to_lowercase();
-        let url = a["browser_download_url"].as_str().unwrap_or_default().to_string();
-        if name.ends_with(".exe") {
-            r.exe = url;
-        } else if name.ends_with(".apk") {
-            r.apk = url;
-        }
-    }
-    if r.tag.is_empty() {
-        return Err("GitHub no dijo cuál es la última versión".into());
-    }
-    Ok(r)
+    pick(&v).ok_or_else(|| "GitHub no tiene ninguna versión con archivos todavía".into())
 }
+
+/// De la lista de versiones de GitHub, la más nueva que ya trae el archivo de este sistema.
+fn pick(list: &serde_json::Value) -> Option<Release> {
+    let mut all: Vec<Release> = list
+        .as_array()?
+        .iter()
+        .filter(|v| !v["draft"].as_bool().unwrap_or(false) && !v["prerelease"].as_bool().unwrap_or(false))
+        .map(|v| {
+            let mut r = Release { tag: v["tag_name"].as_str().unwrap_or_default().to_string(), page: v["html_url"].as_str().unwrap_or_default().to_string(), ..Default::default() };
+            for a in v["assets"].as_array().into_iter().flatten() {
+                let name = a["name"].as_str().unwrap_or_default().to_lowercase();
+                let url = a["browser_download_url"].as_str().unwrap_or_default().to_string();
+                if name.ends_with(".exe") {
+                    r.exe = url;
+                } else if name.ends_with(".apk") {
+                    r.apk = url;
+                }
+            }
+            r
+        })
+        .filter(|r| !r.tag.is_empty() && if cfg!(target_os = "android") { !r.apk.is_empty() } else { !r.exe.is_empty() })
+        .collect();
+    all.sort_by(|a, b| numbers(&b.tag).cmp(&numbers(&a.tag)));
+    all.into_iter().next()
+}
+
+/// Cada cuánto se vuelve a preguntar mientras Panel está abierto.
+pub const RECHECK: Duration = Duration::from_secs(20 * 60);
 
 fn numbers(tag: &str) -> Vec<u64> {
     tag.trim_start_matches(['v', 'V']).split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).map(|x| x.parse().unwrap_or(0)).collect()
@@ -133,7 +146,19 @@ pub fn cleanup() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{is_newer, pick};
+
+    #[test]
+    fn elige_la_que_tiene_archivos() {
+        let v: serde_json::Value = serde_json::from_str(r#"[
+            {"tag_name":"v0.2.7","html_url":"p7","assets":[]},
+            {"tag_name":"v0.2.6","html_url":"p6","assets":[{"name":"Panel.apk","browser_download_url":"a6"},{"name":"Panel.exe","browser_download_url":"e6"}]},
+            {"tag_name":"v0.2.5","html_url":"p5","assets":[{"name":"Panel.apk","browser_download_url":"a5"},{"name":"Panel.exe","browser_download_url":"e5"}]}
+        ]"#).unwrap();
+        let r = pick(&v).unwrap();
+        assert_eq!(r.tag, "v0.2.6");
+        assert!(is_newer(&r.tag, "v0.2.3"));
+    }
 
     #[test]
     fn compara_versiones() {

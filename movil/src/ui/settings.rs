@@ -432,14 +432,12 @@ fn sec_fuentes(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo."), 13.0, cw - 8.0, 80.0);
         y += h + 16.0;
     } else {
-        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Todas se mezclan en el inicio y en Explorar. La PRINCIPAL es donde AniList busca tus mangas."), 12.0, cw - 8.0, 60.0);
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Todas se mezclan en el inicio, en Explorar, en el buscador y al traer tu lista de AniList."), 12.0, cw - 8.0, 60.0);
         y += h + 12.0;
     }
-    let main = sources::main().map(|s| s.id).unwrap_or_default();
     for s in &installed {
         let top = y;
-        let is_main = s.id == main;
-        let mut h = 64.0 + 42.0;
+        let mut h = 64.0;
         for o in &s.options {
             let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
             h += 24.0 + chip_rows(&names, x0 + 16.0, x0 + cw - 12.0) as f32 * 40.0;
@@ -455,14 +453,6 @@ fn sec_fuentes(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
             app.toast(tf!("{} quitada", "{} removed", s.name), t);
         }
         let mut yy = top + 64.0;
-        let mr = Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(170.0, 30.0));
-        if is_main {
-            skew_box(p, mr, 8.0, INK, Stroke::NONE);
-            p.text(mr.center(), Align2::CENTER_CENTER, i18n::tr("★ PRINCIPAL"), dela(12.0), ORANGE);
-        } else if skew_button(ui, mr, i18n::tr("USAR COMO PRINCIPAL"), WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
-            app.set_main_source(&s.id);
-        }
-        yy += 42.0;
         for o in &s.options {
             label(p, x0 + 16.0, yy, &o.name.to_uppercase());
             let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();

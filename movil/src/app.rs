@@ -270,11 +270,13 @@ impl App {
                 let u = std::sync::Arc::new(std::sync::Mutex::new(None));
                 if !crate::update::current().is_empty() {
                     let (u2, c) = (u.clone(), cc.egui_ctx.clone());
-                    std::thread::spawn(move || {
+                    // al abrir y después cada 20 minutos (si publicás con Panel abierto, aparece igual)
+                    std::thread::spawn(move || loop {
                         if let Ok(r) = crate::update::latest() {
                             *u2.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
                             c.request_repaint();
                         }
+                        std::thread::sleep(crate::update::RECHECK);
                     });
                 }
                 u
@@ -618,13 +620,6 @@ impl App {
         }
     }
 
-    pub fn set_main_source(&mut self, id: &str) {
-        self.store.src_main = id.to_string();
-        sources::set_main(id);
-        self.dirty = true;
-        self.sources_changed();
-    }
-
     pub fn set_source_option(&mut self, src: &str, opt: &str, k: usize) {
         self.store.src_opts.entry(src.to_string()).or_default().insert(opt.to_string(), k);
         sources::set_options(&self.store.src_opts);
@@ -652,6 +647,17 @@ impl App {
     pub fn explore_search(&mut self) {
         let t = self.next_token();
         let e = &mut self.explore;
+        if e.src == sources::ALL {
+            e.token = t;
+            e.items.clear();
+            e.loading = true;
+            e.more = true;
+            e.next = sources::main().map(|s| s.browse.page_size).unwrap_or(20);
+            e.error.clear();
+            e.scroll_to_top = true;
+            self.jobs.send(Job::Browse { token: t, q: Query { src: sources::ALL.into(), text: e.query.trim().to_string(), ..Default::default() }, offset: 0 });
+            return;
+        }
         let Some(spec) = sources::by_id(&e.src) else {
             e.error = i18n::tr("Todavía no tenés fuentes: instalá una en Ajustes.").into();
             return;
@@ -674,6 +680,13 @@ impl App {
         if e.loading || !e.more {
             return;
         }
+        if e.src == sources::ALL {
+            e.loading = true;
+            let off = e.next;
+            e.next += sources::main().map(|s| s.browse.page_size).unwrap_or(20);
+            self.jobs.send(Job::Browse { token: e.token, q: Query { src: sources::ALL.into(), text: e.query.trim().to_string(), ..Default::default() }, offset: off });
+            return;
+        }
         let Some(spec) = sources::by_id(&e.src) else { return };
         let sorts = &spec.filters.sorts;
         let sort = if e.query.trim().is_empty() { sorts.get(e.sort).or(sorts.first()).map(|x| x[1].clone()).unwrap_or_default() } else { spec.filters.search_sort.clone() };
@@ -694,7 +707,7 @@ impl App {
         self.search.items.clear();
         if sources::main().is_some() {
             self.search.loading = true;
-            self.jobs.send(Job::Browse { token: t, q: Query { text: q, sort: sources::main().map(|s| s.filters.search_sort).unwrap_or_default(), ..Default::default() }, offset: 0 });
+            self.jobs.send(Job::Browse { token: t, q: Query { src: sources::ALL.into(), text: q, ..Default::default() }, offset: 0 });
         }
     }
 
