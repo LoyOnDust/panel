@@ -181,6 +181,12 @@ pub struct App {
     pub reader: Option<Reader>,
     pub repos: HashMap<String, Result<sources::Repo, String>>,
     pub repo_input: String,
+    /// Ajustes: 0 el resumen; si no, la categoría abierta (ver ui::settings::Sec).
+    pub cfg_sec: u8,
+    /// Repositorios desplegados en Ajustes › Fuentes.
+    pub cfg_open: std::collections::HashSet<String>,
+    /// Buscador de fuentes dentro de los repositorios.
+    pub cfg_filter: String,
     pub busy: Option<String>,
     pub ani_busy: bool,
     /// El código de AniList que se pegó.
@@ -252,6 +258,9 @@ impl App {
             reader: None,
             repos: HashMap::new(),
             repo_input: String::new(),
+            cfg_sec: 0,
+            cfg_open: Default::default(),
+            cfg_filter: String::new(),
             busy: None,
             ani_busy: false,
             ani_code: String::new(),
@@ -518,6 +527,10 @@ impl App {
             self.close_reader();
         }
         self.stack.clear();
+        if s == Screen::Settings && self.tab == Screen::Settings {
+            // tocar AJUSTES estando adentro vuelve al resumen
+            self.cfg_sec = 0;
+        }
         if s == Screen::Explore && self.explore.items.is_empty() && !self.explore.loading && self.explore.src != LIB {
             self.explore_search();
         }
@@ -1117,8 +1130,13 @@ impl eframe::App for App {
             self.handle(d, t, &ctx);
         }
         // botón "atrás" del teléfono
-        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.stack.is_empty() {
-            self.back();
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
+            if self.stack.is_empty() && self.tab == Screen::Settings && self.cfg_sec != 0 {
+                // dentro de una categoría de Ajustes, "atrás" vuelve al resumen
+                self.cfg_sec = 0;
+            } else if !self.stack.is_empty() {
+                self.back();
+            }
         }
         self.offline_plan(t);
         if !self.upd_told {

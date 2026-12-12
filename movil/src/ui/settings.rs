@@ -58,343 +58,617 @@ fn chips(ui: &mut egui::Ui, x0: f32, y: &mut f32, right: f32, items: &[String], 
     hit
 }
 
+/// Las categorías de Ajustes (el número es `app.cfg_sec`).
+const SEC_LECTURA: u8 = 1;
+const SEC_OFFLINE: u8 = 2;
+const SEC_ARCHIVOS: u8 = 3;
+const SEC_FUENTES: u8 = 4;
+const SEC_ANILIST: u8 = 5;
+
+/// Un renglón de texto que se corta con "…" si no entra en `max_w`.
+fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: egui::FontId, color: Color32, max_w: f32) {
+    let g = p.layout_no_wrap(txt.to_string(), font.clone(), color);
+    if g.size().x <= max_w {
+        p.text(pos, align, txt, font, color);
+        return;
+    }
+    let chars: Vec<char> = txt.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let s: String = chars[..mid].iter().collect::<String>() + "…";
+        if p.layout_no_wrap(s, font.clone(), color).size().x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let s: String = chars[..lo].iter().collect::<String>().trim_end().to_string() + "…";
+    p.text(pos, align, s, font, color);
+}
+
+/// "1 fuente" / "3 fuentes" (en el idioma elegido).
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", i18n::tr(if n == 1 { one } else { many }))
+}
+
+/// Rótulo chiquito de un grupo de opciones.
+fn label(p: &egui::Painter, x: f32, y: f32, txt: &str) {
+    p.text(Pos2::new(x, y + 8.0), Align2::LEFT_CENTER, txt, dela(11.0), BURNT);
+}
+
+/// Una categoría del resumen: título, cómo está ahora y una flecha. Devuelve si se tocó.
+fn cat_card(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ic: &str, title: &str, summary: &str, hot: bool, id: &str) -> bool {
+    let resp = ui.interact(r, Id::new(("cfg_cat", id)), egui::Sense::click());
+    let push = if resp.is_pointer_button_down_on() { 3.0 } else { 0.0 };
+    let rr = r.translate(Vec2::splat(push));
+    skew_box(p, r.translate(Vec2::splat(5.0)), 6.0, INK, Stroke::NONE);
+    skew_box(p, rr, 6.0, if hot { ORANGE } else { WHITE }, Stroke::new(3.0, INK));
+    // ícono en un cuadrito negro
+    let ib = Rect::from_center_size(Pos2::new(rr.left() + 36.0, rr.center().y), Vec2::splat(42.0));
+    skew_box(p, ib, 5.0, INK, Stroke::NONE);
+    icon_light(p, ib.center(), ic);
+    let tx = rr.left() + 70.0;
+    let tw = rr.right() - 44.0 - tx;
+    clip_text(p, Pos2::new(tx, rr.top() + 14.0), Align2::LEFT_TOP, title, dela(15.0), INK, tw);
+    let g = p.layout(summary.to_string(), body(12.0), alpha(INK, 0.8), tw);
+    p.with_clip_rect(Rect::from_min_size(Pos2::new(tx, rr.top() + 38.0), Vec2::new(tw + 2.0, rr.height() - 44.0))).galley(Pos2::new(tx, rr.top() + 38.0), g, INK);
+    p.text(Pos2::new(rr.right() - 22.0, rr.center().y), Align2::CENTER_CENTER, "›", dela(26.0), INK);
+    resp.clicked()
+}
+
+/// Íconos en blanco sobre el cuadrito negro (los de `icon` son negros).
+fn icon_light(p: &egui::Painter, c: Pos2, name: &str) {
+    let st = Stroke::new(2.4, WHITE);
+    let pt = |x: f32, y: f32| c + Vec2::new(x, y);
+    match name {
+        "read" => {
+            // libro abierto
+            p.line_segment([pt(0.0, -7.0), pt(0.0, 9.0)], st);
+            p.add(Shape::line(vec![pt(0.0, -7.0), pt(-11.0, -9.0), pt(-11.0, 7.0), pt(0.0, 9.0), pt(11.0, 7.0), pt(11.0, -9.0), pt(0.0, -7.0)], st));
+        }
+        "down" => {
+            p.line_segment([pt(0.0, -10.0), pt(0.0, 5.0)], st);
+            p.add(Shape::line(vec![pt(-6.0, -1.0), pt(0.0, 5.0), pt(6.0, -1.0)], st));
+            p.line_segment([pt(-10.0, 10.0), pt(10.0, 10.0)], st);
+        }
+        "folder" => {
+            p.add(Shape::closed_line(vec![pt(-11.0, -7.0), pt(-3.0, -7.0), pt(0.0, -4.0), pt(11.0, -4.0), pt(11.0, 9.0), pt(-11.0, 9.0)], st));
+        }
+        "plug" => {
+            // tres casitas apiladas (fuentes)
+            for k in 0..3 {
+                let y = -8.0 + k as f32 * 7.0;
+                p.add(Shape::closed_line(vec![pt(-10.0, y), pt(10.0, y), pt(10.0, y + 4.5), pt(-10.0, y + 4.5)], st));
+            }
+        }
+        "ani" => {
+            // una A
+            p.add(Shape::line(vec![pt(-9.0, 10.0), pt(0.0, -10.0), pt(9.0, 10.0)], st));
+            p.line_segment([pt(-5.0, 3.0), pt(5.0, 3.0)], st);
+        }
+        _ => {
+            p.text(c, Align2::CENTER_CENTER, "?", dela(18.0), WHITE);
+        }
+    }
+}
+
+/// Barra de título de una categoría, con la flecha para volver al resumen.
+fn sec_header(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, title: &str) -> f32 {
+    let w = area.width();
+    let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 34.0), Vec2::new(w * 0.86, 54.0));
+    skew_box(p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
+    skew_box(p, band, 14.0, INK, Stroke::NONE);
+    clip_text(p, Pos2::new(area.left() + 76.0, band.center().y), Align2::LEFT_CENTER, title, dela(22.0), WHITE, band.right() - area.left() - 100.0);
+    let bb = Rect::from_min_size(Pos2::new(area.left() + 14.0, band.top() + 6.0), Vec2::splat(42.0));
+    if icon_button(ui, bb, "back", WHITE, Id::new("cfg_back")).clicked() {
+        app.cfg_sec = 0;
+    }
+    band.bottom() + 30.0
+}
+
 pub fn settings(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let w = r.width();
-    let installed = sources::installed();
+    let sec = app.cfg_sec;
     ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-        egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-            let est = 2560.0 + if app.update_available().is_some() { 140.0 } else { 0.0 } + app.store.local_dirs.len() as f32 * 54.0 + installed.len() as f32 * 150.0 + app.repos.values().map(|r| r.as_ref().map(|r| r.sources.len()).unwrap_or(1)).sum::<usize>() as f32 * 56.0;
+        egui::ScrollArea::vertical().id_salt(("settings", sec)).auto_shrink([false, false]).show(ui, |ui| {
+            // el alto se mide dibujando: así no importa cuántos repositorios o fuentes haya
+            let hid = Id::new(("cfg_h", sec));
+            let est = ui.ctx().data(|d| d.get_temp::<f32>(hid)).unwrap_or(r.height().max(900.0));
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
-            // título
-            let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 34.0), Vec2::new(w * 0.7, 54.0));
-            skew_box(&p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
-            skew_box(&p, band, 14.0, INK, Stroke::NONE);
-            p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, i18n::tr("AJUSTES"), dela(26.0), WHITE);
             let x0 = area.left() + 18.0;
             let cw = w - 36.0;
-            let mut y = band.bottom() + 30.0;
-
-            // primeros pasos
-            let gb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-            if skew_button(ui, gb, i18n::tr("? PRIMEROS PASOS"), WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
-                app.push(Screen::Guide);
-            }
-            y += 70.0;
-
-            // versión nueva: se baja el .apk y se instala encima (no se pierde nada)
-            if let Some(r) = app.update_available() {
-                let card = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 118.0));
-                skew_box(&p, card.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
-                skew_box(&p, card, 8.0, ORANGE, Stroke::new(3.0, INK));
-                p.text(Pos2::new(x0 + 18.0, y + 14.0), Align2::LEFT_TOP, tf!("SALIÓ PANEL {}", "PANEL {} IS OUT", r.tag), dela(15.0), INK);
-                paragraph(&p, Pos2::new(x0 + 18.0, y + 38.0), i18n::tr("Bajá el .apk y abrilo: se instala encima y no perdés nada."), 12.0, cw - 36.0, 40.0);
-                let b = Rect::from_min_size(Pos2::new(x0 + 18.0, y + 70.0), Vec2::new(cw - 36.0, 36.0));
-                if skew_button(ui, b, i18n::tr("⤓ DESCARGAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
-                    if let Err(e) = crate::platform::open_url(&r.apk) {
-                        app.toast = Some((tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t));
-                    }
-                }
-                y += 140.0;
-            }
-
-            // ---------- lectura ----------
-            section(&p, Pos2::new(x0, y), i18n::tr("LECTURA"), false);
-            y += 42.0;
-            let rows: [(&str, Vec<String>, usize); 4] = [
-                ("IDIOMA · LANGUAGE", i18n::LANGS.iter().map(|l| l.1.to_string()).collect(), i18n::LANGS.iter().position(|l| l.0 == app.store.lang).unwrap_or(0)),
-                (i18n::tr("MODO"), vec![i18n::tr("VERTICAL").into(), i18n::tr("PÁGINAS").into()], app.store.paged as usize),
-                (i18n::tr("SENTIDO"), vec![i18n::tr("← MANGA").into(), i18n::tr("CÓMIC →").into()], if app.store.rtl { 0 } else { 1 }),
-                (i18n::tr("PASAR HOJA"), crate::theme::ANIM_NAMES.iter().map(|s| crate::i18n::tr(s).to_string()).collect(), app.store.page_anim as usize),
-            ];
-            for (k, (lab, opts, on)) in rows.iter().enumerate() {
-                p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
-                let mut cy = y + 22.0;
-                if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("lect_{k}")) {
-                    match k {
-                        0 => {
-                            app.store.lang = i18n::LANGS[pick].0.to_string();
-                            i18n::set(&app.store.lang);
-                        }
-                        1 => app.store.paged = pick == 1,
-                        2 => {
-                            app.store.rtl = pick == 0;
-                            app.store.dir_asked = true;
-                        }
-                        _ => app.store.page_anim = pick as u8,
-                    }
-                    app.dirty = true;
-                }
-                y = cy + 6.0;
-            }
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel."), 12.0, cw - 8.0, 50.0);
-            y += h + 24.0;
-
-            // ---------- sin internet ----------
-            section(&p, Pos2::new(x0, y), i18n::tr("SIN INTERNET"), true);
-            y += 42.0;
-            let what = if app.store.offline_all {
-                i18n::tr("TODA LA BIBLIOTECA: mientras Panel está abierto, baja todos los capítulos de todos tus mangas (primero los que estás leyendo) y no borra nada. Ocupa mucho: elegí bien el espacio.")
-            } else {
-                i18n::tr("OPTIMIZADO: mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.")
+            let y = match sec {
+                SEC_LECTURA => sec_lectura(app, ui, &p, area, x0, cw),
+                SEC_OFFLINE => sec_offline(app, ui, &p, area, x0, cw, t),
+                SEC_ARCHIVOS => sec_archivos(app, ui, &p, area, x0, cw),
+                SEC_FUENTES => sec_fuentes(app, ui, &p, area, x0, cw, t),
+                SEC_ANILIST => sec_anilist(app, ui, &p, area, x0, cw, t),
+                _ => sec_resumen(app, ui, &p, area, x0, cw, t),
             };
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), what, 12.0, cw - 8.0, 80.0);
-            y += h + 10.0;
-            const MBS: [u32; 7] = [500, 1024, 2048, 5120, 10240, 20480, u32::MAX];
-            let rows: [(&str, Vec<String>, usize); 4] = [
-                (i18n::tr("QUÉ BAJAR"), vec![i18n::tr("OPTIMIZADO").into(), i18n::tr("TODA LA BIBLIOTECA").into()], app.store.offline_all as usize),
-                (i18n::tr("BAJAR SOLO"), vec![i18n::tr("SÍ").into(), i18n::tr("NO").into()], if app.store.offline_on { 0 } else { 1 }),
-                (i18n::tr("CON"), vec![i18n::tr("SOLO WI-FI").into(), i18n::tr("WI-FI Y DATOS").into()], if app.store.offline_wifi { 0 } else { 1 }),
-                (i18n::tr("ESPACIO"), ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", i18n::tr("SIN LÍMITE")].iter().map(|s| s.to_string()).collect(), MBS.iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
-            ];
-            for (k, (lab, opts, on)) in rows.iter().enumerate() {
-                p.text(Pos2::new(x0 + 4.0, y + 8.0), Align2::LEFT_CENTER, *lab, dela(11.0), BURNT);
-                let mut cy = y + 22.0;
-                if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("off_{k}")) {
-                    match k {
-                        0 => app.store.offline_all = pick == 1,
-                        1 => app.store.offline_on = pick == 0,
-                        2 => app.store.offline_wifi = pick == 0,
-                        _ => app.store.offline_mb = MBS[pick],
-                    }
-                    app.dirty = true;
-                    app.offline_at = -10.0;
-                }
-                y = cy + 6.0;
+            let used = (y - area.top() + 40.0).max(r.height());
+            if (used - est).abs() > 1.0 {
+                ui.ctx().data_mut(|d| d.insert_temp(hid, used));
+                ui.ctx().request_repaint();
             }
-            // cómo va
-            let st = app.offline.status();
-            let limit = app.store.offline_mb as u64 * 1024 * 1024;
-            let bar = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 18.0));
-            skew_box(&p, bar, 5.0, WHITE, Stroke::new(2.0, INK));
-            let k = if app.store.offline_mb == u32::MAX { 0.0 } else { (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0) };
-            if k > 0.0 {
-                skew_box(&p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
-            }
-            y += 28.0;
-            let cap = if app.store.offline_mb == u32::MAX { i18n::tr("sin límite").to_string() } else { crate::offline::fmt_bytes(limit) };
-            let mut lines = vec![tf!("{} de {} capítulos · {} de {}", "{} of {} chapters · {} of {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), cap)];
-            if !st.busy.is_empty() {
-                lines.push(if st.page.1 > 0 { tf!("bajando {} · pág {}/{}", "downloading {} · pg {}/{}", st.busy, st.page.0, st.page.1) } else { tf!("bajando {}", "downloading {}", st.busy) });
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-            } else if st.no_wifi {
-                lines.push(i18n::tr("en pausa: esperando Wi-Fi").into());
-            } else if st.full {
-                lines.push(i18n::tr("lleno: subí el espacio o leé un poco").into());
-            }
-            if st.saved > 0 {
-                lines.push(tf!("achicando las páginas se ahorraron {}", "shrinking the pages saved {}", crate::offline::fmt_bytes(st.saved)));
-            }
-            for l in lines {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &l, 12.0, cw - 8.0, 40.0);
-                y += h + 2.0;
-            }
-            y += 8.0;
-            let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 42.0));
-            if skew_button(ui, cb, i18n::tr("BORRAR LO BAJADO"), WHITE, INK, dela(12.0), Id::new("off_clear")).clicked() {
-                app.offline.clear_all();
-                app.offline_at = -10.0;
-                app.toast(i18n::tr("Listo: se borró lo bajado"), t);
-            }
-            y += 64.0;
-
-            // ---------- tus archivos ----------
-            section(&p, Pos2::new(x0, y), i18n::tr("TUS ARCHIVOS"), false);
-            y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Mangas que ya bajaste al teléfono: PDF, CBZ o carpetas de imágenes. Aparecen en tu biblioteca."), 12.0, cw - 8.0, 50.0);
-            y += h + 10.0;
-            let mut remove = None;
-            for (k, d) in app.store.local_dirs.iter().enumerate() {
-                let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-                skew_box(&p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
-                icon(&p, Pos2::new(rr.left() + 22.0, rr.center().y), "folder", 18.0);
-                let name = d.replace("/storage/emulated/0", i18n::tr("Teléfono"));
-                let g = p.layout_no_wrap(name, body(12.0), INK);
-                p.with_clip_rect(Rect::from_min_max(rr.min + Vec2::new(40.0, 0.0), Pos2::new(rr.right() - 96.0, rr.bottom()))).galley(Pos2::new(rr.left() + 40.0, rr.center().y - g.size().y / 2.0), g, INK);
-                if skew_button(ui, Rect::from_min_size(Pos2::new(rr.right() - 90.0, rr.top() + 7.0), Vec2::new(80.0, 32.0)), i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_dir_rm", k))).clicked() {
-                    remove = Some(k);
-                }
-                y += 54.0;
-            }
-            if let Some(k) = remove {
-                app.store.local_dirs.remove(k);
-                app.dirty = true;
-                app.scan_local();
-            }
-            let fb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-            if skew_button(ui, fb, i18n::tr("+ AGREGAR CARPETA"), if app.store.local_dirs.is_empty() { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("cfg_dir_add")).clicked() {
-                app.push(Screen::Folders);
-            }
-            y += 60.0;
-            if app.local_busy {
-                p.text(Pos2::new(x0 + 4.0, y - 8.0), Align2::LEFT_TOP, i18n::tr("buscando tus mangas…"), body(12.0), INK);
-                y += 20.0;
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
-            }
-            y += 12.0;
-
-            // ---------- tus fuentes ----------
-            section(&p, Pos2::new(x0, y), i18n::tr("TUS FUENTES"), true);
-            y += 42.0;
-            if installed.is_empty() {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo."), 13.0, cw - 8.0, 80.0);
-                y += h + 16.0;
-            }
-            let main = sources::main().map(|s| s.id).unwrap_or_default();
-            for s in &installed {
-                let top = y;
-                let is_main = s.id == main;
-                let mut h = 66.0 + 44.0 + 6.0;
-                for o in &s.options {
-                    let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
-                    h += 24.0 + chip_rows(&names, x0 + 16.0, x0 + cw - 12.0) as f32 * 40.0;
-                }
-                let cr = Rect::from_min_size(Pos2::new(x0, top), Vec2::new(cw, h));
-                card(&p, cr, None, &s.name.to_uppercase());
-                let lang = if s.lang.is_empty() { String::new() } else { format!(" · {}", s.lang) };
-                p.text(Pos2::new(x0 + 16.0, top + 42.0), Align2::LEFT_TOP, format!("v{}{}", s.version, lang), body(11.0), INK);
-                let rb = Rect::from_min_size(Pos2::new(cr.right() - 96.0, top + 12.0), Vec2::new(82.0, 30.0));
-                if skew_button(ui, rb, i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_rm", &s.id))).clicked() {
-                    app.uninstall_source(&s.id);
-                    app.toast(tf!("{} quitada", "{} removed", s.name), t);
-                }
-                let mut yy = top + 66.0;
-                if is_main {
-                    let mr = Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0));
-                    skew_box(&p, mr, 8.0, INK, Stroke::NONE);
-                    p.text(mr.center(), Align2::CENTER_CENTER, i18n::tr("★ PRINCIPAL"), dela(12.0), ORANGE);
-                    p.text(Pos2::new(mr.right() + 10.0, mr.center().y), Align2::LEFT_CENTER, i18n::tr("da Populares"), body(11.0), INK);
-                } else if skew_button(ui, Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(190.0, 32.0)), i18n::tr("USAR COMO PRINCIPAL"), WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
-                    app.set_main_source(&s.id);
-                }
-                yy += 44.0;
-                for o in &s.options {
-                    p.text(Pos2::new(x0 + 16.0, yy + 8.0), Align2::LEFT_CENTER, o.name.to_uppercase(), dela(11.0), BURNT);
-                    let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
-                    let on = sources::choice_of(s, o);
-                    let mut cy = yy + 24.0;
-                    if let Some(k) = chips(ui, x0 + 16.0, &mut cy, cr.right() - 12.0, &names, on, &format!("opt_{}_{}", s.id, o.id)) {
-                        app.set_source_option(&s.id, &o.id, k);
-                    }
-                    yy = cy;
-                }
-                y = top + h + 18.0;
-            }
-
-            // ---------- sugeridas ----------
-            y += 8.0;
-            section(&p, Pos2::new(x0, y), i18n::tr("SUGERIDAS · UN TOQUE"), false);
-            y += 42.0;
-            for (id, name, desc) in sources::SUGGESTED {
-                let have = installed.iter().any(|s| s.id == *id);
-                let cr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 76.0));
-                card(&p, cr, None, &name.to_uppercase());
-                p.text(Pos2::new(x0 + 16.0, y + 44.0), Align2::LEFT_TOP, i18n::tr(desc), body(11.0), INK);
-                let br = Rect::from_min_size(Pos2::new(cr.right() - 128.0, y + 20.0), Vec2::new(114.0, 36.0));
-                if have {
-                    skew_box(&p, br, 8.0, INK, Stroke::NONE);
-                    p.text(br.center(), Align2::CENTER_CENTER, i18n::tr("✓ LISTA"), dela(12.0), WHITE);
-                } else if app.busy.as_deref() == Some(*id) {
-                    skew_box(&p, br, 8.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-                    p.text(br.center(), Align2::CENTER_CENTER, "…", dela(14.0), INK);
-                    ui.ctx().request_repaint();
-                } else if skew_button(ui, br, i18n::tr("+ INSTALAR"), ORANGE, INK, dela(12.0), Id::new(("cfg_sug", *id))).clicked() {
-                    app.install_suggested(id, t);
-                }
-                y += 92.0;
-            }
-
-            // ---------- otro repositorio ----------
-            y += 8.0;
-            section(&p, Pos2::new(x0, y), i18n::tr("OTRO REPOSITORIO"), true);
-            y += 42.0;
-            let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Pegá la dirección de un repositorio de fuentes para Panel (de GitHub o donde sea)."), 12.0, cw - 8.0, 60.0);
-            y += h + 10.0;
-            let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 104.0, 44.0));
-            let resp = text_field(ui, fr, &mut app.repo_input, "github.com/usuario/repo", "cfg_repo");
-            let go = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(94.0, 44.0));
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (skew_button(ui, go, i18n::tr("VER"), ORANGE, INK, dela(14.0), Id::new("cfg_repo_go")).clicked() || enter) && !app.repo_input.trim().is_empty() {
-                let loc = app.repo_input.trim().to_string();
-                app.repos.remove(&loc);
-                app.jobs.send(Job::RepoFetch { loc: loc.clone() });
-                if !app.store.src_repos.contains(&loc) {
-                    app.store.src_repos.push(loc);
-                    app.dirty = true;
-                }
-            }
-            y += 60.0;
-            let repos: Vec<(String, Result<sources::Repo, String>)> = app.repos.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            for (loc, res) in repos {
-                match res {
-                    Err(e) => {
-                        let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &format!("{loc}: {e}"), 12.0, cw - 8.0, 60.0);
-                        y += h + 12.0;
-                    }
-                    Ok(repo) => {
-                        p.text(Pos2::new(x0 + 4.0, y), Align2::LEFT_TOP, repo.name.to_uppercase(), dela(13.0), INK);
-                        y += 26.0;
-                        for e in &repo.sources {
-                            let have = installed.iter().any(|s| s.id == e.id);
-                            let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
-                            skew_box(&p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
-                            let extra = if e.nsfw { " · +18" } else { "" };
-                            p.text(Pos2::new(rr.left() + 14.0, rr.center().y), Align2::LEFT_CENTER, format!("{} · {}{extra}", e.name, e.lang), body(13.0), INK);
-                            let br = Rect::from_min_size(Pos2::new(rr.right() - 96.0, rr.top() + 7.0), Vec2::new(84.0, 32.0));
-                            if have {
-                                p.text(br.center(), Align2::CENTER_CENTER, "✓", dela(15.0), INK);
-                            } else if skew_button(ui, br, "+", ORANGE, INK, dela(15.0), Id::new(("cfg_inst", &loc, &e.id))).clicked() && app.busy.is_none() {
-                                app.busy = Some(e.id.clone());
-                                app.jobs.send(Job::Install { loc: loc.clone(), entry: e.clone() });
-                            }
-                            y += 54.0;
-                        }
-                        y += 6.0;
-                    }
-                }
-            }
-
-            // ---------- AniList ----------
-            y += 14.0;
-            section(&p, Pos2::new(x0, y), i18n::tr("ANILIST"), false);
-            y += 42.0;
-            let connected = !app.store.anilist_token.is_empty();
-            if connected {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &tf!("Conectado como {}. Cada capítulo que terminás se anota solo.", "Connected as {}. Every chapter you finish gets tracked by itself.", app.store.anilist_user), 13.0, cw - 8.0, 80.0);
-                y += h + 12.0;
-                let sb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-                match app.ani_import.clone() {
-                    Some((d, n, title)) => {
-                        skew_box(&p, sb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
-                        let lab = if n > 0 { tf!("trayendo {}/{} · {}", "getting {}/{} · {}", d + 1, n, title) } else { i18n::tr("leyendo tu lista…").to_string() };
-                        let g = p.layout_no_wrap(lab, body(12.0), INK);
-                        p.with_clip_rect(sb.shrink(10.0)).galley(Pos2::new(sb.left() + 16.0, sb.center().y - g.size().y / 2.0), g, INK);
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
-                    }
-                    None => {
-                        if skew_button(ui, sb, i18n::tr("↻ SINCRONIZAR"), ORANGE, INK, dela(14.0), Id::new("cfg_ani_sync")).clicked() {
-                            app.ani_sync();
-                        }
-                    }
-                }
-                y += 62.0;
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), &tf!("Trae lo que estás leyendo en AniList y lo busca en {}. Se hace solo al abrir Panel.", "Brings what you're reading on AniList and looks for it on {}. It happens by itself when Panel opens.", sources::main_name()), 11.0, cw - 8.0, 50.0);
-                y += h + 12.0;
-                let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
-                if skew_button(ui, ab, i18n::tr("DESCONECTAR"), WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {
-                    app.store.anilist_token.clear();
-                    app.store.anilist_user.clear();
-                    app.dirty = true;
-                }
-            } else {
-                let (h, _) = paragraph(&p, Pos2::new(x0 + 4.0, y), i18n::tr("Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList."), 13.0, cw - 8.0, 80.0);
-                y += h + 12.0;
-                y = ani_connect(app, ui, &p, x0, y, cw, t, "cfg");
-            }
-            y += 80.0;
-            p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", if crate::update::current().is_empty() { "de prueba" } else { crate::update::current() }, crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
         });
     });
+}
+
+/// El resumen: cada categoría con cómo está ahora.
+fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32, t: f64) -> f32 {
+    let w = area.width();
+    let band = Rect::from_min_size(Pos2::new(area.left() - 10.0, area.top() + 34.0), Vec2::new(w * 0.7, 54.0));
+    skew_box(p, band.translate(Vec2::new(0.0, 7.0)), 14.0, ORANGE, Stroke::NONE);
+    skew_box(p, band, 14.0, INK, Stroke::NONE);
+    p.text(Pos2::new(area.left() + 22.0, band.center().y), Align2::LEFT_CENTER, i18n::tr("AJUSTES"), dela(26.0), WHITE);
+    let mut y = band.bottom() + 30.0;
+
+    // versión nueva: se baja el .apk y se instala encima (no se pierde nada)
+    if let Some(r) = app.update_available() {
+        let card = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 118.0));
+        skew_box(p, card.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
+        skew_box(p, card, 8.0, ORANGE, Stroke::new(3.0, INK));
+        p.text(Pos2::new(x0 + 18.0, y + 14.0), Align2::LEFT_TOP, tf!("SALIÓ PANEL {}", "PANEL {} IS OUT", r.tag), dela(15.0), INK);
+        paragraph(p, Pos2::new(x0 + 18.0, y + 38.0), i18n::tr("Bajá el .apk y abrilo: se instala encima y no perdés nada."), 12.0, cw - 36.0, 40.0);
+        let b = Rect::from_min_size(Pos2::new(x0 + 18.0, y + 70.0), Vec2::new(cw - 36.0, 36.0));
+        if skew_button(ui, b, i18n::tr("⤓ DESCARGAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
+            if let Err(e) = crate::platform::open_url(&r.apk) {
+                app.toast = Some((tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t));
+            }
+        }
+        y += 140.0;
+    }
+
+    let installed = sources::installed();
+    let lang = i18n::LANGS.iter().find(|l| l.0 == app.store.lang).map(|l| l.1).unwrap_or(i18n::LANGS[0].1);
+    let mode = if app.store.paged { i18n::tr("PÁGINAS") } else { i18n::tr("VERTICAL") };
+    let dir = if app.store.rtl { i18n::tr("← MANGA") } else { i18n::tr("CÓMIC →") };
+    let anim = i18n::tr(crate::theme::ANIM_NAMES.get(app.store.page_anim as usize).copied().unwrap_or("HOJA"));
+    let lect = format!("{lang} · {mode} · {dir} · {anim}");
+    let st = app.offline.status();
+    let off = if !app.store.offline_on {
+        i18n::tr("Apagado: no baja nada solo").to_string()
+    } else {
+        let what = if app.store.offline_all { i18n::tr("TODA LA BIBLIOTECA") } else { i18n::tr("OPTIMIZADO") };
+        let net = if app.store.offline_wifi { i18n::tr("SOLO WI-FI") } else { i18n::tr("WI-FI Y DATOS") };
+        let cap = if app.store.offline_mb == u32::MAX { i18n::tr("SIN LÍMITE").to_string() } else { crate::offline::fmt_bytes(app.store.offline_mb as u64 * 1024 * 1024) };
+        tf!("{} · {} · {}\n{} de {} capítulos bajados", "{} · {} · {}\n{} of {} chapters downloaded", what, net, cap, st.have, st.want)
+    };
+    let dirs = match app.store.local_dirs.len() {
+        0 => i18n::tr("Ninguna carpeta todavía: sumá PDF, CBZ o imágenes del teléfono").to_string(),
+        1 => i18n::tr("1 carpeta").to_string(),
+        n => count(n, "carpeta", "carpetas"),
+    };
+    let names: Vec<String> = installed.iter().map(|s| s.name.clone()).collect();
+    let src = if installed.is_empty() {
+        i18n::tr("Ninguna instalada: tocá acá para elegir una").to_string()
+    } else {
+        format!("{} · {}\n{}", count(installed.len(), "instalada", "instaladas"), count(app.store.src_repos.len(), "repositorio", "repositorios"), names.join(", "))
+    };
+    let ani = if app.store.anilist_token.is_empty() { i18n::tr("Sin conectar (opcional)").to_string() } else { tf!("Conectado como {}", "Connected as {}", app.store.anilist_user) };
+
+    section(p, Pos2::new(x0, y), i18n::tr("LEER"), false);
+    y += 42.0;
+    let cats: [(u8, &str, &str, String, bool); 3] = [
+        (SEC_LECTURA, "read", i18n::tr("LECTURA"), lect, false),
+        (SEC_OFFLINE, "down", i18n::tr("SIN INTERNET"), off, false),
+        (SEC_ARCHIVOS, "folder", i18n::tr("TUS ARCHIVOS"), dirs, false),
+    ];
+    for (k, ic, title, sum, hot) in cats {
+        if cat_card(ui, p, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 84.0)), ic, title, &sum, hot, title) {
+            app.cfg_sec = k;
+        }
+        y += 100.0;
+    }
+    y += 8.0;
+    section(p, Pos2::new(x0, y), i18n::tr("CONECTAR"), true);
+    y += 42.0;
+    let cats: [(u8, &str, &str, String, bool); 2] = [
+        (SEC_FUENTES, "plug", i18n::tr("FUENTES"), src, installed.is_empty()),
+        (SEC_ANILIST, "ani", i18n::tr("ANILIST"), ani, false),
+    ];
+    for (k, ic, title, sum, hot) in cats {
+        if cat_card(ui, p, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 84.0)), ic, title, &sum, hot, title) {
+            app.cfg_sec = k;
+        }
+        y += 100.0;
+    }
+    y += 8.0;
+    let gb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+    if skew_button(ui, gb, i18n::tr("? PRIMEROS PASOS"), WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
+        app.push(Screen::Guide);
+    }
+    y += 76.0;
+    p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", if crate::update::current().is_empty() { "de prueba" } else { crate::update::current() }, crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
+    y + 30.0
+}
+
+fn sec_lectura(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32) -> f32 {
+    let mut y = sec_header(app, ui, p, area, i18n::tr("LECTURA"));
+    let rows: [(&str, Vec<String>, usize); 4] = [
+        ("IDIOMA · LANGUAGE", i18n::LANGS.iter().map(|l| l.1.to_string()).collect(), i18n::LANGS.iter().position(|l| l.0 == app.store.lang).unwrap_or(0)),
+        (i18n::tr("MODO"), vec![i18n::tr("VERTICAL").into(), i18n::tr("PÁGINAS").into()], app.store.paged as usize),
+        (i18n::tr("SENTIDO"), vec![i18n::tr("← MANGA").into(), i18n::tr("CÓMIC →").into()], if app.store.rtl { 0 } else { 1 }),
+        (i18n::tr("PASAR HOJA"), crate::theme::ANIM_NAMES.iter().map(|s| crate::i18n::tr(s).to_string()).collect(), app.store.page_anim as usize),
+    ];
+    for (k, (lab, opts, on)) in rows.iter().enumerate() {
+        label(p, x0 + 4.0, y, lab);
+        let mut cy = y + 22.0;
+        if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("lect_{k}")) {
+            match k {
+                0 => {
+                    app.store.lang = i18n::LANGS[pick].0.to_string();
+                    i18n::set(&app.store.lang);
+                }
+                1 => app.store.paged = pick == 1,
+                2 => {
+                    app.store.rtl = pick == 0;
+                    app.store.dir_asked = true;
+                }
+                _ => app.store.page_anim = pick as u8,
+            }
+            app.dirty = true;
+        }
+        y = cy + 10.0;
+    }
+    let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("En modo páginas se pasa deslizando de costado. HOJA la da vuelta como un tomo de papel."), 12.0, cw - 8.0, 80.0);
+    y + h + 20.0
+}
+
+fn sec_offline(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32, t: f64) -> f32 {
+    let mut y = sec_header(app, ui, p, area, i18n::tr("SIN INTERNET"));
+    let what = if app.store.offline_all {
+        i18n::tr("TODA LA BIBLIOTECA: mientras Panel está abierto, baja todos los capítulos de todos tus mangas (primero los que estás leyendo) y no borra nada. Ocupa mucho: elegí bien el espacio.")
+    } else {
+        i18n::tr("OPTIMIZADO: mientras Panel está abierto, baja solo lo que te falta leer de los mangas que estás leyendo, y borra lo que ya leíste.")
+    };
+    let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), what, 12.0, cw - 8.0, 120.0);
+    y += h + 14.0;
+    const MBS: [u32; 7] = [500, 1024, 2048, 5120, 10240, 20480, u32::MAX];
+    let rows: [(&str, Vec<String>, usize); 4] = [
+        (i18n::tr("BAJAR SOLO"), vec![i18n::tr("SÍ").into(), i18n::tr("NO").into()], if app.store.offline_on { 0 } else { 1 }),
+        (i18n::tr("QUÉ BAJAR"), vec![i18n::tr("OPTIMIZADO").into(), i18n::tr("TODA LA BIBLIOTECA").into()], app.store.offline_all as usize),
+        (i18n::tr("CON"), vec![i18n::tr("SOLO WI-FI").into(), i18n::tr("WI-FI Y DATOS").into()], if app.store.offline_wifi { 0 } else { 1 }),
+        (i18n::tr("ESPACIO"), ["500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", i18n::tr("SIN LÍMITE")].iter().map(|s| s.to_string()).collect(), MBS.iter().position(|m| *m == app.store.offline_mb).unwrap_or(2)),
+    ];
+    for (k, (lab, opts, on)) in rows.iter().enumerate() {
+        label(p, x0 + 4.0, y, lab);
+        let mut cy = y + 22.0;
+        if let Some(pick) = chips(ui, x0 + 4.0, &mut cy, x0 + cw, opts, *on, &format!("off_{k}")) {
+            match k {
+                0 => app.store.offline_on = pick == 0,
+                1 => app.store.offline_all = pick == 1,
+                2 => app.store.offline_wifi = pick == 0,
+                _ => app.store.offline_mb = MBS[pick],
+            }
+            app.dirty = true;
+            app.offline_at = -10.0;
+        }
+        y = cy + 10.0;
+    }
+    // cómo va
+    label(p, x0 + 4.0, y, i18n::tr("CÓMO VA"));
+    y += 26.0;
+    let st = app.offline.status();
+    let limit = app.store.offline_mb as u64 * 1024 * 1024;
+    let bar = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 18.0));
+    skew_box(p, bar, 5.0, WHITE, Stroke::new(2.0, INK));
+    let k = if app.store.offline_mb == u32::MAX { 0.0 } else { (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0) };
+    if k > 0.0 {
+        skew_box(p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
+    }
+    y += 28.0;
+    let cap = if app.store.offline_mb == u32::MAX { i18n::tr("sin límite").to_string() } else { crate::offline::fmt_bytes(limit) };
+    let mut lines = vec![tf!("{} de {} capítulos · {} de {}", "{} of {} chapters · {} of {}", st.have, st.want, crate::offline::fmt_bytes(st.bytes), cap)];
+    if !st.busy.is_empty() {
+        lines.push(if st.page.1 > 0 { tf!("bajando {} · pág {}/{}", "downloading {} · pg {}/{}", st.busy, st.page.0, st.page.1) } else { tf!("bajando {}", "downloading {}", st.busy) });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    } else if st.no_wifi {
+        lines.push(i18n::tr("en pausa: esperando Wi-Fi").into());
+    } else if st.full {
+        lines.push(i18n::tr("lleno: subí el espacio o leé un poco").into());
+    }
+    if st.saved > 0 {
+        lines.push(tf!("achicando las páginas se ahorraron {}", "shrinking the pages saved {}", crate::offline::fmt_bytes(st.saved)));
+    }
+    for l in lines {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), &l, 12.0, cw - 8.0, 40.0);
+        y += h + 2.0;
+    }
+    y += 12.0;
+    let cb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 42.0));
+    if skew_button(ui, cb, i18n::tr("BORRAR LO BAJADO"), WHITE, INK, dela(12.0), Id::new("off_clear")).clicked() {
+        app.offline.clear_all();
+        app.offline_at = -10.0;
+        app.toast(i18n::tr("Listo: se borró lo bajado"), t);
+    }
+    y + 60.0
+}
+
+fn sec_archivos(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32) -> f32 {
+    let mut y = sec_header(app, ui, p, area, i18n::tr("TUS ARCHIVOS"));
+    let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Mangas que ya bajaste al teléfono: PDF, CBZ o carpetas de imágenes. Aparecen en tu biblioteca."), 12.0, cw - 8.0, 80.0);
+    y += h + 14.0;
+    let mut remove = None;
+    for (k, d) in app.store.local_dirs.iter().enumerate() {
+        let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+        skew_box(p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
+        icon(p, Pos2::new(rr.left() + 22.0, rr.center().y), "folder", 18.0);
+        let name = d.replace("/storage/emulated/0", i18n::tr("Teléfono"));
+        clip_text(p, Pos2::new(rr.left() + 40.0, rr.center().y), Align2::LEFT_CENTER, &name, body(12.0), INK, rr.width() - 40.0 - 100.0);
+        if skew_button(ui, Rect::from_min_size(Pos2::new(rr.right() - 90.0, rr.top() + 7.0), Vec2::new(80.0, 32.0)), i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_dir_rm", k))).clicked() {
+            remove = Some(k);
+        }
+        y += 54.0;
+    }
+    if let Some(k) = remove {
+        app.store.local_dirs.remove(k);
+        app.dirty = true;
+        app.scan_local();
+    }
+    let fb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 46.0));
+    if skew_button(ui, fb, i18n::tr("+ AGREGAR CARPETA"), if app.store.local_dirs.is_empty() { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("cfg_dir_add")).clicked() {
+        app.push(Screen::Folders);
+    }
+    y += 62.0;
+    if app.local_busy {
+        p.text(Pos2::new(x0 + 4.0, y), Align2::LEFT_TOP, i18n::tr("buscando tus mangas…"), body(12.0), INK);
+        y += 24.0;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+    }
+    y + 10.0
+}
+
+fn sec_fuentes(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32, t: f64) -> f32 {
+    let mut y = sec_header(app, ui, p, area, i18n::tr("FUENTES"));
+    let installed = sources::installed();
+
+    // ---------- instaladas ----------
+    section(p, Pos2::new(x0, y), &tf!("INSTALADAS · {}", "INSTALLED · {}", installed.len()), true);
+    y += 42.0;
+    if installed.is_empty() {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Todavía no instalaste ninguna. Panel no trae sitios adentro: elegí una de las sugeridas de abajo."), 13.0, cw - 8.0, 80.0);
+        y += h + 16.0;
+    } else {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Todas se mezclan en el inicio y en Explorar. La PRINCIPAL es donde AniList busca tus mangas."), 12.0, cw - 8.0, 60.0);
+        y += h + 12.0;
+    }
+    let main = sources::main().map(|s| s.id).unwrap_or_default();
+    for s in &installed {
+        let top = y;
+        let is_main = s.id == main;
+        let mut h = 64.0 + 42.0;
+        for o in &s.options {
+            let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
+            h += 24.0 + chip_rows(&names, x0 + 16.0, x0 + cw - 12.0) as f32 * 40.0;
+        }
+        let cr = Rect::from_min_size(Pos2::new(x0, top), Vec2::new(cw, h + 6.0));
+        card(p, cr, None, "");
+        clip_text(p, Pos2::new(x0 + 16.0, top + 14.0), Align2::LEFT_TOP, &s.name.to_uppercase(), dela(16.0), INK, cw - 32.0 - 96.0);
+        let lang = if s.lang.is_empty() { String::new() } else { format!(" · {}", s.lang) };
+        p.text(Pos2::new(x0 + 16.0, top + 40.0), Align2::LEFT_TOP, format!("v{}{}", s.version, lang), body(11.0), alpha(INK, 0.75));
+        let rb = Rect::from_min_size(Pos2::new(cr.right() - 96.0, top + 12.0), Vec2::new(82.0, 30.0));
+        if skew_button(ui, rb, i18n::tr("QUITAR"), WHITE, INK, body(11.0), Id::new(("cfg_rm", &s.id))).clicked() {
+            app.uninstall_source(&s.id);
+            app.toast(tf!("{} quitada", "{} removed", s.name), t);
+        }
+        let mut yy = top + 64.0;
+        let mr = Rect::from_min_size(Pos2::new(x0 + 16.0, yy), Vec2::new(170.0, 30.0));
+        if is_main {
+            skew_box(p, mr, 8.0, INK, Stroke::NONE);
+            p.text(mr.center(), Align2::CENTER_CENTER, i18n::tr("★ PRINCIPAL"), dela(12.0), ORANGE);
+        } else if skew_button(ui, mr, i18n::tr("USAR COMO PRINCIPAL"), WHITE, INK, body(11.0), Id::new(("cfg_main", &s.id))).clicked() {
+            app.set_main_source(&s.id);
+        }
+        yy += 42.0;
+        for o in &s.options {
+            label(p, x0 + 16.0, yy, &o.name.to_uppercase());
+            let names: Vec<String> = o.choices.iter().map(|c| c.name.clone()).collect();
+            let on = sources::choice_of(s, o);
+            let mut cy = yy + 24.0;
+            if let Some(k) = chips(ui, x0 + 16.0, &mut cy, cr.right() - 12.0, &names, on, &format!("opt_{}_{}", s.id, o.id)) {
+                app.set_source_option(&s.id, &o.id, k);
+            }
+            yy = cy;
+        }
+        y = cr.bottom() + 20.0;
+    }
+
+    // ---------- sugeridas (solo las que faltan) ----------
+    let missing: Vec<_> = sources::SUGGESTED.iter().filter(|(id, _, _)| !installed.iter().any(|s| s.id == *id)).collect();
+    if !missing.is_empty() {
+        y += 8.0;
+        section(p, Pos2::new(x0, y), i18n::tr("SUGERIDAS · UN TOQUE"), false);
+        y += 42.0;
+        for (id, name, desc) in missing {
+            let cr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 76.0));
+            card(p, cr, None, "");
+            clip_text(p, Pos2::new(x0 + 16.0, y + 14.0), Align2::LEFT_TOP, &name.to_uppercase(), dela(15.0), INK, cw - 32.0 - 128.0);
+            clip_text(p, Pos2::new(x0 + 16.0, y + 44.0), Align2::LEFT_TOP, i18n::tr(desc), body(11.0), INK, cw - 32.0 - 128.0);
+            let br = Rect::from_min_size(Pos2::new(cr.right() - 128.0, y + 20.0), Vec2::new(114.0, 36.0));
+            if app.busy.as_deref() == Some(*id) {
+                skew_box(p, br, 8.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                p.text(br.center(), Align2::CENTER_CENTER, "…", dela(14.0), INK);
+                ui.ctx().request_repaint();
+            } else if skew_button(ui, br, i18n::tr("+ INSTALAR"), ORANGE, INK, dela(12.0), Id::new(("cfg_sug", *id))).clicked() {
+                app.install_suggested(id, t);
+            }
+            y += 92.0;
+        }
+    }
+
+    // ---------- repositorios ----------
+    y += 8.0;
+    section(p, Pos2::new(x0, y), &tf!("REPOSITORIOS · {}", "REPOSITORIES · {}", app.store.src_repos.len()), true);
+    y += 42.0;
+    let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Pegá la dirección de un repositorio de fuentes para Panel (de GitHub o donde sea)."), 12.0, cw - 8.0, 60.0);
+    y += h + 10.0;
+    let fr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw - 104.0, 44.0));
+    let resp = text_field(ui, fr, &mut app.repo_input, "github.com/usuario/repo", "cfg_repo");
+    let go = Rect::from_min_size(Pos2::new(fr.right() + 10.0, y), Vec2::new(94.0, 44.0));
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if (skew_button(ui, go, i18n::tr("VER"), ORANGE, INK, dela(14.0), Id::new("cfg_repo_go")).clicked() || enter) && !app.repo_input.trim().is_empty() {
+        let loc = app.repo_input.trim().to_string();
+        app.repos.insert(loc.clone(), Err(String::new()));
+        app.jobs.send(Job::RepoFetch { loc: loc.clone() });
+        app.cfg_open.insert(loc.clone());
+        if !app.store.src_repos.contains(&loc) {
+            app.store.src_repos.push(loc);
+            app.dirty = true;
+        }
+        app.repo_input.clear();
+    }
+    y += 62.0;
+    // los guardados se cargan solos (vacío = cargando)
+    for loc in app.store.src_repos.clone() {
+        if !app.repos.contains_key(&loc) {
+            app.repos.insert(loc.clone(), Err(String::new()));
+            app.jobs.send(Job::RepoFetch { loc });
+        }
+    }
+    let total: usize = app.store.src_repos.iter().filter(|l| app.cfg_open.contains(*l)).filter_map(|l| app.repos.get(l)).filter_map(|r| r.as_ref().ok()).map(|r| r.sources.len()).sum();
+    if total > 8 {
+        let sr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 42.0));
+        text_field(ui, sr, &mut app.cfg_filter, i18n::tr("buscar entre las fuentes…"), "cfg_filter");
+        y += 56.0;
+    }
+    let filter = app.cfg_filter.trim().to_lowercase();
+    let mut drop_repo = None;
+    for loc in app.store.src_repos.clone() {
+        let res = app.repos.get(&loc).cloned().unwrap_or(Err(String::new()));
+        let open = app.cfg_open.contains(&loc);
+        // cabecera del repositorio: tocarla lo abre o lo cierra
+        let hr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 60.0));
+        let xr = Rect::from_min_size(Pos2::new(hr.right() - 50.0, hr.top() + 13.0), Vec2::new(38.0, 34.0));
+        let tap = ui.interact(Rect::from_min_max(hr.min, Pos2::new(xr.left() - 4.0, hr.bottom())), Id::new(("cfg_repo_h", &loc)), egui::Sense::click());
+        skew_box(p, hr.translate(Vec2::splat(4.0)), 6.0, INK, Stroke::NONE);
+        skew_box(p, hr, 6.0, if open { ORANGE } else { WHITE }, Stroke::new(3.0, INK));
+        p.text(Pos2::new(hr.left() + 20.0, hr.center().y), Align2::CENTER_CENTER, if open { "▾" } else { "▸" }, dela(16.0), INK);
+        let tw = xr.left() - 12.0 - (hr.left() + 38.0);
+        let (title, sub) = match &res {
+            Ok(r) => {
+                let have = r.sources.iter().filter(|e| installed.iter().any(|s| s.id == e.id)).count();
+                (r.name.to_uppercase(), format!("{} · {} · {loc}", count(r.sources.len(), "fuente", "fuentes"), count(have, "instalada", "instaladas")))
+            }
+            Err(e) if e.is_empty() => (loc.clone(), i18n::tr("cargando…").to_string()),
+            Err(e) => (loc.clone(), tf!("no se pudo leer (tocá para reintentar): {}", "couldn't read it (tap to retry): {}", e)),
+        };
+        clip_text(p, Pos2::new(hr.left() + 38.0, hr.top() + 12.0), Align2::LEFT_TOP, &title, dela(13.0), INK, tw);
+        clip_text(p, Pos2::new(hr.left() + 38.0, hr.top() + 36.0), Align2::LEFT_TOP, &sub, body(11.0), alpha(INK, 0.8), tw);
+        if skew_button(ui, xr, "✕", WHITE, INK, dela(13.0), Id::new(("cfg_repo_x", &loc))).clicked() {
+            drop_repo = Some(loc.clone());
+        }
+        if tap.clicked() {
+            match &res {
+                Err(e) if !e.is_empty() => {
+                    app.repos.insert(loc.clone(), Err(String::new()));
+                    app.jobs.send(Job::RepoFetch { loc: loc.clone() });
+                }
+                _ => {
+                    if open {
+                        app.cfg_open.remove(&loc);
+                    } else {
+                        app.cfg_open.insert(loc.clone());
+                    }
+                }
+            }
+        }
+        if matches!(&res, Err(e) if e.is_empty()) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        y += 72.0;
+        let Ok(repo) = res else { continue };
+        if !open {
+            continue;
+        }
+        let list: Vec<_> = repo.sources.iter().filter(|e| filter.is_empty() || e.name.to_lowercase().contains(&filter) || e.lang.to_lowercase() == filter).collect();
+        if list.is_empty() {
+            p.text(Pos2::new(x0 + 16.0, y), Align2::LEFT_TOP, if filter.is_empty() { i18n::tr("este repositorio está vacío") } else { i18n::tr("ninguna coincide con la búsqueda") }, body(12.0), alpha(INK, 0.7));
+            y += 30.0;
+        }
+        const MAX: usize = 40;
+        for e in list.iter().take(MAX) {
+            let have = installed.iter().any(|s| s.id == e.id);
+            let rr = Rect::from_min_size(Pos2::new(x0 + 12.0, y), Vec2::new(cw - 12.0, 52.0));
+            skew_box(p, rr, 6.0, WHITE, Stroke::new(2.0, INK));
+            let tw = rr.width() - 14.0 - 104.0;
+            clip_text(p, Pos2::new(rr.left() + 14.0, rr.top() + 9.0), Align2::LEFT_TOP, &e.name, body(13.0), INK, tw);
+            let mut tags = if e.lang.is_empty() { String::new() } else { e.lang.to_uppercase() };
+            if e.nsfw {
+                tags.push_str(if tags.is_empty() { "+18" } else { " · +18" });
+            }
+            clip_text(p, Pos2::new(rr.left() + 14.0, rr.top() + 31.0), Align2::LEFT_TOP, &tags, body(10.0), alpha(INK, 0.7), tw);
+            let br = Rect::from_min_size(Pos2::new(rr.right() - 96.0, rr.top() + 10.0), Vec2::new(84.0, 32.0));
+            if have {
+                skew_box(p, br, 8.0, INK, Stroke::NONE);
+                p.text(br.center(), Align2::CENTER_CENTER, "✓", dela(14.0), WHITE);
+            } else if app.busy.as_deref() == Some(e.id.as_str()) {
+                skew_box(p, br, 8.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                p.text(br.center(), Align2::CENTER_CENTER, "…", dela(14.0), INK);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            } else if skew_button(ui, br, "+", ORANGE, INK, dela(15.0), Id::new(("cfg_inst", &loc, &e.id))).clicked() && app.busy.is_none() {
+                app.busy = Some(e.id.clone());
+                app.jobs.send(Job::Install { loc: loc.clone(), entry: (*e).clone() });
+            }
+            y += 60.0;
+        }
+        if list.len() > MAX {
+            let (h, _) = paragraph(p, Pos2::new(x0 + 16.0, y), &tf!("y {} más: usá el buscador de arriba", "and {} more: use the search above", list.len() - MAX), 12.0, cw - 24.0, 40.0);
+            y += h + 10.0;
+        }
+        y += 10.0;
+    }
+    if let Some(loc) = drop_repo {
+        app.store.src_repos.retain(|l| l != &loc);
+        app.repos.remove(&loc);
+        app.cfg_open.remove(&loc);
+        app.dirty = true;
+        app.toast(i18n::tr("Repositorio quitado (las fuentes que instalaste siguen)"), t);
+    }
+    if app.store.src_repos.is_empty() {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("¿Querés armar tu propio repositorio? La plantilla y el tutorial están en github.com/LoyOnDust/panel-fuentes-plantilla."), 11.0, cw - 8.0, 60.0);
+        y += h + 10.0;
+    }
+    y + 20.0
+}
+
+fn sec_anilist(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, x0: f32, cw: f32, t: f64) -> f32 {
+    let mut y = sec_header(app, ui, p, area, i18n::tr("ANILIST"));
+    let connected = !app.store.anilist_token.is_empty();
+    if connected {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), &tf!("Conectado como {}. Cada capítulo que terminás se anota solo.", "Connected as {}. Every chapter you finish gets tracked by itself.", app.store.anilist_user), 13.0, cw - 8.0, 80.0);
+        y += h + 12.0;
+        let sb = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+        match app.ani_import.clone() {
+            Some((d, n, title)) => {
+                skew_box(p, sb, 10.0, Color32::from_gray(220), Stroke::new(2.0, INK));
+                let lab = if n > 0 { tf!("trayendo {}/{} · {}", "getting {}/{} · {}", d + 1, n, title) } else { i18n::tr("leyendo tu lista…").to_string() };
+                clip_text(p, Pos2::new(sb.left() + 16.0, sb.center().y), Align2::LEFT_CENTER, &lab, body(12.0), INK, sb.width() - 32.0);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            None => {
+                if skew_button(ui, sb, i18n::tr("↻ SINCRONIZAR"), ORANGE, INK, dela(14.0), Id::new("cfg_ani_sync")).clicked() {
+                    app.ani_sync();
+                }
+            }
+        }
+        y += 62.0;
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), &tf!("Trae lo que estás leyendo en AniList y lo busca en {}. Se hace solo al abrir Panel.", "Brings what you're reading on AniList and looks for it on {}. It happens by itself when Panel opens.", sources::main_name()), 11.0, cw - 8.0, 60.0);
+        y += h + 12.0;
+        let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+        if skew_button(ui, ab, i18n::tr("DESCONECTAR"), WHITE, INK, dela(14.0), Id::new("cfg_ani_off")).clicked() {
+            app.store.anilist_token.clear();
+            app.store.anilist_user.clear();
+            app.dirty = true;
+        }
+        y + 70.0
+    } else {
+        let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("Opcional: conectalo y cada capítulo que terminás se anota en tu lista de AniList."), 13.0, cw - 8.0, 80.0);
+        y += h + 12.0;
+        ani_connect(app, ui, p, x0, y, cw, t, "cfg") + 40.0
+    }
 }
 
 pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
@@ -448,7 +722,7 @@ pub fn guide(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 } else if skew_button(ui, br, &format!("+ {}", name.to_uppercase()), ORANGE, INK, dela(13.0), Id::new(("g_sug", *id))).clicked() {
                     app.install_suggested(id, t);
                 }
-                p.text(Pos2::new(br.left() + 4.0, br.bottom() + 3.0), Align2::LEFT_TOP, i18n::tr(desc), body(10.0), INK);
+                clip_text(&p, Pos2::new(br.left() + 4.0, br.bottom() + 3.0), Align2::LEFT_TOP, i18n::tr(desc), body(10.0), INK, br.width() - 4.0);
                 by += 66.0;
             }
             y = c1.bottom() + 26.0;
