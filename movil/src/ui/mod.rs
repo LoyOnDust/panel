@@ -38,13 +38,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
             match tab {
                 Screen::Home => home::home(app, ui, body, t),
                 Screen::Explore => explore::explore(app, ui, body, t),
-                Screen::Search => explore::search(app, ui, body, t),
+                Screen::Search => explore::explore(app, ui, body, t),
                 _ => settings::settings(app, ui, body, t),
             }
             nav_bar(app, ui, Rect::from_min_max(Pos2::new(full.left(), full.bottom() - NAV_H), full.max));
             update_banner(app, ui, full, t);
         }
     }
+    peek_overlay(app, ui, full, t);
     // avisos
     if let Some((msg, at)) = app.toast.clone() {
         let age = (t - at) as f32;
@@ -78,12 +79,13 @@ fn nav_bar(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0.0, WHITE);
     p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 4.0)), 0.0, INK);
-    let items = [(Screen::Home, "lib", i18n::tr("BIBLIOTECA")), (Screen::Explore, "exp", i18n::tr("EXPLORAR")), (Screen::Search, "search", i18n::tr("BUSCAR")), (Screen::Settings, "gear", i18n::tr("AJUSTES"))];
+    // BUSCAR vive ahora arriba de EXPLORAR (busca en tus mangas y en todas tus fuentes)
+    let items = [(Screen::Home, "home", i18n::tr("INICIO")), (Screen::Explore, "exp", i18n::tr("EXPLORAR")), (Screen::Settings, "gear", i18n::tr("AJUSTES"))];
     let w = r.width() / items.len() as f32;
     for (k, (s, ic, lab)) in items.iter().enumerate() {
         let cell = Rect::from_min_size(Pos2::new(r.left() + k as f32 * w, r.top() + 4.0), Vec2::new(w, r.height() - 4.0));
-        let b = Rect::from_center_size(cell.center(), Vec2::new((w - 12.0).min(88.0), 54.0));
-        let on = app.tab == *s && app.stack.is_empty();
+        let b = Rect::from_center_size(cell.center(), Vec2::new((w - 12.0).min(110.0), 54.0));
+        let on = (app.tab == *s || (*s == Screen::Explore && app.tab == Screen::Search)) && app.stack.is_empty();
         let resp = ui.interact(cell, Id::new(("nav", k)), egui::Sense::click());
         if on {
             skew_box(&p, b.translate(Vec2::splat(3.0)), 10.0, INK, Stroke::NONE);
@@ -103,6 +105,11 @@ pub fn icon(p: &egui::Painter, c: Pos2, name: &str, s: f32) {
     let st = Stroke::new(2.4 * k.max(0.8), INK);
     let pt = |x: f32, y: f32| c + Vec2::new((x - 12.0) * k, (y - 12.0) * k);
     match name {
+        "home" => {
+            p.add(Shape::line(vec![pt(3.0, 12.0), pt(12.0, 4.0), pt(21.0, 12.0)], st));
+            p.add(Shape::line(vec![pt(6.0, 10.0), pt(6.0, 20.0), pt(18.0, 20.0), pt(18.0, 10.0)], st));
+            p.rect_stroke(Rect::from_min_max(pt(10.0, 14.0), pt(14.0, 20.0)), 0.0, st, egui::StrokeKind::Middle);
+        }
         "lib" => {
             p.rect_stroke(Rect::from_min_max(pt(4.0, 5.0), pt(8.0, 19.0)), 0.0, st, egui::StrokeKind::Middle);
             p.rect_stroke(Rect::from_min_max(pt(10.0, 5.0), pt(14.0, 19.0)), 0.0, st, egui::StrokeKind::Middle);
@@ -176,7 +183,8 @@ pub fn filled_num(p: &egui::Painter, pos: Pos2, anchor: Align2, txt: &str, size:
 
 /// Portada en paralelogramo con sombra y borde (como las de la compu).
 pub fn cover(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, title: Option<&str>, id: Id) -> egui::Response {
-    let resp = ui.interact(r, id, egui::Sense::click());
+    // con una portada ampliada abierta, las de abajo no se tocan (si no, al soltar el dedo se abría la ficha)
+    let resp = ui.interact(r, id, if app.peek.is_some() { egui::Sense::hover() } else { egui::Sense::click() });
     let p = ui.painter();
     let skew = r.height() * 0.1;
     let pts = skew_points(r, skew);
@@ -191,11 +199,144 @@ pub fn cover(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, title: Option
     if let Some(t) = title {
         let band = Rect::from_min_max(Pos2::new(r.left() - skew / 2.0 + 2.0, r.bottom() - 24.0), Pos2::new(r.right() - skew / 2.0 + 2.0, r.bottom() - 2.0));
         p.rect_filled(band, 0.0, alpha(INK, 0.82));
-        let g = p.layout_no_wrap(t.to_string(), body(11.0), WHITE);
         let clip = band.shrink2(Vec2::new(5.0, 0.0));
-        p.with_clip_rect(clip).galley(Pos2::new(clip.left(), band.center().y - g.size().y / 2.0), g, WHITE);
+        clip_text(p, Pos2::new(clip.left(), band.center().y), Align2::LEFT_CENTER, t, body(11.0), WHITE, clip.width());
     }
     resp
+}
+
+/// Un renglón de texto que se corta con "…" si no entra en `max_w` (en vez de cortarse a mitad de letra).
+pub fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: egui::FontId, color: Color32, max_w: f32) {
+    let fits = |s: &str| p.layout_no_wrap(s.to_string(), font.clone(), color).size().x <= max_w;
+    if fits(txt) {
+        p.text(pos, align, txt, font, color);
+        return;
+    }
+    let chars: Vec<char> = txt.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if fits(&(chars[..mid].iter().collect::<String>() + "…")) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let s: String = chars[..lo].iter().collect::<String>().trim_end().to_string() + "…";
+    p.text(pos, align, s, font, color);
+}
+
+/// Una portada de un manga que, además de abrirse con un toque, se amplía al mantenerla apretada.
+pub fn cover_item(app: &mut App, ui: &mut egui::Ui, r: Rect, it: &crate::sources::Item, id: Id) -> egui::Response {
+    let resp = cover(app, ui, r, &it.cover, Some(&it.title), id);
+    if app.peek.is_none() && resp.is_pointer_button_down_on() {
+        let (now, start, moved) = ui.input(|i| (i.time, i.pointer.press_start_time(), i.pointer.is_decidedly_dragging()));
+        if let Some(s) = start {
+            if !moved && now - s > 0.45 {
+                app.peek = Some((it.clone(), r, now, None));
+                // trae la ficha (géneros, estado) para mostrarla mientras está ampliada
+                if !app.details.contains_key(&it.url) && !it.url.starts_with("local:") {
+                    app.details.insert(it.url.clone(), None);
+                    app.jobs.send(crate::jobs::Job::Details { url: it.url.clone(), title: it.title.clone() });
+                }
+            } else if !moved {
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    resp
+}
+
+/// La portada ampliada: crece desde donde estaba, oscurece lo de atrás y muestra qué es,
+/// con AGREGAR y VER FICHA. Un toque afuera (o "atrás") la cierra.
+pub fn peek_overlay(app: &mut App, ui: &mut egui::Ui, full: Rect, t: f64) {
+    use crate::i18n::tf;
+    let Some((it, from, opened, closing)) = app.peek.clone() else { return };
+    let open_k = (((t - opened) / 0.32) as f32).clamp(0.0, 1.0);
+    let k = match closing {
+        Some(c) => {
+            let ck = (((t - c) / 0.22) as f32).clamp(0.0, 1.0);
+            if ck >= 1.0 {
+                app.peek = None;
+                return;
+            }
+            open_k.min(1.0 - ck)
+        }
+        None => open_k,
+    };
+    // con un rebote chiquito al abrir
+    let e = if closing.is_some() { k * k } else { 1.0 - (1.0 - k).powi(3) + (k * std::f32::consts::PI).sin() * 0.06 };
+    if k < 1.0 || closing.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let p = ui.painter_at(full);
+    // lo de atrás: oscuro y sin tocarse; un toque afuera cierra
+    let back = ui.interact(full, Id::new("peek_bg"), egui::Sense::click_and_drag());
+    p.rect_filled(full, 0.0, alpha(INK, 0.82 * k));
+    let w = (full.width() * 0.62).min(340.0);
+    let to = Rect::from_center_size(Pos2::new(full.center().x, full.top() + 70.0 + w * 0.71), Vec2::new(w, w * 1.42));
+    let cr = Rect::from_min_max(from.min.lerp(to.min, e), from.max.lerp(to.max, e));
+    let skew = cr.height() * 0.1;
+    let pts = skew_points(cr, skew);
+    p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(8.0 * k)).collect(), ORANGE, Stroke::NONE));
+    match app.cover(&it.cover) {
+        Some(tex) => image_quad(&p, tex.id(), tex.size_vec2(), [pts[0], pts[1], pts[2], pts[3]], cr, WHITE),
+        None => {
+            p.add(Shape::convex_polygon(pts.clone(), cover_color(&it.cover), Stroke::NONE));
+        }
+    }
+    p.add(Shape::closed_line(pts, Stroke::new(3.0, INK)));
+    // qué es (entra desde abajo cuando la portada ya creció)
+    let ik = ((k - 0.35) / 0.65).clamp(0.0, 1.0);
+    let mut y = to.bottom() + 26.0 + 30.0 * (1.0 - ik);
+    let x0 = full.left() + 26.0;
+    let tw = full.width() - 52.0;
+    let title = crate::sources::clean_title(&it.title, &it.url);
+    let g = p.layout(title.to_uppercase(), dela(20.0), alpha(WHITE, ik), tw);
+    let gh = g.size().y.min(56.0);
+    p.with_clip_rect(Rect::from_min_size(Pos2::new(x0, y), Vec2::new(tw, gh + 2.0))).galley(Pos2::new(x0, y), g, WHITE);
+    y += gh + 6.0;
+    let mut sub = crate::sources::name_for(&it.url);
+    if let Some(Some(Ok(d))) = app.details.get(&it.url) {
+        let gen: Vec<String> = d.genres.iter().take(3).map(|g| crate::sources::genero_es(g).to_lowercase()).collect();
+        if !gen.is_empty() {
+            sub = format!("{sub} · {}", gen.join(" · "));
+        }
+        if !d.status.is_empty() {
+            sub = format!("{sub} · {}", d.status.to_lowercase());
+        }
+    }
+    let g = p.layout(sub, body(12.0), alpha(ORANGE, ik), tw);
+    let gh = g.size().y.min(34.0);
+    p.with_clip_rect(Rect::from_min_size(Pos2::new(x0, y), Vec2::new(tw, gh + 2.0))).galley(Pos2::new(x0, y), g, ORANGE);
+    y += gh + 18.0;
+    let mut used = false;
+    if ik > 0.6 && closing.is_none() {
+        let have = app.store.find(&it.url).is_some();
+        let bw = (tw - 12.0) / 2.0;
+        let ab = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(bw, 46.0));
+        let fb = Rect::from_min_size(Pos2::new(x0 + bw + 12.0, y), Vec2::new(bw, 46.0));
+        if have {
+            skew_box(&p, ab, 10.0, alpha(WHITE, 0.2), Stroke::new(2.0, WHITE));
+            p.text(ab.center(), Align2::CENTER_CENTER, i18n::tr("✓ EN TU LISTA"), dela(13.0), WHITE);
+        } else if skew_button(ui, ab, i18n::tr("+ AGREGAR"), ORANGE, INK, dela(14.0), Id::new("peek_add")).clicked() {
+            app.web.insert(it.url.clone(), it.clone());
+            app.add_series(&it.url);
+            app.toast(tf!("{} agregado a tu biblioteca", "{} added to your library", title), t);
+            used = true;
+        }
+        if skew_button(ui, fb, i18n::tr("VER FICHA"), WHITE, INK, dela(14.0), Id::new("peek_ficha")).clicked() {
+            app.peek = None;
+            app.open_ficha(it);
+            return;
+        }
+    }
+    // al soltar el dedo que la abrió no se cierra: solo un toque nuevo afuera
+    if used || (back.clicked() && closing.is_none() && k >= 1.0) {
+        if let Some(pk) = app.peek.as_mut() {
+            pk.3 = Some(t);
+        }
+    }
 }
 
 /// Color de relleno mientras la portada carga (siempre el mismo para la misma serie).

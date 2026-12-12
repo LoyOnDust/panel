@@ -117,6 +117,16 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         }
     }
     bottom_edge(&p, pts);
+    // arriba, una sombra suave: el reloj y la batería del teléfono se leen sobre cualquier portada
+    let mut m = egui::Mesh::default();
+    let (c0, c1) = (alpha(INK, 0.55), alpha(INK, 0.0));
+    m.colored_vertex(Pos2::new(r.left(), top), c0);
+    m.colored_vertex(Pos2::new(r.right(), top), c0);
+    m.colored_vertex(Pos2::new(r.right(), top + 90.0), c1);
+    m.colored_vertex(Pos2::new(r.left(), top + 90.0), c1);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(m));
     // etiqueta
     let lab = tf!("SEGUÍ LEYENDO · {}/{}", "KEEP READING · {}/{}", app.hero + 1, reading.len());
     let g = p.layout_no_wrap(lab, dela(11.0), WHITE);
@@ -128,19 +138,32 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_else(|| "1".into());
     let frac = if s.pages == 0 { 0.0 } else { ((s.page + 1) as f32 / s.pages as f32).min(1.0) };
     let shown = if num.len() == 1 { format!("0{num}") } else { num.clone() };
-    filled_num(&p, Pos2::new(r.right() - 20.0, r.top() + 118.0), Align2::RIGHT_TOP, &shown, if shown.len() > 3 { 64.0 } else { 92.0 }, frac, true);
     // franja con el título
     let band_top = r.top() + 232.0;
     let g = p.layout(s.title.clone(), dela(22.0), WHITE, w * 0.56);
-    let bw = g.size().x.max(150.0) + 36.0;
-    let bh = g.size().y + 30.0;
+    let sub = if s.chapters.is_empty() { i18n::tr("trayendo capítulos…").to_string() } else { if s.pages > 0 { tf!("CAP {num} · PÁG {} DE {} · quedan {}", "CH {num} · PG {} OF {} · {} left", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { tf!("CAP {num} · {} caps", "CH {num} · {} chs", s.chapters.len()) } };
+    // el renglón de abajo también entra en la franja (antes se salía y quedaba sobre la imagen)
+    let sg = p.layout(sub, body(11.0), ORANGE, w * 0.62);
+    let bw = g.size().x.max(sg.size().x).max(150.0) + 36.0;
+    let bh = g.size().y + sg.size().y + 16.0;
     let bp = [Pos2::new(r.left(), band_top), Pos2::new(r.left() + bw, band_top - bw * TAN5), Pos2::new(r.left() + bw, band_top - bw * TAN5 + bh), Pos2::new(r.left(), band_top + bh)];
+    // el número grande del capítulo: si la franja del título llega abajo suyo, se achica y sube un poco
+    // para no quedar tapado
+    let mut size = if shown.len() > 3 { 64.0 } else { 92.0 };
+    let num_w = |sz: f32| p.layout_no_wrap(shown.clone(), dela(sz), WHITE).size().x;
+    let mut ny = r.top() + 118.0;
+    let band_right = r.left() + bw;
+    if band_right > r.right() - 20.0 - num_w(size) - 8.0 {
+        size = (size * 0.78).max(56.0);
+        let edge = (band_top - (r.right() - 20.0 - num_w(size) - r.left()).clamp(0.0, bw) * TAN5) - 10.0;
+        ny = (edge - size * 1.05).clamp(r.top() + 74.0, ny);
+    }
+    filled_num(&p, Pos2::new(r.right() - 20.0, ny), Align2::RIGHT_TOP, &shown, size, frac, true);
     p.add(Shape::convex_polygon(bp.to_vec(), INK, Stroke::NONE));
     let gy = band_top + 6.0 - bw * TAN5 * 0.3;
     let gh = g.size().y;
     p.galley(Pos2::new(r.left() + 18.0, gy), g, WHITE);
-    let sub = if s.chapters.is_empty() { i18n::tr("trayendo capítulos…").to_string() } else { if s.pages > 0 { tf!("EP.{num} · PÁG {} DE {} · quedan {}", "EP.{num} · PG {} OF {} · {} left", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { tf!("EP.{num} · {} caps", "EP.{num} · {} chs", s.chapters.len()) } };
-    p.text(Pos2::new(r.left() + 18.0, gy + gh + 2.0), Align2::LEFT_TOP, sub, body(11.0), ORANGE);
+    p.galley(Pos2::new(r.left() + 18.0, gy + gh + 2.0), sg, ORANGE);
     // seguir
     let b = Rect::from_min_size(Pos2::new(r.right() - 140.0, r.top() + 262.0), Vec2::new(122.0, 44.0));
     if skew_button(ui, b, i18n::tr("▶ SEGUIR"), ORANGE, INK, dela(14.0), Id::new("hero_go")).clicked() && !s.chapters.is_empty() {
@@ -149,16 +172,29 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         app.open_ficha(Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() });
     }
     // puntitos
-    let n = reading.len().min(8);
+    // con más de 8 se muestran los 8 de alrededor del actual, y los de las puntas más chicos
+    // (avisan que hay más para ese lado)
+    let len = reading.len();
+    let n = len.min(8);
     if n < 2 {
         return;
     }
-    let total: f32 = (0..n).map(|k| if k == app.hero { 24.0 } else { 12.0 }).sum::<f32>() + 6.0 * (n as f32 - 1.0);
+    let start = app.hero.saturating_sub(3).min(len - n);
+    let size = |i: usize| -> f32 {
+        if i == app.hero {
+            24.0
+        } else if (i == start && start > 0) || (i == start + n - 1 && start + n < len) {
+            7.0
+        } else {
+            12.0
+        }
+    };
+    let total: f32 = (start..start + n).map(size).sum::<f32>() + 6.0 * (n as f32 - 1.0);
     let mut x = r.center().x - total / 2.0;
-    for k in 0..n {
-        let dw = if k == app.hero { 24.0 } else { 12.0 };
-        let dr = Rect::from_min_size(Pos2::new(x, r.bottom() + 6.0), Vec2::new(dw, 8.0));
-        skew_box(&p, dr, 4.0, if k == app.hero { ORANGE } else { WHITE }, Stroke::new(2.0, INK));
+    for i in start..start + n {
+        let dw = size(i);
+        let dr = Rect::from_min_size(Pos2::new(x, r.bottom() + 6.0 + if dw < 8.0 { 1.0 } else { 0.0 }), Vec2::new(dw, if dw < 8.0 { 6.0 } else { 8.0 }));
+        skew_box(&p, dr, 4.0, if i == app.hero { ORANGE } else { WHITE }, Stroke::new(2.0, INK));
         x += dw + 6.0;
     }
     let _ = t;
@@ -239,16 +275,27 @@ fn cover_row(app: &mut App, ui: &mut egui::Ui, r: Rect, id: &str, items: &[(Item
         let cr = Rect::from_min_size(Pos2::new(x, r.top() + 12.0), Vec2::new(cw, ch));
         let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(clip), |ui| {
             ui.set_clip_rect(clip);
-            cover(app, ui, cr, &it.cover, Some(&it.title), Id::new((id, k)))
+            cover_item(app, ui, cr, it, Id::new((id, k)))
         });
         if resp.inner.clicked() && axis != Axis::Side {
             hit = Some(it.clone());
         }
         if let Some(b) = badge {
-            let g = p.layout_no_wrap(b.clone(), body(11.0), INK);
+            let add = b == "+";
+            let have = add && app.store.find(&it.url).is_some();
+            let lab = if have { i18n::tr("✓ AGREGADO").to_string() } else if add { i18n::tr("+ AGREGAR").to_string() } else { b.clone() };
+            let g = p.layout_no_wrap(lab, body(if add { 10.0 } else { 11.0 }), INK);
             let br = Rect::from_min_size(Pos2::new(cr.right() - g.size().x - 6.0, cr.top() - 10.0), g.size() + Vec2::new(12.0, 4.0));
-            skew_box(&p, br, 6.0, if b == "+" { WHITE } else { ORANGE }, Stroke::new(2.0, INK));
+            skew_box(&p, br, 6.0, if have { ORANGE } else if add { WHITE } else { ORANGE }, Stroke::new(2.0, INK));
             p.galley(br.min + Vec2::new(6.0, 2.0), g, INK);
+            // un toque en "+ AGREGAR" lo suma a tu biblioteca sin abrir la ficha
+            if add && !have && app.peek.is_none() && ui.interact(br.expand(6.0), Id::new((id, "add", k)), egui::Sense::click()).clicked() && axis != Axis::Side {
+                app.web.insert(it.url.clone(), it.clone());
+                app.add_series(&it.url);
+                let now = ui.input(|i| i.time);
+                app.toast(tf!("{} agregado a tu biblioteca", "{} added to your library", it.title), now);
+                hit = None;
+            }
         }
     }
     hit
@@ -310,7 +357,7 @@ fn popular_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
         if it.url.is_empty() {
             // vino de AniList (sin fuente): se busca por el nombre
             app.search.query = it.title.clone();
-            app.go_tab(Screen::Search);
+            app.go_tab(Screen::Explore);
             app.search_go();
         } else {
             app.open_ficha(it);

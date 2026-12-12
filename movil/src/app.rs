@@ -187,6 +187,9 @@ pub struct App {
     pub cfg_open: std::collections::HashSet<String>,
     /// Buscador de fuentes dentro de los repositorios.
     pub cfg_filter: String,
+    /// Portada ampliada al mantener apretado: (manga, de dónde sale la portada, cuándo se abrió,
+    /// cuándo se empezó a cerrar).
+    pub peek: Option<(Item, egui::Rect, f64, Option<f64>)>,
     pub busy: Option<String>,
     pub ani_busy: bool,
     /// El código de AniList que se pegó.
@@ -261,6 +264,7 @@ impl App {
             cfg_sec: 0,
             cfg_open: Default::default(),
             cfg_filter: String::new(),
+            peek: None,
             busy: None,
             ani_busy: false,
             ani_code: String::new(),
@@ -1144,7 +1148,10 @@ impl eframe::App for App {
         }
         // botón "atrás" del teléfono
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
-            if self.stack.is_empty() && self.tab == Screen::Settings && self.cfg_sec != 0 {
+            if let Some(pk) = self.peek.as_mut() {
+                // "atrás" cierra la portada ampliada
+                pk.3.get_or_insert(ctx.input(|i| i.time));
+            } else if self.stack.is_empty() && self.tab == Screen::Settings && self.cfg_sec != 0 {
                 // dentro de una categoría de Ajustes, "atrás" vuelve al resumen
                 self.cfg_sec = 0;
             } else if !self.stack.is_empty() {

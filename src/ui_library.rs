@@ -97,7 +97,7 @@ impl App {
         match self.store.progress.get(&s.key) {
             Some(p) => {
                 let ch = p.chapter.min(s.chapters.len().saturating_sub(1));
-                tf!("EP.{} · PÁG {} · {} CAPÍTULOS", "EP.{} · PG {} · {} CHAPTERS", s.chapters[ch].number(ch), p.page + 1, s.chapters.len())
+                tf!("CAP {} · PÁG {} · {} CAPÍTULOS", "CH {} · PG {} · {} CHAPTERS", s.chapters[ch].number(ch), p.page + 1, s.chapters.len())
             }
             None => tf!("SIN EMPEZAR · {} CAPÍTULOS", "NOT STARTED · {} CHAPTERS", s.chapters.len()),
         }

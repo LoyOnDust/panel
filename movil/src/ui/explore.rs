@@ -17,6 +17,29 @@ fn title_band(p: &egui::Painter, r: Rect, txt: &str) {
     p.add(egui::epaint::TextShape::new(Pos2::new(r.left() + 20.0, y), g, WHITE).with_angle(ang));
 }
 
+/// Mientras llega la primera página: la grilla con portadas vacías y un brillo que las recorre.
+fn skeleton_grid(ui: &egui::Ui, r: Rect, t: f64) {
+    let p = ui.painter_at(r);
+    let cols = if r.width() > 560.0 { 3 } else { 2 };
+    let gap = 26.0;
+    let cw = ((r.width() - 48.0 - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let ch = (cw * 1.38).floor();
+    let mut k = 0;
+    let mut y = r.top() + 14.0;
+    while y < r.bottom() {
+        for col in 0..cols {
+            let cr = Rect::from_min_size(Pos2::new(r.left() + 24.0 + col as f32 * (cw + gap), y), Vec2::new(cw, ch));
+            let wave = ((t as f32 * 2.2 - k as f32 * 0.35).sin() * 0.5 + 0.5).powf(2.0);
+            skew_box(&p, cr.translate(Vec2::splat(5.0)), cr.height() * 0.1, alpha(INK, 0.10), Stroke::NONE);
+            skew_box(&p, cr, cr.height() * 0.1, alpha(INK, 0.07 + 0.08 * wave), Stroke::new(2.0, alpha(INK, 0.18)));
+            p.rect_filled(Rect::from_min_size(Pos2::new(cr.left() + 12.0, cr.bottom() - 18.0), Vec2::new(cw * 0.55, 8.0)), 2.0, alpha(INK, 0.10 + 0.06 * wave));
+            k += 1;
+        }
+        y += ch + gap;
+    }
+    ui.ctx().request_repaint();
+}
+
 /// Grilla de 2 columnas. Devuelve el que se tocó y si se llegó al final (para cargar más).
 fn grid(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[Item], id: &str, scroll_top: bool) -> (Option<Item>, bool) {
     let mut hit = None;
@@ -34,13 +57,41 @@ fn grid(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[Item], id: &str, scr
         let out = sa.show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), rows as f32 * (ch + gap) + 60.0), egui::Sense::hover());
             let clip = ui.clip_rect();
+            // cuándo apareció cada portada (para que entren de a una, con un fundido corto)
+            let now = ui.input(|i| i.time);
+            let mem = Id::new(("ex_appear", id));
+            let mut seen: std::collections::HashMap<String, f64> = ui.ctx().data(|d| d.get_temp(mem)).unwrap_or_default();
+            if seen.len() > 3000 {
+                seen.clear();
+            }
+            let mut fresh = 0;
+            let mut animating = false;
             for (k, it) in items.iter().enumerate() {
                 let (row, col) = (k / cols, k % cols);
                 let cr = Rect::from_min_size(Pos2::new(area.left() + 24.0 + col as f32 * (cw + gap), area.top() + 14.0 + row as f32 * (ch + gap)), Vec2::new(cw, ch));
-                if !clip.expand(ch).intersects(cr) {
+                if !clip.intersects(cr.expand(4.0)) {
+                    // las que vienen abajo (hasta 3 filas) ya piden su portada, así llegan bajadas
+                    if cr.top() > clip.bottom() && cr.top() < clip.bottom() + (ch + gap) * 3.0 {
+                        let _ = app.cover(&it.cover);
+                    }
                     continue;
                 }
-                if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new((id, k))).clicked() {
+                let t0 = *seen.entry(it.url.clone()).or_insert_with(|| {
+                    fresh += 1;
+                    now + (fresh - 1) as f64 * 0.045
+                });
+                let a = (((now - t0) / 0.28) as f32).clamp(0.0, 1.0);
+                let e = 1.0 - (1.0 - a).powi(3);
+                if a < 1.0 {
+                    animating = true;
+                }
+                let clicked = ui
+                    .scope(|ui| {
+                        ui.multiply_opacity(e);
+                        cover_item(app, ui, cr.translate(Vec2::new(0.0, 18.0 * (1.0 - e))), it, Id::new((id, k))).clicked()
+                    })
+                    .inner;
+                if clicked && a > 0.5 {
                     hit = Some(it.clone());
                 }
                 if app.store.find(&it.url).is_some() {
@@ -50,9 +101,14 @@ fn grid(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[Item], id: &str, scr
                     p.text(br.center(), Align2::CENTER_CENTER, i18n::tr("EN TU LISTA"), body(11.0), INK);
                 }
             }
+            ui.ctx().data_mut(|d| d.insert_temp(mem, seen));
+            if animating {
+                ui.ctx().request_repaint();
+            }
             area
         });
-        near_end = out.content_size.y - (out.state.offset().y + out.inner_rect.height()) < ch * 2.0;
+        // la página siguiente se pide con 4 filas de anticipación (antes, al llegar casi al final)
+        near_end = out.content_size.y - (out.state.offset().y + out.inner_rect.height()) < (ch + gap) * 4.0;
     });
     (hit, near_end)
 }
@@ -66,11 +122,29 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if app.explore.src != lib && !all && sources::by_id(&app.explore.src).is_none() {
         app.explore.src = lib.to_string();
     }
-    // pestañas: MI BIBLIOTECA y una por fuente (la principal primero). Si no entran en la pantalla,
-    // la fila se desliza de costado (antes las que no entraban directamente no aparecían).
-    let ty = r.top() + 112.0;
+    // el buscador de arriba busca en tus mangas y en todas tus fuentes a la vez (era la pestaña BUSCAR)
+    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, r.top() + 108.0), Vec2::new(r.width() - 32.0, 46.0));
+    let resp = text_field(ui, sr, &mut app.search.query, i18n::tr("Buscar un manga en todas tus fuentes…"), "se_q");
+    if resp.lost_focus() {
+        app.search_go();
+    }
+    if !app.search.query.trim().is_empty() {
+        let xb = Rect::from_min_size(Pos2::new(sr.right() - 44.0, sr.top() + 6.0), Vec2::new(36.0, 34.0));
+        if skew_button(ui, xb, "✕", WHITE, INK, dela(13.0), Id::new("se_clear")).clicked() {
+            app.search.query.clear();
+            app.search.asked.clear();
+            app.search.items.clear();
+            app.search.loading = false;
+        } else {
+            search_results(app, ui, r, sr.bottom() + 14.0, t);
+            return;
+        }
+    }
+    // pestañas: MIS MANGAS, TODAS y una por fuente. Si no entran en la pantalla, la fila se desliza
+    // de costado (antes las que no entraban directamente no aparecían).
+    let ty = sr.bottom() + 14.0;
     let mut pick: Option<String> = None;
-    let mut tabs: Vec<(String, String)> = vec![(lib.to_string(), i18n::tr("MI BIBLIOTECA").to_string())];
+    let mut tabs: Vec<(String, String)> = vec![(lib.to_string(), i18n::tr("MIS MANGAS").to_string())];
     if installed.len() > 1 {
         tabs.push((sources::ALL.to_string(), i18n::tr("TODAS").to_string()));
     }
@@ -126,13 +200,8 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if app.explore.items.is_empty() && !app.explore.loading && app.explore.error.is_empty() {
         app.explore_search();
     }
-    // buscador
-    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, ty + 50.0), Vec2::new(r.width() - 32.0, 44.0));
+    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, ty + 38.0), Vec2::new(r.width() - 32.0, 0.0));
     let name = if all { i18n::tr("todas tus fuentes").to_string() } else { sources::by_id(&app.explore.src).map(|s| s.name).unwrap_or_default() };
-    let resp = text_field(ui, sr, &mut app.explore.query, &tf!("Buscar en {name}…", "Search {name}…"), "ex_q");
-    if resp.lost_focus() && (ui.input(|i| i.key_pressed(egui::Key::Enter)) || !app.explore.query.trim().is_empty()) {
-        app.explore_search();
-    }
     // orden (solo sin texto)
     let mut gy = sr.bottom() + 12.0;
     if app.explore.query.trim().is_empty() && all {
@@ -186,9 +255,8 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         return;
     }
     if app.explore.items.is_empty() && app.explore.loading {
-        let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
-        ui.painter_at(gr).text(gr.min + Vec2::new(22.0, 14.0), Align2::LEFT_TOP, format!("cargando{dots}"), body(14.0), INK);
-        ui.ctx().request_repaint();
+        // portadas de mentira con un brillo que pasa, del mismo tamaño que la grilla real
+        skeleton_grid(ui, gr, t);
         return;
     }
     let items = app.explore.items.clone();
@@ -318,51 +386,43 @@ fn filters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     }
 }
 
-pub fn search(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+/// Lo que encontró el buscador de arriba: primero lo tuyo, después lo de todas tus fuentes.
+fn search_results(app: &mut App, ui: &mut egui::Ui, r: Rect, y: f32, t: f64) {
     let p = ui.painter_at(r);
-    title_band(&p, r, i18n::tr("BUSCAR"));
-    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, r.top() + 116.0), Vec2::new(r.width() - 32.0, 46.0));
-    let resp = text_field(ui, sr, &mut app.search.query, i18n::tr("Un manga, de tu lista o de tu fuente…"), "se_q");
-    if resp.lost_focus() {
-        app.search_go();
-    }
     let q = app.search.query.trim().to_lowercase();
-    let mine: Vec<Item> = if q.is_empty() {
-        vec![]
-    } else {
-        app.store.series.iter().filter(|s| s.title.to_lowercase().contains(&q)).map(|s| Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() }).collect()
-    };
+    let mine: Vec<Item> = app.store.series.iter().filter(|s| s.title.to_lowercase().contains(&q)).map(|s| Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() }).collect();
     let mut items = mine.clone();
     for it in &app.search.items {
         if !items.iter().any(|x| x.url == it.url) {
             items.push(it.clone());
         }
     }
-    let y = sr.bottom() + 14.0;
-    let lab = if q.is_empty() {
-        i18n::tr("Escribí y tocá Enter (o salí del campo).").to_string()
+    let lab = if app.search.asked.is_empty() {
+        tf!("{} en tus mangas · tocá Enter para buscar en {}", "{} in your manga · press Enter to search {}", mine.len(), sources::main_name())
     } else if app.search.loading {
         let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
         ui.ctx().request_repaint();
-        tf!("{} en tu lista · buscando en {}{dots}", "{} on your list · searching {}{dots}", mine.len(), sources::main_name())
+        tf!("{} en tus mangas · buscando en {}{dots}", "{} in your manga · searching {}{dots}", mine.len(), sources::main_name())
     } else {
-        tf!("{} en tu lista · {} en {}", "{} on your list · {} on {}", mine.len(), app.search.items.len(), sources::main_name())
+        tf!("{} en tus mangas · {} en {}", "{} in your manga · {} on {}", mine.len(), app.search.items.len(), sources::main_name())
     };
     p.text(Pos2::new(r.left() + 18.0, y), Align2::LEFT_TOP, lab, body(12.0), INK);
     let gr = Rect::from_min_max(Pos2::new(r.left(), y + 24.0), r.max);
+    if items.is_empty() && app.search.loading {
+        skeleton_grid(ui, gr, t);
+        return;
+    }
     let (hit, _) = grid(app, ui, gr, &items, "se_grid", false);
     if let Some(it) = hit {
         app.open_ficha(it);
     }
 }
 
-/// MI BIBLIOTECA: todos tus mangas, filtrados por estado de AniList y por nombre.
+/// MIS MANGAS: todos tus mangas, filtrados por estado de AniList y por nombre.
 fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
     use crate::store::ESTADOS;
     let p = ui.painter_at(r);
-    // buscador (en tu biblioteca, al escribir)
-    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, y0), Vec2::new(r.width() - 32.0, 44.0));
-    text_field(ui, sr, &mut app.explore.query, i18n::tr("Buscar en tu biblioteca…"), "lib_q");
+    let sr = Rect::from_min_size(Pos2::new(r.left() + 16.0, y0 - 56.0), Vec2::new(r.width() - 32.0, 44.0));
     // estados: TODOS y los de AniList que tengan algo
     let count = |code: &str| (0..app.store.series.len()).filter(|i| app.store.ani_of(*i).is_some_and(|a| a.status == code)).count();
     let mut chips: Vec<(String, String, usize)> = vec![(String::new(), i18n::tr("TODOS").into(), app.store.series.len())];
@@ -394,10 +454,8 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
         paragraph(&p, Pos2::new(r.left() + 22.0, y), i18n::tr("Todavía no tenés mangas. Buscá en una fuente y tocá + AGREGAR, conectá AniList o elegí una carpeta del teléfono en Ajustes."), 14.0, r.width() - 44.0, 120.0);
         return;
     }
-    let q = app.explore.query.trim().to_lowercase();
     let mut order: Vec<usize> = (0..app.store.series.len())
         .filter(|i| app.lib_filter.is_empty() || app.store.ani_of(*i).is_some_and(|a| a.status == app.lib_filter))
-        .filter(|i| q.is_empty() || app.store.series[*i].title.to_lowercase().contains(&q))
         .collect();
     order.sort_by_key(|i| std::cmp::Reverse(app.store.series[*i].last_read));
     if order.is_empty() {
@@ -426,7 +484,7 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
                 let it = Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() };
                 let (n, done, new) = (s.chapters.len(), s.done, s.unread());
                 let st = app.store.ani_of(i).map(|a| a.status.clone()).unwrap_or_default();
-                if cover(app, ui, cr, &it.cover, Some(&it.title), Id::new(("lib_c", i))).clicked() {
+                if cover_item(app, ui, cr, &it, Id::new(("lib_c", i))).clicked() {
                     open = Some(it);
                 }
                 let p = ui.painter();

@@ -1433,7 +1433,7 @@ impl App {
         if r.width() < 200.0 {
             let resp = ui.interact(r, Id::new("aside_open_r"), egui::Sense::click());
             text(&p, Pos2::new(r.center().x + 3.0, r.top() + 34.0), Align2::CENTER_CENTER, "«", dela(20.0), INK);
-            vertical_text(&p, Pos2::new(r.center().x + 10.0, r.top() + 64.0), &format!("EP.{} · {}/{} · CTRL+R", series.chapters[ci].number(ci), label, n), dela(14.0), INK);
+            vertical_text(&p, Pos2::new(r.center().x + 10.0, r.top() + 64.0), &format!("{} {} · {}/{} · CTRL+R", i18n::tr("CAP"), series.chapters[ci].number(ci), label, n), dela(14.0), INK);
             if resp.clicked() {
                 self.store.menu_open = true;
             }
@@ -1523,7 +1523,7 @@ impl App {
                     let fill = if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT };
                     pp.rect_filled(rect, 0.0, fill);
                     let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
-                    let name = format!("EP.{}{}", ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" });
+                    let name = format!("{} {}{}", i18n::tr("CAP"), ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" });
                     pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, dela(15.0), fg);
                     let meta = match ch.kind {
                         crate::library::Kind::Pending(f) => tf!("{f} pronto", "{f} soon"),
@@ -1710,7 +1710,7 @@ impl App {
                         let done = finished.contains(&k);
                         pp.rect_filled(rect, 0.0, if cur { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT });
                         let fg = if resp.hovered() && !cur { WHITE } else if done && !cur { alpha(INK, 0.5) } else { INK };
-                        pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("EP.{}{}", ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" }), dela(14.0), fg);
+                        pp.text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("{} {}{}", i18n::tr("CAP"), ch.number(k), if cur { i18n::tr("  ◀ acá") } else { "" }), dela(14.0), fg);
                         if done && !cur {
                             pp.text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, i18n::tr("visto ✓"), body(11.0), fg);
                         }

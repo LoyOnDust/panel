@@ -65,28 +65,6 @@ const SEC_ARCHIVOS: u8 = 3;
 const SEC_FUENTES: u8 = 4;
 const SEC_ANILIST: u8 = 5;
 
-/// Un renglón de texto que se corta con "…" si no entra en `max_w`.
-fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: egui::FontId, color: Color32, max_w: f32) {
-    let g = p.layout_no_wrap(txt.to_string(), font.clone(), color);
-    if g.size().x <= max_w {
-        p.text(pos, align, txt, font, color);
-        return;
-    }
-    let chars: Vec<char> = txt.chars().collect();
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi + 1) / 2;
-        let s: String = chars[..mid].iter().collect::<String>() + "…";
-        if p.layout_no_wrap(s, font.clone(), color).size().x <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    let s: String = chars[..lo].iter().collect::<String>().trim_end().to_string() + "…";
-    p.text(pos, align, s, font, color);
-}
-
 /// "1 fuente" / "3 fuentes" (en el idioma elegido).
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", i18n::tr(if n == 1 { one } else { many }))

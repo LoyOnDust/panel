@@ -419,7 +419,7 @@ impl App {
                 b.text(&pr, rs, -12.0, 0.0, &short(&nx.title, room), dela(17.0), alpha(WHITE, 0.75));
             }
             let epn = self.series[si].chapters[ci].number(ci);
-            let tag = format!("EP.{epn}");
+            let tag = format!("{} {epn}", i18n::tr("CAP"));
             let w = pr.layout_no_wrap(tag.clone(), body(11.0), INK).size().x + 16.0;
             b.fill(&pr, b.skew(rs, 16.0, rs + w, 32.0, 4.0), ORANGE, Stroke::NONE);
             b.text(&pr, rs + 8.0, 24.0, 0.0, &tag, body(11.0), INK);
