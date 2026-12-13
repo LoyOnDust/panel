@@ -17,7 +17,7 @@
 
 ---
 
-## ドン! ¿Qué es esto?
+## ドン! ¿Qué es esto? 
 
 **Panel** es un lector de mangas inspirado en las interfaces de **Persona** y de los **juegos de pelea**. Me cansé de las interfaces tipo Android, todas iguales, y decidí armar algo distinto a lo normal.
 
