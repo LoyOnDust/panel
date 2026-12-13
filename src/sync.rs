@@ -491,11 +491,13 @@ pub struct Host {
     /// El otro aparato se presentó (para poder ver sus archivos desde acá).
     pub hello: Mutex<Option<Peer>>,
     fails: Mutex<(u32, u64)>,
+    /// La última lista que se mandó (rel → archivo): pedir un archivo no recorre la biblioteca de nuevo.
+    index: Mutex<std::collections::HashMap<String, PathBuf>>,
 }
 
 impl Host {
     pub fn new(name: &str, roots: Vec<PathBuf>) -> Arc<Host> {
-        Arc::new(Host { name: name.to_string(), code: Mutex::new(new_code()), roots: Mutex::new(roots), hello: Mutex::new(None), fails: Mutex::new((0, 0)) })
+        Arc::new(Host { name: name.to_string(), code: Mutex::new(new_code()), roots: Mutex::new(roots), hello: Mutex::new(None), fails: Mutex::new((0, 0)), index: Mutex::new(Default::default()) })
     }
     pub fn code(&self) -> String {
         self.code.lock().map(|c| c.clone()).unwrap_or_default()
@@ -618,19 +620,33 @@ fn handle(mut c: TcpStream, h: &Host) -> std::io::Result<()> {
             reply(&mut c, "200 OK", "application/json", serde_json::json!({ "name": h.name }).to_string().as_bytes())
         }
         "/lista" => {
-            let list: Vec<FileEntry> = list_files(&roots).into_iter().map(|(e, _)| e).collect();
+            let all = list_files(&roots);
+            if let Ok(mut ix) = h.index.lock() {
+                *ix = all.iter().map(|(e, p)| (e.rel.clone(), p.clone())).collect();
+            }
+            let list: Vec<FileEntry> = all.into_iter().map(|(e, _)| e).collect();
             reply(&mut c, "200 OK", "application/json", serde_json::to_string(&list).unwrap_or_default().as_bytes())
         }
         "/archivo" => {
             let want = query(q, "f");
             // solo lo que está en la lista: nada de rutas inventadas
-            let Some((_, p)) = list_files(&roots).into_iter().find(|(e, _)| e.rel == want) else {
+            let known = h.index.lock().ok().and_then(|ix| ix.get(&want).cloned());
+            let found = known.or_else(|| list_files(&roots).into_iter().find(|(e, _)| e.rel == want).map(|(_, p)| p));
+            let Some(p) = found else {
                 return reply(&mut c, "404 Not Found", "text/plain", b"no");
             };
             let mut f = std::fs::File::open(&p)?;
             let len = f.metadata()?.len();
             write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")?;
-            std::io::copy(&mut f, &mut c)?;
+            // de a pedazos grandes (con 8 KB el wifi no llega a ir rápido)
+            let mut buf = vec![0u8; 1 << 20];
+            loop {
+                let n = f.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                c.write_all(&buf[..n])?;
+            }
             Ok(())
         }
         _ => reply(&mut c, "404 Not Found", "text/plain", b"no"),
@@ -685,7 +701,7 @@ fn lan_url(p: &Peer, path: &str, extra: &str) -> String {
 
 fn lan_agent() -> &'static ureq::Agent {
     static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    A.get_or_init(|| ureq::Agent::config_builder().proxy(None).timeout_connect(Some(Duration::from_secs(4))).timeout_recv_body(Some(Duration::from_secs(60))).build().into())
+    A.get_or_init(|| ureq::Agent::config_builder().proxy(None).timeout_connect(Some(Duration::from_secs(4))).build().into())
 }
 
 /// Prueba el código con el otro y le dice quién sos (tu puerto y tu código, para que te vea él también).
@@ -712,9 +728,9 @@ pub fn lan_get(p: &Peer, rel: &str, dest: &Path, done: &AtomicU64) -> Result<(),
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let tmp = dest.with_extension("parcial");
-    let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
     let mut rd = r.into_body().into_reader();
-    let mut buf = vec![0u8; 256 * 1024];
+    let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = rd.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
@@ -723,6 +739,7 @@ pub fn lan_get(p: &Peer, rel: &str, dest: &Path, done: &AtomicU64) -> Result<(),
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         done.fetch_add(n as u64, Ordering::Relaxed);
     }
+    out.flush().map_err(|e| e.to_string())?;
     drop(out);
     std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
 }

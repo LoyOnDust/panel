@@ -511,11 +511,13 @@ impl App {
                 d.result = Some(r.map(|_| ()));
             }
         }
-        // de a uno: cuando termina uno arranca el siguiente
-        if !self.sync.downloads.iter().any(|d| d.result.is_none()) {
-            if let Some(e) = self.sync.queue.pop_front() {
-                self.lan_start_dl(e);
-            } else if got {
+        // de a 3 a la vez (con archivos chicos, uno solo no llena el wifi)
+        while self.sync.downloads.iter().filter(|d| d.result.is_none()).count() < 3 {
+            let Some(e) = self.sync.queue.pop_front() else { break };
+            self.lan_start_dl(e);
+        }
+        if !self.sync.downloads.iter().any(|d| d.result.is_none()) && self.sync.queue.is_empty() {
+            if got {
                 self.toast(i18n::tr("Listo: ya está en tu biblioteca"), t);
                 self.scan_local();
             }
