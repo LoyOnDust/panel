@@ -245,6 +245,8 @@ pub struct App {
     pub lib_filter: String,
     /// Sincronización con la PC (GitHub y wifi).
     pub sync: crate::sync_app::SyncUi,
+    /// Actualizar desde la app (bajando el .apk acá adentro).
+    pub upd_dl: crate::upd_app::UpdDl,
 }
 
 impl App {
@@ -329,6 +331,7 @@ impl App {
             ani_pending: HashMap::new(),
             lib_filter: String::new(),
             sync: Default::default(),
+            upd_dl: Default::default(),
             store,
         };
         if !app.store.guide_seen {
@@ -1210,6 +1213,7 @@ impl eframe::App for App {
         }
         self.offline_plan(t);
         self.sync_tick(&ctx, t);
+        self.update_tick(&ctx, t);
         if !self.upd_told {
             if let Some(r) = self.update_available() {
                 self.upd_told = true;

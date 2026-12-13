@@ -29,6 +29,7 @@ pub mod jobs;
 pub mod platform;
 pub mod store;
 pub mod sync_app;
+pub mod upd_app;
 pub mod ui;
 
 /// Arranque en Android (lo llama el sistema).

@@ -197,11 +197,20 @@ fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         skew_box(p, card.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
         skew_box(p, card, 8.0, ORANGE, Stroke::new(3.0, INK));
         p.text(Pos2::new(x0 + 18.0, y + 14.0), Align2::LEFT_TOP, tf!("SALIÓ PANEL {}", "PANEL {} IS OUT", r.tag), dela(15.0), INK);
-        paragraph(p, Pos2::new(x0 + 18.0, y + 38.0), i18n::tr("Bajá el .apk y abrilo: se instala encima y no perdés nada."), 12.0, cw - 36.0, 40.0);
+        paragraph(p, Pos2::new(x0 + 18.0, y + 38.0), i18n::tr("Un toque: Panel la baja y abre el instalador. Se instala encima y no perdés nada."), 12.0, cw - 36.0, 40.0);
         let b = Rect::from_min_size(Pos2::new(x0 + 18.0, y + 70.0), Vec2::new(cw - 36.0, 36.0));
-        if skew_button(ui, b, i18n::tr("⤓ DESCARGAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
-            if let Err(e) = crate::platform::open_url(&r.apk) {
-                app.toast = Some((tf!("No se pudo abrir el navegador: {e}", "Couldn't open the browser: {e}"), t));
+        match app.update_progress() {
+            Some(f) => {
+                skew_box(p, b, 10.0, WHITE, Stroke::new(2.0, INK));
+                let fill = Rect::from_min_size(b.min, Vec2::new(b.width() * f, b.height()));
+                skew_box(&p.with_clip_rect(fill), b, 10.0, INK, Stroke::NONE);
+                let lab = tf!("BAJANDO… {}%", "DOWNLOADING… {}%", (f * 100.0).round());
+                p.text(b.center(), Align2::CENTER_CENTER, &lab, dela(13.0), if f > 0.5 { WHITE } else { INK });
+            }
+            None => {
+                if skew_button(ui, b, i18n::tr("⤓ ACTUALIZAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
+                    app.update_start(t);
+                }
             }
         }
         y += 140.0;
@@ -273,7 +282,22 @@ fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
     if skew_button(ui, gb, i18n::tr("? PRIMEROS PASOS"), WHITE, INK, dela(14.0), Id::new("cfg_guide")).clicked() {
         app.push(Screen::Guide);
     }
-    y += 76.0;
+    y += 62.0;
+    // .apk viejos que quedaron en Descargas (de cuando se actualizaba con el navegador)
+    let old = app.old_apks();
+    if !old.is_empty() {
+        let ob = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 44.0));
+        let lab = if app.upd_dl.old_confirm { tf!("¿BORRAR {} .APK? TOCÁ DE NUEVO", "DELETE {} .APK? TAP AGAIN", old.len()) } else { tf!("BORRAR {} .APK VIEJOS DE DESCARGAS", "DELETE {} OLD .APK FROM DOWNLOADS", old.len()) };
+        if skew_button(ui, ob, &lab, if app.upd_dl.old_confirm { ORANGE } else { WHITE }, INK, dela(11.0), Id::new("cfg_old_apk")).clicked() {
+            if app.upd_dl.old_confirm {
+                app.delete_old_apks(t);
+            } else {
+                app.upd_dl.old_confirm = true;
+            }
+        }
+        y += 58.0;
+    }
+    y += 14.0;
     p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", if crate::update::current().is_empty() { "de prueba" } else { crate::update::current() }, crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
     y + 30.0
 }

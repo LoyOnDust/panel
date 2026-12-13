@@ -87,6 +87,28 @@ pub fn launch_link() -> Option<String> {
     std::env::var("PANEL_LINK").ok()
 }
 
+/// Instala la versión nueva: guarda el .apk en Descargas/Panel (siempre el mismo archivo, pisando el
+/// anterior) y abre el instalador de Android. Ok(false) si este Android es muy viejo para hacerlo así.
+pub fn install_apk(bytes: &[u8]) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        android::clean_update();
+        android::install_apk(bytes)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let p = crate::store::data_dir().join("Panel-actualizacion.apk");
+        std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+/// Borra el .apk de la última actualización (ya está instalada: no hace falta guardarlo).
+pub fn clean_update() {
+    #[cfg(target_os = "android")]
+    android::clean_update();
+}
+
 /// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
 pub fn keyboard(show: bool) {
     #[cfg(target_os = "android")]
@@ -185,6 +207,63 @@ mod android {
             let s = jni::objects::JString::from(s);
             let text: String = env.get_string(&s)?.into();
             Ok(Some(text))
+        })
+    }
+
+    const APK_NAME: &str = "Panel-actualizacion.apk";
+    const APK_MIME: &str = "application/vnd.android.package-archive";
+
+    pub fn clean_update() {
+        let r = with_env(|env, activity| {
+            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            if sdk < 29 {
+                return Ok(());
+            }
+            let resolver = env.call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+            let coll = env.get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?.l()?;
+            let sel = env.new_string("_display_name=?")?;
+            let name = env.new_string(APK_NAME)?;
+            let args = env.new_object_array(1, "java/lang/String", &name)?;
+            env.call_method(&resolver, "delete", "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I", &[JValue::Object(&coll), JValue::Object(&sel), JValue::Object(&args)])?;
+            Ok(())
+        });
+        if let Err(e) = r {
+            log::warn!("limpiar actualización: {e}");
+        }
+    }
+
+    pub fn install_apk(bytes: &[u8]) -> Result<bool, String> {
+        with_env(|env, activity| {
+            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            if sdk < 29 {
+                return Ok(false);
+            }
+            let resolver = env.call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+            let coll = env.get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?.l()?;
+            let cv = env.new_object("android/content/ContentValues", "()V", &[])?;
+            for (k, v) in [("_display_name", APK_NAME), ("mime_type", APK_MIME), ("relative_path", "Download/Panel")] {
+                let (k, v) = (env.new_string(k)?, env.new_string(v)?);
+                env.call_method(&cv, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&k), JValue::Object(&v)])?;
+            }
+            let uri = env.call_method(&resolver, "insert", "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;", &[JValue::Object(&coll), JValue::Object(&cv)])?.l()?;
+            if uri.is_null() {
+                return Ok(false);
+            }
+            let os = env.call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[JValue::Object(&uri)])?.l()?;
+            for chunk in bytes.chunks(1 << 20) {
+                let arr = env.byte_array_from_slice(chunk)?;
+                env.call_method(&os, "write", "([B)V", &[JValue::Object(&arr)])?;
+                env.delete_local_ref(arr)?;
+            }
+            env.call_method(&os, "close", "()V", &[])?;
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+            let mime = env.new_string(APK_MIME)?;
+            env.call_method(&intent, "setDataAndType", "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&uri), JValue::Object(&mime)])?;
+            // NEW_TASK | GRANT_READ_URI_PERMISSION: el instalador puede leer el archivo
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000 | 0x1)])?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(true)
         })
     }
 
