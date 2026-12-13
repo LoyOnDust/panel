@@ -1081,6 +1081,8 @@ impl App {
             tf!("Música: {}/{} temas de {} playlist(s) · {} · {}", "Music: {}/{} tracks from {} playlist(s) · {} · {}", s.tracks_have, s.tracks_want, self.store.offline_lists.len(), fmt_bytes(s.music_bytes), self.store.music_dir.display()),
             if !on {
                 i18n::tr("En pausa: no baja ni borra nada.").to_string()
+            } else if s.paced {
+                i18n::tr("En pausa un rato: ya bajó 30 capítulos esta hora (así no cargamos a los sitios).").to_string()
             } else if s.full {
                 i18n::tr("Llegó al límite: subilo o leé un poco, que lo leído se borra solo.").to_string()
             } else if !s.busy.is_empty() {

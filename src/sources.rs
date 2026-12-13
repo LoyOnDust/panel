@@ -122,6 +122,10 @@ pub struct Browse {
     /// Dirección para buscar con texto, si el sitio busca en otra página (mismas variables que `url`).
     #[serde(default)]
     pub search_url: String,
+    /// Si el género va en la dirección y no como parámetro (WEBTOON Originals: /genres/romance), la
+    /// página a usar cuando se elige uno; `{tag}` es el género elegido.
+    #[serde(default)]
+    pub tag_url: String,
     /// Si el enlace de cada resultado no va a la serie: se toma lo que está entre estos dos textos de `link`
     /// (por ejemplo el número de la serie dentro de la dirección de la portada) y se arma con `link_template`.
     #[serde(default)]
@@ -361,6 +365,7 @@ pub const SUGGESTED: &[(&str, &str, &str)] = &[
     ("weebcentral", "WeebCentral", "Inglés · catálogo enorme y al día"),
     ("mangapluscreators", "MANGA Plus Creators", "Español e inglés · mangas de autores de la comunidad (de Shueisha)"),
     ("webtoon-canvas", "WEBTOON CANVAS", "Español, inglés y más · webtoons y cómics de la comunidad"),
+    ("webtoon-originals", "WEBTOON Originals", "Español, inglés y más · las series oficiales de WEBTOON (lo gratis)"),
 ];
 
 /// Dónde está el repositorio de Panel (vacío si no hay).
@@ -855,6 +860,10 @@ pub fn browse_url(spec: &Spec, q: &Query, offset: usize) -> String {
     ];
     for (k, v) in &b.vars {
         vars.push((k.as_str(), v.clone()));
+    }
+    if let Some(tag) = q.include.first().filter(|_| !b.tag_url.is_empty() && clean.trim().is_empty()) {
+        vars.push(("tag", enc(tag)));
+        return url_of(spec, &b.tag_url, &vars);
     }
     let tpl = if !clean.trim().is_empty() && !b.search_url.is_empty() { &b.search_url } else { &b.url };
     url_of(spec, tpl, &vars)
@@ -1966,10 +1975,10 @@ mod webtoon_tests {
   "id": "webtoon-canvas",
   "name": "WEBTOON CANVAS",
   "lang": "multi",
-  "version": 1,
+  "version": 2,
   "base": "https://www.webtoons.com",
   "hosts": ["webtoon-phinf.pstatic.net", "swebtoon-phinf.pstatic.net"],
-  "delay_ms": 300,
+  "delay_ms": 800,
   "headers": {
     "Referer": "https://www.webtoons.com/"
   },
@@ -2089,6 +2098,117 @@ mod webtoon_tests {
         assert!(u.ends_with("sortOrder=MANA&page=1&genreTab=ALL"), "{u}");
         let u = browse_url(&spec, &Query { sort: "MANA".into(), include: vec!["DRAMA".into()], ..Default::default() }, 20);
         assert!(u.ends_with("page=2&genreTab=DRAMA"), "{u}");
+    }
+}
+
+#[cfg(test)]
+mod webtoon_originals_tests {
+    use super::*;
+
+    // copia de panel-fuentes/webtoon-originals.json
+    const SPEC: &str = r##"{
+  "id": "webtoon-originals",
+  "name": "WEBTOON Originals",
+  "lang": "multi",
+  "version": 2,
+  "base": "https://www.webtoons.com",
+  "hosts": ["webtoon-phinf.pstatic.net", "swebtoon-phinf.pstatic.net"],
+  "delay_ms": 800,
+  "headers": {
+    "Referer": "https://www.webtoons.com/"
+  },
+  "nsfw": false,
+  "options": [
+    {
+      "id": "lang",
+      "name": "Idioma",
+      "default": 0,
+      "choices": [
+        { "name": "Español", "vars": { "lang": "es" } },
+        { "name": "English", "vars": { "lang": "en" } },
+        { "name": "Français", "vars": { "lang": "fr" } },
+        { "name": "Deutsch", "vars": { "lang": "de" } }
+      ]
+    }
+  ],
+  "browse": {
+    "url": "{base}/{lang}/{sort_raw}",
+    "tag_url": "{base}/{lang}/genres/{tag}?sortOrder=MANA",
+    "search_url": "{base}/{lang}/search/originals?keyword={query}&page={page}",
+    "page_size": 1000,
+    "item": "a._genre_title_a, a._originals_title_a, a._ranking_title_a, a._card_item",
+    "title": "strong.title",
+    "link": "@href",
+    "cover": "img@src"
+  },
+  "filters": {
+    "sorts": [
+      ["Populares", "ranking/originals"],
+      ["En tendencia", "ranking/trending"],
+      ["Salen hoy", "originals?sortOrder=MANA"],
+      ["Finalizadas", "originals/complete?sortOrder=MANA"]
+    ],
+    "tags": {
+      "param": "",
+      "options": [
+        ["Drama", "drama"],
+        ["Fantasía", "fantasy"],
+        ["Comedia", "comedy"],
+        ["Acción", "action"],
+        ["Vida cotidiana", "slice_of_life"],
+        ["Romance", "romance"],
+        ["Paranormal", "supernatural"],
+        ["Conmovedor", "heartwarming"],
+        ["Suspenso", "thriller"],
+        ["Deportes", "sports"],
+        ["Terror", "horror"],
+        ["Ciencia ficción", "sf"],
+        ["Superhéroes", "super_hero"],
+        ["Informativo", "tiptoon"],
+        ["Histórico", "historical"],
+        ["Misterio", "mystery"]
+      ]
+    }
+  },
+  "rows": [
+    { "name": "RECIÉN SALIDOS", "sort": "originals?sortOrder=UPDATE" }
+  ],
+  "chapters": {
+    "url": "{series}",
+    "item": "li._episodeItem",
+    "name": "span.subj > span",
+    "link": "a@href",
+    "date": "span.date",
+    "newest_first": true,
+    "next_page": ".paginate a[aria-current=true] + a@href"
+  },
+  "pages": {
+    "url": "{chapter}",
+    "images": ["#_imageList img"],
+    "attrs": ["data-url", "src"]
+  },
+  "details": {
+    "title": "h1.subj | h3.subj",
+    "synopsis": "p.summary",
+    "genres": "h2.genre | p.genre"
+  }
+}"##;
+
+    #[test]
+    fn originals_direcciones_y_lista() {
+        let spec: Spec = serde_json::from_str(SPEC).unwrap();
+        let u = browse_url(&spec, &Query { sort: "ranking/originals".into(), ..Default::default() }, 0);
+        assert_eq!(u, "https://www.webtoons.com/es/ranking/originals");
+        // el género va en la dirección
+        let u = browse_url(&spec, &Query { sort: "ranking/originals".into(), include: vec!["romance".into()], ..Default::default() }, 0);
+        assert_eq!(u, "https://www.webtoons.com/es/genres/romance?sortOrder=MANA");
+        let u = browse_url(&spec, &Query { text: "amor".into(), ..Default::default() }, 0);
+        assert_eq!(u, "https://www.webtoons.com/es/search/originals?keyword=amor&page=1");
+        let html = r#"<ul class="webtoon_list"><li><a href="https://www.webtoons.com/es/drama/i-dare-you/list?title_no=11205" class="link _ranking_title_a"><div class="image_wrap"><img src="https://webtoon-phinf.pstatic.net/c.jpg?type=q90"></div><div class="info_text"><strong class="title">El juego de la vergüenza</strong></div></a></li></ul>"#;
+        let v = parse_browse(&spec, html);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].title, "El juego de la vergüenza");
+        assert!(v[0].url.ends_with("title_no=11205"));
     }
 }
 

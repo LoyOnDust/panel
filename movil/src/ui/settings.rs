@@ -345,6 +345,8 @@ fn sec_offline(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
     } else if st.no_wifi {
         lines.push(i18n::tr("en pausa: esperando Wi-Fi").into());
+    } else if st.paced {
+        lines.push(i18n::tr("en pausa un rato: ya bajó 30 capítulos esta hora (así no cargamos a los sitios)").into());
     } else if st.full {
         lines.push(i18n::tr("lleno: subí el espacio o leé un poco").into());
     }

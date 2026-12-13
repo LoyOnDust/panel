@@ -246,7 +246,20 @@ pub struct Status {
     pub music_bytes: u64,
     pub saved_bytes: u64,
     pub full: bool,
+    /// En pausa un rato: ya bajó el tope de capítulos de esta hora (para no cargar a los sitios).
+    pub paced: bool,
     pub last_error: String,
+}
+
+/// Como mucho tantos capítulos por hora en segundo plano: con TODA LA BIBLIOTECA podría bajar cientos
+/// de corrido, y eso carga a los sitios (y les da motivos para bloquear).
+pub const PER_HOUR: usize = 30;
+
+fn over_pace(done: &mut std::collections::VecDeque<std::time::Instant>) -> bool {
+    while done.front().is_some_and(|t| t.elapsed() > Duration::from_secs(3600)) {
+        done.pop_front();
+    }
+    done.len() >= PER_HOUR
 }
 
 pub struct Offline {
@@ -276,6 +289,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
     let mut plan = Plan::default();
     let mut failed: HashSet<String> = HashSet::new();
     let mut did = false;
+    let mut done_at = std::collections::VecDeque::new();
     loop {
         // siempre trabajamos con el plan más nuevo; si recién bajamos algo, seguimos sin esperar
         let wait = if did { Duration::from_millis(1500) } else { Duration::from_secs(20) };
@@ -300,7 +314,9 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
         let used = st.lock().unwrap_or_else(|e| e.into_inner()).bytes;
         let next = plan.chapters.iter().find(|(u, _)| local(u).is_none() && !failed.contains(u)).cloned();
         did = false;
-        if let Some((url, label)) = next {
+        let paced = next.is_some() && over_pace(&mut done_at);
+        st.lock().unwrap_or_else(|e| e.into_inner()).paced = paced;
+        if let Some((url, label)) = next.filter(|_| !paced) {
             if used >= limit {
                 st.lock().unwrap_or_else(|e| e.into_inner()).full = true;
             } else {
@@ -315,7 +331,10 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
                 }
                 ctx.request_repaint();
                 match download_chapter(&url, &st) {
-                    Ok(_) => did = true,
+                    Ok(_) => {
+                        did = true;
+                        done_at.push_back(std::time::Instant::now());
+                    }
                     Err(e) => {
                         failed.insert(url.clone());
                         st.lock().unwrap_or_else(|e| e.into_inner()).last_error = format!("{label}: {e}");

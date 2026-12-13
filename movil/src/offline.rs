@@ -18,6 +18,18 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Como mucho tantos capítulos por hora en segundo plano: con TODA LA BIBLIOTECA podría bajar cientos
+/// de corrido, y eso carga a los sitios (y les da motivos para bloquear).
+pub const PER_HOUR: usize = 30;
+
+/// ¿Ya se bajó el tope de esta hora? Saca de la lista lo que tiene más de una hora.
+pub fn over_pace(done: &mut std::collections::VecDeque<std::time::Instant>) -> bool {
+    while done.front().is_some_and(|t| t.elapsed() > Duration::from_secs(3600)) {
+        done.pop_front();
+    }
+    done.len() >= PER_HOUR
+}
+
 /// Mientras abrís un capítulo, la descarga de fondo espera (no compite con vos).
 pub static HOLD: AtomicBool = AtomicBool::new(false);
 
@@ -171,6 +183,8 @@ pub struct Status {
     pub full: bool,
     /// En pausa por no haber Wi-Fi (con "solo con Wi-Fi").
     pub no_wifi: bool,
+    /// En pausa un rato: ya bajó el tope de capítulos de esta hora (para no cargar a los sitios).
+    pub paced: bool,
     pub last_error: String,
 }
 
@@ -248,6 +262,7 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
     let mut plan = Plan::default();
     let mut failed: HashSet<String> = HashSet::new();
     let mut did = false;
+    let mut done_at = std::collections::VecDeque::new();
     loop {
         let wait = if did { Duration::from_millis(1200) } else { Duration::from_secs(15) };
         match rx.recv_timeout(wait) {
@@ -278,6 +293,11 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
             continue;
         }
         let Some((url, label)) = plan.chapters.iter().find(|(u, _)| local(u).is_none() && !failed.contains(u)).cloned() else { continue };
+        let paced = over_pace(&mut done_at);
+        st.lock().unwrap_or_else(|e| e.into_inner()).paced = paced;
+        if paced {
+            continue;
+        }
         // ¿entra? (se calcula con lo que pesa un capítulo promedio de los que ya hay)
         let have = st.lock().unwrap_or_else(|e| e.into_inner()).have.max(1) as u64;
         let avg = if used > 0 { used / have } else { 6 * 1024 * 1024 };
@@ -296,7 +316,10 @@ fn worker(rx: Receiver<Plan>, st: Arc<Mutex<Status>>, ctx: eframe::egui::Context
         }
         ctx.request_repaint();
         match download(&url, &st) {
-            Ok(_) => did = true,
+            Ok(_) => {
+                did = true;
+                done_at.push_back(std::time::Instant::now());
+            }
             Err(e) => {
                 failed.insert(url.clone());
                 st.lock().unwrap_or_else(|e| e.into_inner()).last_error = format!("{label}: {e}");
