@@ -54,6 +54,9 @@ pub struct SyncUi {
     pub have: std::collections::HashSet<String>,
     /// "TRAER" desde la fila EN LA PC: esa serie se baja apenas llega la lista.
     pub want_series: Option<String>,
+    pub rate: sync::Rate,
+    /// Pantalla siempre prendida mientras trae archivos (si se apaga, Android corta el wifi de Panel).
+    screen_on: bool,
     /// Link del QR con el que se abrió Panel (se procesa una vez).
     pub link_done: bool,
 }
@@ -380,6 +383,11 @@ impl App {
         self.sync.downloads.push(d);
     }
 
+    /// Bytes que faltan de lo que se está trayendo.
+    pub fn lan_left(&self) -> u64 {
+        self.sync.queue.iter().map(|e| e.size).sum::<u64>() + self.sync.downloads.iter().filter(|d| d.result.is_none()).map(|d| d.entry.size.saturating_sub(d.done.load(Ordering::Relaxed))).sum::<u64>()
+    }
+
     /// Lo que dejaste a medias en la PC y acá no está (para la fila "EN LA PC").
     pub fn sync_remote_items(&self) -> Vec<SSeries> {
         let mut v: Vec<SSeries> = self.store.sync.remote.iter().filter(|(k, _)| !k.starts_with("dev:")).map(|(_, s)| s.clone()).collect();
@@ -522,7 +530,18 @@ impl App {
                 self.scan_local();
             }
         }
-        if self.sync.downloads.iter().any(|d| d.result.is_none()) || !self.sync.queue.is_empty() || self.sync.searching || self.sync.pairing {
+        let active = self.sync.downloads.iter().any(|d| d.result.is_none()) || !self.sync.queue.is_empty();
+        if active {
+            let total: u64 = self.sync.downloads.iter().map(|d| d.done.load(Ordering::Relaxed)).sum();
+            self.sync.rate.tick(t, total);
+        } else {
+            self.sync.rate.reset();
+        }
+        if active != self.sync.screen_on {
+            self.sync.screen_on = active;
+            crate::platform::keep_screen_on(active);
+        }
+        if active || self.sync.searching || self.sync.pairing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }

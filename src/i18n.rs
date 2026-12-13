@@ -43,6 +43,8 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("midiendo…", "measuring…"),
+    ("La pantalla queda prendida mientras trae: si se apaga, Android le corta el wifi a Panel.", "The screen stays on while downloading: if it turns off, Android cuts Panel's Wi-Fi."),
     ("Sueltos", "Loose files"),
     ("Código copiado", "Code copied"),
     ("La descarga se cortó, probá de nuevo", "The download got cut off, try again"),

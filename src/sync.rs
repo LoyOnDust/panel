@@ -472,6 +472,51 @@ pub fn have_file(roots: &[PathBuf], e: &FileEntry) -> bool {
     roots.iter().any(|r| [r.join(&e.series).join(&e.name), r.join(&e.name)].iter().any(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == e.size)))
 }
 
+/// Velocidad de lo que se está bajando (promediada, para que no salte).
+#[derive(Default, Clone, Copy)]
+pub struct Rate {
+    t: f64,
+    bytes: u64,
+    pub bps: f64,
+}
+
+impl Rate {
+    pub fn tick(&mut self, t: f64, bytes: u64) {
+        if self.t == 0.0 || bytes < self.bytes {
+            *self = Rate { t, bytes, bps: self.bps };
+            return;
+        }
+        let dt = t - self.t;
+        if dt >= 0.5 {
+            let now = (bytes - self.bytes) as f64 / dt;
+            self.bps = if self.bps == 0.0 { now } else { self.bps * 0.7 + now * 0.3 };
+            self.t = t;
+            self.bytes = bytes;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Rate::default();
+    }
+
+    /// "12,3 MB/s · faltan 3 min"
+    pub fn text(&self, left: u64) -> String {
+        if self.bps < 1.0 {
+            return crate::i18n::tr("midiendo…").to_string();
+        }
+        let speed = format!("{:.1} MB/s", self.bps / (1u64 << 20) as f64).replace('.', ",");
+        let secs = (left as f64 / self.bps) as u64;
+        let eta = if secs < 60 {
+            crate::i18n::tf!("{} s", "{} s", secs.max(1))
+        } else if secs < 3600 {
+            crate::i18n::tf!("{} min", "{} min", (secs + 30) / 60)
+        } else {
+            crate::i18n::tf!("{} h {} min", "{} h {} min", secs / 3600, (secs % 3600) / 60)
+        };
+        crate::i18n::tf!("{} · faltan {}", "{} · {} left", speed, eta)
+    }
+}
+
 pub fn size_txt(b: u64) -> String {
     if b >= 1 << 30 {
         format!("{:.1} GB", b as f64 / (1u64 << 30) as f64)

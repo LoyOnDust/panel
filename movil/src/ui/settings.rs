@@ -852,11 +852,16 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                 if busy {
                     let left = app.sync.queue.len() + app.sync.downloads.iter().filter(|d| d.result.is_none()).count();
                     skew_box(p, b, 10.0, Color32::from_gray(225), Stroke::new(2.0, INK));
-                    p.text(b.center(), Align2::CENTER_CENTER, tf!("TRAYENDO… FALTAN {}", "GETTING… {} LEFT", left), dela(13.0), INK);
+                    p.text(b.center() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, tf!("TRAYENDO {} ARCHIVOS", "GETTING {} FILES", left), dela(12.0), INK);
+                    p.text(b.center() + Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, app.sync.rate.text(app.lan_left()), body(12.0), INK);
                 } else if skew_button(ui, b, &tf!("⤓ TRAER TODO · {}", "⤓ GET EVERYTHING · {}", crate::sync::size_txt(size)), ORANGE, INK, dela(13.0), Id::new("sy_all")).clicked() {
                     app.lan_download_all(None);
                 }
                 y += 62.0;
+                if busy {
+                    let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y - 6.0), i18n::tr("La pantalla queda prendida mientras trae: si se apaga, Android le corta el wifi a Panel."), 11.0, cw - 8.0, 40.0);
+                    y += h + 8.0;
+                }
             }
             let mut want: Option<String> = None;
             for (k, (series, files)) in groups.iter().enumerate() {

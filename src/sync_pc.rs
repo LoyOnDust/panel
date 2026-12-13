@@ -41,6 +41,7 @@ pub struct SyncUi {
     pub downloads: Vec<Dl>,
     pub queue: std::collections::VecDeque<FileEntry>,
     pub have: std::collections::HashSet<String>,
+    pub rate: sync::Rate,
     qr: Option<(String, usize, Vec<bool>)>,
 }
 
@@ -430,12 +431,24 @@ impl App {
                 self.rescan();
             }
         }
-        if self.sync.downloads.iter().any(|d| !d.finished) || !self.sync.queue.is_empty() {
+        let active = self.sync.downloads.iter().any(|d| !d.finished) || !self.sync.queue.is_empty();
+        if active {
+            let total: u64 = self.sync.downloads.iter().map(|d| d.done.load(Ordering::Relaxed)).sum();
+            self.sync.rate.tick(t, total);
+        } else {
+            self.sync.rate.reset();
+        }
+        if active {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
     /// Ajustes › DISPOSITIVOS.
+    /// Bytes que faltan de lo que se está trayendo.
+    fn lan_left(&self) -> u64 {
+        self.sync.queue.iter().map(|e| e.size).sum::<u64>() + self.sync.downloads.iter().filter(|d| !d.finished).map(|d| d.entry.size.saturating_sub(d.done.load(Ordering::Relaxed))).sum::<u64>()
+    }
+
     pub fn devices_tab(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
         self.lan_start();
         let card = |p: &egui::Painter, r: Rect| {
@@ -578,7 +591,8 @@ impl App {
                             let b = Rect::from_min_size(r.min, Vec2::new(r.width(), 36.0));
                             if busy {
                                 let left = self.sync.queue.len() + self.sync.downloads.iter().filter(|d| !d.finished).count();
-                                ui.painter().text(b.left_center(), Align2::LEFT_CENTER, tf!("TRAYENDO… FALTAN {}", "GETTING… {} LEFT", left), dela(14.0), INK);
+                                let speed = self.sync.rate.text(self.lan_left());
+                                ui.painter().text(b.left_center(), Align2::LEFT_CENTER, tf!("TRAYENDO {} · {}", "GETTING {} · {}", left, speed), dela(14.0), INK);
                             } else if skew_button(ui, b, &tf!("⤓ DESCARGAR TODO · {}", "⤓ DOWNLOAD EVERYTHING · {}", sync::size_txt(missing)), ORANGE, INK, body(13.0), Id::new("lan_all")).clicked() {
                                 want = Some(None);
                             }

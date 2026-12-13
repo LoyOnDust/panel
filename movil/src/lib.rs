@@ -42,6 +42,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         // SAFETY: todavía no hay otros hilos
         unsafe { std::env::set_var("APPDATA", &p) };
     }
+    let _ = platform::ANDROID_APP.set(app.clone());
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     let _ = eframe::run_native("Panel", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
 }

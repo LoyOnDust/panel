@@ -122,6 +122,27 @@ pub fn set_clipboard(text: &str) -> bool {
     }
 }
 
+/// La app de Android (para cosas que tienen que pasar en el hilo de la pantalla).
+#[cfg(target_os = "android")]
+pub static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+
+/// Que la pantalla no se apague (mientras trae archivos de la PC). En la compu no hace nada.
+pub fn keep_screen_on(on: bool) {
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::activity::WindowManagerFlags as F;
+        if let Some(app) = ANDROID_APP.get() {
+            if on {
+                app.set_window_flags(F::KEEP_SCREEN_ON, F::empty());
+            } else {
+                app.set_window_flags(F::empty(), F::KEEP_SCREEN_ON);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
+
 /// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
 pub fn keyboard(show: bool) {
     #[cfg(target_os = "android")]
