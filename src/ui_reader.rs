@@ -8,6 +8,14 @@ use crate::App;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, TextureHandle, Vec2};
 use std::collections::{HashMap, HashSet};
 
+/// Por partes: cuánto tarda la cámara en alejarse a la hoja entera antes de darla vuelta.
+const PARTS_OUT: f64 = 0.3;
+/// Hoja simple, para atrás: hasta dónde llega la anterior mientras girás la rueda (de 2 = escondida atrás
+/// a 1 = acostada del otro lado del lomo). Sale de atrás de a poco, no aparece entera de golpe.
+const PEEK_TO: f32 = 1.15;
+/// TOMO: cuánto se inclina (radianes) mientras girás la rueda, antes de soltarla.
+const TOME_PRE: f32 = 0.5;
+
 /// Por partes: dónde cortar una hoja. Busca el espacio entre viñetas (renglones parejos, blancos o
 /// negros) más cerca de la mitad, o de los tercios si la hoja es muy alta; así no corta una viñeta.
 /// Si no encuentra, corta en la mitad pero cada parte se pisa un poco con la otra (no se pierde un
@@ -149,6 +157,8 @@ pub struct Reader {
     cam_pan: Vec2,
     /// Por partes (Z): en qué parte de la hoja (o del par) estás; usize::MAX = la última.
     part: usize,
+    /// Por partes: hasta cuándo no se le hace caso a la rueda (el resto del mismo giro no salta otra parte).
+    part_lock: f64,
     /// Por partes: dónde cortar cada hoja (de arriba a abajo, en fracciones del alto).
     pub splits: HashMap<usize, Vec<(f32, f32)>>,
     /// Vertical: píxeles bajados dentro de la placa final (después de la última página).
@@ -222,6 +232,7 @@ impl Reader {
             cam_z: 1.0,
             cam_pan: Vec2::ZERO,
             part: 0,
+            part_lock: 0.0,
             splits: HashMap::new(),
             extra: 0.0,
             finished_mark: false,
@@ -508,7 +519,18 @@ impl App {
             }
             s
         });
-        if steps != 0 && ui.rect_contains_pointer(main) {
+        // por partes (Z) ya acerca cada parte: ahí no hay zoom aparte (mezclarlos hacía saltos raros)
+        let parts_mode = self.store.parts && !vertical;
+        if parts_mode && (self.store.zoom != 1.0 || ((steps != 0 || reset_zoom) && ui.rect_contains_pointer(main))) {
+            if self.store.zoom != 1.0 || steps != 0 {
+                self.toast(i18n::tr("Por partes no usa zoom: apretá Z para volver a la hoja entera"));
+            }
+            self.store.zoom = 1.0;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.zacc = 0.0;
+            }
+            self.mark_dirty();
+        } else if steps != 0 && ui.rect_contains_pointer(main) {
             if let Some(rd) = self.reader.as_mut() {
                 let step = if steps.abs() >= 1000 {
                     // touchpad: juntamos puntos hasta ~50 px
@@ -551,6 +573,7 @@ impl App {
             if parts_on {
                 if let Some(rd) = self.reader.as_mut() {
                     rd.wheel = -1000.0;
+                    rd.part_lock = 0.0;
                 }
             } else {
                 act = Act::Next;
@@ -560,6 +583,7 @@ impl App {
             if parts_on {
                 if let Some(rd) = self.reader.as_mut() {
                     rd.wheel = 1000.0;
+                    rd.part_lock = 0.0;
                 }
             } else {
                 act = Act::Prev;
@@ -621,16 +645,28 @@ impl App {
                 let view = rd.view(dbl);
                 let total: usize = view.iter().map(|i| rd.splits.get(i).map(|v| v.len()).unwrap_or(1)).sum::<usize>().max(1);
                 let k = rd.part.min(total - 1);
-                if rd.wheel <= -70.0 {
+                // un giro de rueda = una parte: lo que sigue llegando del mismo giro (y de la inercia del
+                // touchpad) se descarta un ratito, si no se salteaba la parte de abajo y pasaba de hoja
+                // en la última parte, bajar dobla la punta como siempre (te avisa que vas a pasar de hoja)
+                let last_fwd = k + 1 >= total && rd.wheel < 0.0 && rd.wheel > -1000.0;
+                if t < rd.part_lock {
                     rd.wheel = 0.0;
+                } else if last_fwd && self.store.page_anim >= 2 {
+                    // lo maneja la punta de abajo
+                } else if k == 0 && rd.wheel > 0.0 && rd.wheel < 1000.0 && (self.store.page_anim == 3 || self.store.page_anim == 2 && !(dbl && view.len() == 2)) && rd.first(dbl) > 0 {
+                    // lo maneja la hoja que se inclina
+                } else if rd.wheel <= -50.0 {
+                    rd.wheel = 0.0;
+                    rd.part_lock = t + 0.4;
                     if k + 1 < total {
                         rd.part = k + 1;
                     } else {
                         rd.part = 0;
                         act = Act::Next;
                     }
-                } else if rd.wheel >= 70.0 {
+                } else if rd.wheel >= 50.0 {
                     rd.wheel = 0.0;
+                    rd.part_lock = t + 0.4;
                     if k > 0 {
                         rd.part = k - 1;
                     } else {
@@ -639,7 +675,13 @@ impl App {
                     }
                 }
             }
-            let peel = self.store.page_anim == 2 && !parts_on;
+            let at_last_part = parts_on && {
+                let view = rd.view(dbl);
+                let total: usize = view.iter().map(|i| rd.splits.get(i).map(|v| v.len()).unwrap_or(1)).sum::<usize>().max(1);
+                rd.part >= total - 1
+            };
+            let at_first_single = parts_on && rd.part == 0 && rd.wheel > 0.0 && (self.store.page_anim == 3 || !(dbl && rd.view(dbl).len() == 2));
+            let peel = self.store.page_anim >= 2 && (!parts_on || (at_last_part && rd.wheel < 0.0) || at_first_single);
             let thr = if peel { PEEL_THR } else { 70.0 };
             let dt = (t - rd.peel_frame).clamp(0.0, 0.1) as f32;
             rd.peel_frame = t;
@@ -654,10 +696,16 @@ impl App {
             if rd.wheel <= -thr {
                 rd.wheel = 0.0;
                 rd.peel_commit = if peel { 1.0 } else { 0.0 };
+                if parts_on {
+                    rd.part = 0;
+                }
                 act = Act::Next;
             } else if rd.wheel >= thr {
                 rd.wheel = 0.0;
                 rd.peel_commit = if peel { 1.0 } else { 0.0 };
+                if parts_on {
+                    rd.part = usize::MAX;
+                }
                 act = Act::Prev;
             }
         }
@@ -710,7 +758,12 @@ impl App {
                 let w0: Vec<f32> = sizes.iter().map(|s| s.x / s.y * h0).collect();
                 let tw0: f32 = w0.iter().sum::<f32>() + 4.0 * (w0.len() as f32 - 1.0);
                 let parts_on = self.store.parts && zoom <= 1.01;
-                let (want_z, want_pan) = if parts_on {
+                let pa = self.store.page_anim;
+                let turn_len = if pa >= 2 && rd.turn_from != usize::MAX { PARTS_OUT + if pa == 3 { 0.0 } else { PEEL_SECS } * (1.0 - rd.turn_peel.clamp(0.0, 1.0)) as f64 + FLIP_SECS } else { 0.3 };
+                let turning = parts_on && rd.turn_time > 0.0 && t - rd.turn_time < turn_len;
+                let (want_z, want_pan) = if turning {
+                    (1.0, Vec2::ZERO)
+                } else if parts_on {
                     // por partes: la parte (de la hoja derecha y después la izquierda, como manga) llena la pantalla
                     let mut regions: Vec<Rect> = vec![];
                     // posición de cada hoja en el par (dibujadas de izquierda a derecha, al revés de la vista)
@@ -762,23 +815,58 @@ impl App {
                 let pan = cp;
                 cam_now = Some((ez, cp));
                 let anim = self.store.page_anim;
-                let ph1 = if anim == 2 { PEEL_SECS * (1.0 - rd.turn_peel.clamp(0.0, 1.0)) as f64 } else { 0.0 };
-                let a = ((t - rd.turn_time) / if anim == 2 { ph1 + FLIP_SECS } else { 0.45 }) as f32;
+                let single = !(dbl && view.len() == 2);
+                let card_back = anim == 2 && single && rd.turn_dir < 0.0;
+                let ph1 = if anim == 2 && !card_back { PEEL_SECS * (1.0 - rd.turn_peel.clamp(0.0, 1.0)) as f64 } else { 0.0 };
+                // por partes: primero la cámara se aleja a la hoja entera, recién ahí se da vuelta como un tomo
+                // de papel, y después acerca a la parte que toca
+                let turn_t = rd.turn_time + if parts_on && anim >= 2 { PARTS_OUT } else { 0.0 };
+                let a = ((t - turn_t) / if anim >= 2 { ph1 + FLIP_SECS } else { 0.45 }) as f32;
                 // mientras dura el cambio de página hay que seguir dibujando (si no, queda congelado en blanco
                 // hasta que muevas el mouse)
                 if a < 1.0 {
                     ui.ctx().request_repaint();
                 }
                 let (slide, op) = if anim == 1 { ((1.0 - ease_out(a)) * -80.0 * rd.turn_dir, ease_out(a * 1.6)) } else { (0.0, 1.0) };
-                let flipping = anim == 2 && a < 1.0 && rd.turn_from != usize::MAX && view.first().is_some_and(|f| *f != rd.turn_from);
+                let flipping = anim >= 2 && a < 1.0 && rd.turn_from != usize::MAX && view.first().is_some_and(|f| *f != rd.turn_from);
                 let mut x = main.center().x - tw / 2.0 + slide + pan.x;
                 let xs = main.center().x - tw / 2.0 + pan.x;
                 paged_col = Some(((xs - 4.0).max(main.left()), (xs + tw + 12.0).min(main.right())));
                 let y = main.center().y - h / 2.0 + pan.y;
                 // derecha a izquierda: la primera página va a la derecha
                 let order: Vec<(usize, f32)> = view.iter().copied().zip(widths.iter().copied()).rev().collect();
+                // hoja simple, rueda para arriba: la anterior asoma de atrás por la derecha (te avisa que volvés)
+                let tilt = if anim == 2 && single && !flipping && rd.wheel > 0.0 && rd.ended.is_none() && rd.first(dbl) > 0 && (!parts_on || rd.part == 0) {
+                    Some(ease_out((rd.wheel / PEEL_THR).clamp(0.0, 1.0)))
+                } else {
+                    None
+                };
+                // TOMO: mientras girás la rueda, el tomo entero se inclina hacia el lado al que vas
+                let tome_tilt = if anim == 3 && !flipping && rd.wheel != 0.0 && rd.ended.is_none() && !(rd.wheel > 0.0 && rd.first(dbl) == 0) && {
+                    let total: usize = view.iter().map(|i| rd.splits.get(i).map(|v| v.len()).unwrap_or(1)).sum::<usize>().max(1);
+                    !parts_on || (rd.wheel < 0.0 && rd.part >= total - 1) || (rd.wheel > 0.0 && rd.part == 0)
+                } {
+                    Some(-rd.wheel.signum() * ease_out((rd.wheel.abs() / PEEL_THR).clamp(0.0, 1.0)) * TOME_PRE)
+                } else {
+                    None
+                };
+                let aspect = |i: usize| rd.tex.get(&i).map(|t| t.size_vec2()).map(|s| s.x / s.y.max(1.0)).unwrap_or(0.69);
+                let tid0 = |i: usize| rd.tex.get(&i).map(|tx| tx.id());
+                // las hojas de una vista, con su tramo del ancho (izquierda a derecha como se ven)
+                let pieces = |v: &[usize]| -> Vec<(Option<egui::TextureId>, f32, f32)> {
+                    if v.len() == 2 {
+                        let (wl, wr) = (aspect(v[1]), aspect(v[0]));
+                        let fl = wl / (wl + wr);
+                        vec![(tid0(v[1]), 0.0, fl), (tid0(v[0]), fl, 1.0)]
+                    } else {
+                        v.first().map(|&i| vec![(tid0(i), 0.0, 1.0)]).unwrap_or_default()
+                    }
+                };
                 let shadow = Rect::from_min_size(Pos2::new(x, y), Vec2::new(tw, h)).translate(Vec2::splat(12.0));
-                p.rect_filled(shadow, 0.0, alpha(INK, op));
+                // (la hoja que vuelve se apoya encima: la sombra de la página sigue igual)
+                if tome_tilt.is_none() && !(flipping && anim == 3) {
+                    p.rect_filled(shadow, 0.0, alpha(INK, op));
+                }
                 // una hoja (o su lugar mientras carga)
                 let flat = |idx: usize, pr: Rect| match rd.tex.get(&idx) {
                     Some(tx) => {
@@ -792,13 +880,36 @@ impl App {
                 if flipping {
                     // la hoja se da vuelta como en un tomo de papel (derecha a izquierda): primero se dobla
                     // la punta de abajo y después gira
-                    let el = t - rd.turn_time;
+                    let el = t - turn_t;
                     let e = ease_out((((el - ph1) / FLIP_SECS) as f32).clamp(0.0, 1.0));
                     let n_all = rd.len();
                     let of = rd.turn_from;
                     let old: Vec<usize> = if dbl { (of..(of + 2).min(n_all)).collect() } else { vec![of] };
                     let fwd = rd.turn_dir > 0.0;
-                    if el < ph1 {
+                    if anim == 3 {
+                        // TOMO: gira entero; del otro lado, a donde vas (siguiente hacia un lado, anterior al otro)
+                        let block = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                        let sign = if fwd { 1.0 } else { -1.0 };
+                        let a0 = sign * TOME_PRE * rd.turn_peel.clamp(0.0, 1.0);
+                        let ang = if el < 0.0 { a0 } else { a0 + (sign * std::f32::consts::PI - a0) * e };
+                        tome_flip(&p, block, &pieces(&old), &pieces(&view), ang);
+                    } else if card_back && el >= 0.0 {
+                        // hoja simple para atrás: como en un tomo, la anterior vuelve desde atrás del lomo, se
+                        // levanta y cae encima de la actual (el avance, al revés). Sin doblar la punta.
+                        let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                        let l0 = 2.0 - (2.0 - PEEK_TO) * rd.turn_peel.clamp(0.0, 1.0);
+                        leaf_back(&p, pr, tid(old[0]), tid(view[0]), l0 * (1.0 - e));
+                    } else if el < 0.0 {
+                        // por partes: la cámara todavía se está alejando, la hoja vieja quieta
+                        if dbl && view.len() == 2 && old.len() == 2 {
+                            let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
+                            let right = Rect::from_min_size(Pos2::new(left.right() + 4.0, y), Vec2::new(widths[0], h));
+                            flat(old[1], left);
+                            flat(old[0], right);
+                        } else {
+                            flat(old[0], Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h)));
+                        }
+                    } else if el < ph1 {
                         let k = rd.turn_peel + (1.0 - rd.turn_peel) * ease_out((el / ph1) as f32);
                         if dbl && view.len() == 2 && old.len() == 2 {
                             let left = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(widths[1], h));
@@ -849,7 +960,17 @@ impl App {
                         }
                     }
                 }
-                for (idx, w) in order.into_iter().filter(|_| !flipping) {
+                if let Some(ang) = tome_tilt {
+                    let block = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                    tome_flip(&p, block, &pieces(&view), &[], ang);
+                }
+                if let (Some(out), Some(&cur)) = (tilt, view.first()) {
+                    let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                    let prev = rd.first(dbl).checked_sub(1).and_then(|i| tid(i));
+                    // sale de atrás del lomo de a poco: primero el canto, después se va abriendo
+                    leaf_back(&p, pr, tid(cur), prev, 2.0 - (2.0 - PEEK_TO) * out);
+                }
+                for (idx, w) in order.into_iter().filter(|_| !flipping && tilt.is_none() && tome_tilt.is_none()) {
                     let pr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
                     match rd.tex.get(&idx) {
                         Some(tx) => {
@@ -864,7 +985,9 @@ impl App {
                     x += w + 4.0;
                 }
                 // HOJA: la punta doblada mientras girás la ruedita (te avisa que estás por pasar)
-                if anim == 2 && !flipping && rd.wheel != 0.0 && rd.ended.is_none() {
+                // (por partes no: ahí la rueda solo recorre la hoja)
+                // (para atrás en hoja simple no hay punta: se inclina la hoja entera, arriba)
+                if anim == 2 && (rd.wheel < 0.0 || (!single && !parts_on)) && !flipping && rd.wheel != 0.0 && rd.ended.is_none() {
                     let k = ease_out((rd.wheel.abs() / PEEL_THR).clamp(0.0, 1.0));
                     let fwd = rd.wheel < 0.0;
                     let n_all = rd.len();
@@ -881,7 +1004,9 @@ impl App {
                     } else if let Some(&cur) = view.first() {
                         let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
                         let under = if fwd { at(Some(f + if dbl { 2 } else { 1 })) } else { at(f.checked_sub(1)) };
-                        dog_ear(&p, pr, tid(cur), under, None, fwd, k);
+                        // la punta que se levanta muestra la hoja a la que vas (como el dorso en doble),
+                        // no un papel gris vacío
+                        dog_ear(&p, pr, tid(cur), under, under, fwd, k);
                     }
                 }
                 if anim == 1 && a < 0.55 {

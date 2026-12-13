@@ -369,6 +369,73 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
 /// Página simple: cómo va la hoja según el avance `a` (0..1). Primero gira sobre el lomo y cae del otro
 /// lado; después sigue girando, se vuelve a doblar y da la vuelta por detrás de la página nueva.
 /// Devuelve (va por atrás de la nueva, ángulo para `page_leaf` de 0 a 2, corrimiento: siempre 0).
+/// Hoja simple para atrás, como en un tomo de papel: la hoja anterior (que quedó del otro lado del lomo)
+/// vuelve. `l` va de 2 (del otro lado, escondida atrás) a 1 (parada en el lomo) y a 0 (apoyada encima,
+/// la vista nueva). Es la misma hoja curvada del avance, al revés.
+pub fn leaf_back(p: &Painter, page: Rect, cur: Option<TextureId>, prev: Option<TextureId>, l: f32) {
+    let l = l.clamp(0.0, 2.0);
+    let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    let flat = |t: Option<TextureId>| match t {
+        Some(t) => p.image(t, page, full, WHITE),
+        None => p.rect_filled(page, 0.0, PAPER),
+    };
+    if l > 1.0 {
+        page_leaf(p, prev, prev, page, page.right(), l);
+        flat(cur);
+    } else {
+        flat(cur);
+        page_leaf(p, prev, prev, page, page.right(), l);
+    }
+}
+
+/// TOMO: el tomo entero (una hoja o las dos) gira sobre su centro como una carta y del otro lado está a
+/// donde vas. `ang` de 0 a ±PI: positivo gira hacia un lado (siguiente), negativo hacia el otro (anterior).
+/// `front`/`back`: las hojas de cada lado, con su tramo del ancho (de 0 a 1, de izquierda a derecha tal como
+/// se ven de frente).
+pub fn tome_flip(p: &Painter, block: Rect, front: &[(Option<TextureId>, f32, f32)], back: &[(Option<TextureId>, f32, f32)], ang: f32) {
+    let (cos, sin) = (ang.cos(), ang.sin());
+    let showing_back = cos < 0.0;
+    let (w, h) = (block.width(), block.height());
+    let f = w.max(h) * 2.4;
+    let c = block.center();
+    let dark = 1.0 - 0.32 * sin.abs();
+    // sombra en la mesa: se angosta con el giro
+    let sw = (w * cos.abs()).max(4.0);
+    p.rect_filled(Rect::from_center_size(c + Vec2::new(10.0, 12.0), Vec2::new(sw, h)), 0.0, alpha(INK, 0.35 * cos.abs()));
+    let at = |u: f32| {
+        let lx = (u - 0.5) * w;
+        let s = f / (f + lx * sin);
+        (c.x + lx * cos * s, s)
+    };
+    // de atrás, lo que se ve en b (0..1 de izquierda a derecha ya dado vuelta) está en u = 1 - b
+    let pieces: Vec<(Option<TextureId>, f32, f32, f32, f32)> = if showing_back {
+        back.iter().map(|&(t, b0, b1)| (t, 1.0 - b0, 1.0 - b1, 0.0, 1.0)).collect()
+    } else {
+        front.iter().map(|&(t, a0, a1)| (t, a0, a1, 0.0, 1.0)).collect()
+    };
+    for (tex, ua, ub, ta, tb) in pieces {
+        let base = if tex.is_some() { WHITE } else { PAPER };
+        let col = Color32::from_rgb((base.r() as f32 * dark) as u8, (base.g() as f32 * dark) as u8, (base.b() as f32 * dark) as u8);
+        let mut m = tex.map(Mesh::with_texture).unwrap_or_default();
+        let n = 24;
+        for i in 0..=n {
+            let q = i as f32 / n as f32;
+            let u = ua + (ub - ua) * q;
+            let tu = ta + (tb - ta) * q;
+            let (x, s) = at(u);
+            let uv = |v: f32| if tex.is_some() { Pos2::new(tu, v) } else { egui::epaint::WHITE_UV };
+            m.vertices.push(egui::epaint::Vertex { pos: Pos2::new(x, c.y - h / 2.0 * s), uv: uv(0.0), color: col });
+            m.vertices.push(egui::epaint::Vertex { pos: Pos2::new(x, c.y + h / 2.0 * s), uv: uv(1.0), color: col });
+            if i > 0 {
+                let b = (i as u32) * 2;
+                m.add_triangle(b - 2, b - 1, b);
+                m.add_triangle(b - 1, b, b + 1);
+            }
+        }
+        p.add(Shape::mesh(m));
+    }
+}
+
 pub fn single_flip(a: f32) -> (bool, f32, f32) {
     const TURN: f32 = 0.62;
     let l = if a < TURN { a / TURN } else { 1.0 + (a - TURN) / (1.0 - TURN) };

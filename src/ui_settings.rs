@@ -305,9 +305,11 @@ impl App {
                 // el texto arriba y los botones abajo, repartidos en todo el ancho (el panel puede ser angosto)
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Al pasar de página"), body(16.0), INK);
                 y += 34.0;
-                let nb = ANIM_NAMES.len() as f32;
+                // en PC hay una más: TOMO (gira el tomo entero)
+                const PC_ANIMS: [&str; 4] = [ANIM_NAMES[0], ANIM_NAMES[1], ANIM_NAMES[2], "TOMO"];
+                let nb = PC_ANIMS.len() as f32;
                 let bw = ((inner.width() - 10.0 * (nb - 1.0)) / nb).min(150.0);
-                for (k, name) in ANIM_NAMES.iter().enumerate() {
+                for (k, name) in PC_ANIMS.iter().enumerate() {
                     let name = crate::i18n::tr(name);
                     let on = self.store.page_anim as usize == k;
                     let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 10.0), y), Vec2::new(bw, 34.0));
