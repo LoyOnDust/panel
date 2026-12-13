@@ -124,6 +124,9 @@ pub struct Store {
     /// Animación al pasar de página: 0 ninguna, 1 deslizar, 2 hoja.
     #[serde(default = "two")]
     pub page_anim: u8,
+    /// Sincronización con la PC (GitHub para el estado, wifi para los archivos).
+    #[serde(default)]
+    pub sync: crate::sync::State,
 }
 
 /// Cómo está un manga en tu lista de AniList.

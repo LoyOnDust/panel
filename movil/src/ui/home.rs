@@ -13,7 +13,8 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     const ROW: f32 = 196.0;
     // como en la compu: lo que venís leyendo, CAPS NUEVOS, POPULARES, PARA VOS y las filas de tu fuente
     // (tu biblioteca entera está en Explorar › MI BIBLIOTECA)
-    let extra = app.home_rows.len() as f32 * ROW;
+    let remote = app.sync_remote_items();
+    let extra = app.home_rows.len() as f32 * ROW + if remote.is_empty() { 0.0 } else { 150.0 };
     let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
     // un mismo gesto mueve una sola cosa: hacia los costados la fila, hacia arriba o abajo la pantalla
     let axis = gesture_axis(ui);
@@ -24,6 +25,10 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), total_h), egui::Sense::hover());
             hero(app, ui, Rect::from_min_size(area.min, Vec2::new(area.width(), HERO_H)), t);
             let mut y = area.top() + HERO_H + 24.0;
+            if !remote.is_empty() {
+                remote_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 140.0)), &remote);
+                y += 150.0;
+            }
             new_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)));
             y += ROW;
             popular_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)));
@@ -430,4 +435,38 @@ fn skeleton(ui: &egui::Ui, p: &egui::Painter, r: Rect) {
         k += 1;
     }
     ui.ctx().request_repaint();
+}
+
+/// EN LA PC: tus archivos que dejaste a medias en la PC y acá no están (con la sincronización).
+fn remote_row(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[crate::sync::SSeries]) {
+    let p = ui.painter_at(r);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("EN LA PC"), i18n::tr("lo que dejaste a medias allá"), true, r.right() - 18.0);
+    let n = items.len().min(3);
+    let gap = 12.0;
+    let w = (r.width() - 32.0 - gap * 2.0) / 3.0;
+    for (k, s) in items.iter().take(n).enumerate() {
+        let c = Rect::from_min_size(Pos2::new(r.left() + 16.0 + k as f32 * (w + gap), r.top() + 40.0), Vec2::new(w, 92.0));
+        let resp = ui.interact(c, Id::new(("remote", k)), egui::Sense::click());
+        p.rect_filled(c.translate(Vec2::splat(4.0)), 0.0, INK);
+        p.rect_filled(c, 0.0, Color32::from_gray(230));
+        // borde punteado: todavía no está en el teléfono
+        let pts = [c.left_top(), c.right_top(), c.right_bottom(), c.left_bottom(), c.left_top()];
+        for seg in pts.windows(2) {
+            p.extend(Shape::dashed_line(&[seg[0], seg[1]], Stroke::new(2.0, INK), 6.0, 4.0));
+        }
+        icon(&p, Pos2::new(c.left() + 18.0, c.top() + 18.0), "folder", 16.0);
+        p.text(Pos2::new(c.right() - 8.0, c.top() + 10.0), Align2::RIGHT_TOP, tf!("CAP {}", "CH {}", s.chapter + 1), dela(10.0), INK);
+        let g = p.layout(s.title.clone(), dela(11.0), INK, c.width() - 16.0);
+        p.with_clip_rect(c.shrink(4.0)).galley(Pos2::new(c.left() + 8.0, c.top() + 34.0), g, INK);
+        let b = Rect::from_min_size(Pos2::new(c.left(), c.bottom() - 24.0), Vec2::new(c.width(), 24.0));
+        p.rect_filled(b, 0.0, ORANGE);
+        p.text(b.center(), Align2::CENTER_CENTER, i18n::tr("TRAER"), dela(10.0), INK);
+        if resp.clicked() {
+            app.go_tab(Screen::Settings);
+            app.cfg_sec = super::settings::SEC_DISPOSITIVO;
+            if app.store.sync.peer.is_some() {
+                app.lan_fetch_files();
+            }
+        }
+    }
 }

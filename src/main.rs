@@ -16,6 +16,8 @@ mod pdf;
 mod sources;
 mod ui_guide;
 mod store;
+mod sync;
+mod sync_pc;
 mod theme;
 mod ui_ficha;
 mod ui_library;
@@ -137,6 +139,7 @@ pub struct App {
     pub repos: HashMap<String, Result<sources::Repo, String>>,
     pub repo_input: String,
     pub src_busy: Option<String>,
+    pub sync: sync_pc::SyncUi,
 }
 
 impl App {
@@ -264,6 +267,7 @@ impl App {
             repos: HashMap::new(),
             repo_input: String::new(),
             src_busy: None,
+            sync: Default::default(),
         };
         sources::set_main(&app.store.src_main);
         sources::set_options(&app.store.src_opts);
@@ -1141,6 +1145,7 @@ impl eframe::App for App {
         self.frame_t = ctx.input(|i| i.time);
         self.poll_loader(ctx);
         self.poll_update(ctx);
+        self.sync_tick(ctx);
         self.trim_url_textures(self.frame_t);
         let br = self.store.yt_browser.clone();
         // Spotify mandó un permiso nuevo: se guarda (así no hay que volver a conectar)

@@ -150,6 +150,9 @@ pub struct Store {
     pub lock_dim: f32,
     pub lock_every: f32,
     pub lock_images_dir: Option<PathBuf>,
+    /// Sincronización con el celu (GitHub para el estado, wifi para los archivos).
+    #[serde(default)]
+    pub sync: crate::sync::State,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -225,6 +228,7 @@ impl Default for Store {
             lock_dim: 0.35,
             lock_every: 6.0,
             lock_images_dir: None,
+            sync: Default::default(),
         }
     }
 }

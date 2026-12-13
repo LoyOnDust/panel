@@ -5,7 +5,7 @@ use crate::theme::*;
 use crate::App;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, TextureId, Vec2};
 
-const TABS: [&str; 7] = ["BLOQUEO", "LECTOR", "CUENTAS", "MÚSICA", "BIBLIOTECA", "FUENTES", "ATAJOS"];
+const TABS: [&str; 8] = ["BLOQUEO", "LECTOR", "CUENTAS", "MÚSICA", "BIBLIOTECA", "FUENTES", "ATAJOS", "DISPOSITIVOS"];
 
 impl App {
     /// Imágenes para el bloqueo: portadas de tu biblioteca + las de tu carpeta (si elegiste una).
@@ -175,8 +175,8 @@ impl App {
         sp.add(egui::epaint::TextShape::new(tl, g, WHITE).with_angle(ang));
         let inner = Rect::from_min_max(side.min + Vec2::new(30.0, 28.0), side.max - Vec2::new(26.0, 20.0));
         let mut y = side.top() + if compact { 98.0 } else { 150.0 };
-        let tsz: f32 = (if compact { 44.0f32 } else { 52.0 }).min((inner.width() - 6.0 * 10.0) / 7.0);
-        let icons = ["lock", "book", "user", "music", "shelf", "globe", "key"];
+        let tsz: f32 = (if compact { 44.0f32 } else { 52.0 }).min((inner.width() - (TABS.len() as f32 - 1.0) * 10.0) / TABS.len() as f32);
+        let icons = ["lock", "book", "user", "music", "shelf", "globe", "key", "phone"];
         for (k, name) in TABS.iter().map(|n| i18n::tr(n)).enumerate() {
             let r = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (tsz + 10.0), y), Vec2::splat(tsz));
             let on = self.settings_tab == k;
@@ -415,6 +415,9 @@ impl App {
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Formatos: .cbz · .zip · .cbr · .pdf · carpetas de imágenes"), body(13.0), INK);
                 y += 40.0;
                 self.offline_settings(ui, &p, inner, y);
+            }
+            7 => {
+                self.devices_tab(ui, &p, inner, y);
             }
             _ => {
                 let keys = [

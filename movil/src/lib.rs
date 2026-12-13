@@ -18,6 +18,8 @@ pub mod sources;
 pub mod theme;
 #[path = "../../src/pdf.rs"]
 pub mod pdf;
+#[path = "../../src/sync.rs"]
+pub mod sync;
 
 pub mod local;
 pub mod offline;
@@ -26,6 +28,7 @@ pub mod app;
 pub mod jobs;
 pub mod platform;
 pub mod store;
+pub mod sync_app;
 pub mod ui;
 
 /// Arranque en Android (lo llama el sistema).

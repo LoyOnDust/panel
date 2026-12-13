@@ -205,6 +205,8 @@ impl App {
 
     pub fn remove_web(&mut self, url: &str) {
         self.store.web_series.retain(|w| w.url != url);
+        // en tus otros aparatos también se saca
+        self.store.sync.removed.insert(url.to_string(), crate::sync::now());
         self.save_now();
         self.rescan();
     }

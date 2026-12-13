@@ -2628,6 +2628,10 @@ pub(crate) fn draw_icon(p: &egui::Painter, c: Pos2, name: &str) {
             p.circle_filled(c + Vec2::new(-6.0, 6.5), 3.5, INK);
             p.circle_filled(c + Vec2::new(4.0, 4.5), 3.5, INK);
         }
+        "phone" => {
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(13.0, 21.0)), 3.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);
+            p.circle_filled(c + Vec2::new(0.0, 6.5), 1.6, INK);
+        }
         "mode" => {
             p.rect_stroke(Rect::from_min_size(c + Vec2::new(-9.0, -9.0), Vec2::new(7.0, 18.0)), 0.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);
             p.rect_stroke(Rect::from_min_size(c + Vec2::new(2.0, -9.0), Vec2::new(7.0, 18.0)), 0.0, Stroke::new(2.4, INK), egui::StrokeKind::Inside);

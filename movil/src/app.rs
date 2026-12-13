@@ -243,6 +243,8 @@ pub struct App {
     pub ani_pending: HashMap<String, store::AniState>,
     /// Explorar: filtro de estado de MI BIBLIOTECA ("" = todos).
     pub lib_filter: String,
+    /// Sincronización con la PC (GitHub y wifi).
+    pub sync: crate::sync_app::SyncUi,
 }
 
 impl App {
@@ -326,6 +328,7 @@ impl App {
             ani_import: None,
             ani_pending: HashMap::new(),
             lib_filter: String::new(),
+            sync: Default::default(),
             store,
         };
         if !app.store.guide_seen {
@@ -780,6 +783,10 @@ impl App {
 
     pub fn remove_series(&mut self, url: &str) {
         self.store.series.retain(|s| s.url != url);
+        // en tus otros aparatos también se saca
+        if !url.starts_with("local:") {
+            self.store.sync.removed.insert(url.to_string(), crate::sync::now());
+        }
         self.dirty = true;
     }
 
@@ -1202,6 +1209,7 @@ impl eframe::App for App {
             }
         }
         self.offline_plan(t);
+        self.sync_tick(&ctx, t);
         if !self.upd_told {
             if let Some(r) = self.update_available() {
                 self.upd_told = true;

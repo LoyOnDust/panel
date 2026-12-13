@@ -77,6 +77,16 @@ pub fn clipboard_text() -> Option<String> {
     None
 }
 
+/// El link con el que se abrió Panel (el QR de la PC: panel://vincular?…). En la compu, PANEL_LINK.
+pub fn launch_link() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        android::launch_link().map_err(|e| log::warn!("link: {e}")).ok().flatten()
+    }
+    #[cfg(not(target_os = "android"))]
+    std::env::var("PANEL_LINK").ok()
+}
+
 /// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
 pub fn keyboard(show: bool) {
     #[cfg(target_os = "android")]
@@ -158,6 +168,22 @@ mod android {
             let st = env.call_method(&cs, "toString", "()Ljava/lang/String;", &[])?.l()?;
             let st = jni::objects::JString::from(st);
             let text: String = env.get_string(&st)?.into();
+            Ok(Some(text))
+        })
+    }
+
+    pub fn launch_link() -> Result<Option<String>, String> {
+        with_env(|env, activity| {
+            let intent = env.call_method(activity, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
+            if intent.is_null() {
+                return Ok(None);
+            }
+            let s = env.call_method(&intent, "getDataString", "()Ljava/lang/String;", &[])?.l()?;
+            if s.is_null() {
+                return Ok(None);
+            }
+            let s = jni::objects::JString::from(s);
+            let text: String = env.get_string(&s)?.into();
             Ok(Some(text))
         })
     }

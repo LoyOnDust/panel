@@ -433,6 +433,18 @@ impl App {
             skew_box(&p, lab, 14.0, bg, Stroke::NONE);
             p.text(lab.left_center() + Vec2::new(14.0, -8.0), Align2::LEFT_CENTER, name, dela(16.0), fg);
             p.text(lab.left_center() + Vec2::new(14.0, 14.0), Align2::LEFT_CENTER, sub, body(11.0), fg);
+            // sincronizado: lo que dejaste a medias en el celu y acá no está (archivos tuyos)
+            if ri == 0 {
+                let remote = self.sync_remote_items();
+                if let Some(first) = remote.first() {
+                    let b = Rect::from_min_size(Pos2::new(lab.left() + 6.0, lab.bottom() + 8.0), Vec2::new(188.0, 30.0));
+                    let label = if remote.len() == 1 { tf!("EN EL CELU · {}", "ON YOUR PHONE · {}", short_t(&first.title, 10)) } else { tf!("{} EN EL CELU · TRAER", "{} ON YOUR PHONE · GET", remote.len()) };
+                    if skew_button(ui, b, &label, WHITE, INK, body(11.0), Id::new("lib_remote")).clicked() {
+                        let s = first.clone();
+                        self.sync_bring(&s);
+                    }
+                }
+            }
             let strip = Rect::from_min_max(Pos2::new(lab.right() + 20.0, y + 8.0), Pos2::new(main.right() - 10.0, y + 8.0 + ch + 16.0));
             let sp = ui.painter_at(strip);
             let count = if use_trend { web.len() } else { list.len() };
@@ -1413,4 +1425,8 @@ fn curved_text_sp(p: &egui::Painter, c: Pos2, r: f32, s: &str, start: f32, font:
         p.add(egui::epaint::TextShape::new(top_left, g, col).with_angle(rot));
         th += w / r + extra;
     }
+}
+
+fn short_t(s: &str, n: usize) -> String {
+    if s.chars().count() > n { s.chars().take(n.saturating_sub(1)).collect::<String>() + "…" } else { s.to_string() }
 }

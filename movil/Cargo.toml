@@ -54,6 +54,17 @@ theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 [package.metadata.android.application.activity]
 orientation = "portrait"
 config_changes = "orientation|screenSize|screenLayout|keyboardHidden"
+# abrir Panel con el QR de la PC sin crear otra ventana
+launch_mode = "singleTask"
+
+# el QR de la PC (Ajustes › Dispositivos) abre Panel con panel://vincular?…
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+
+[[package.metadata.android.application.activity.intent_filter.data]]
+scheme = "panel"
+host = "vincular"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
