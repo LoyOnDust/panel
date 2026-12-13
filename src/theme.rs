@@ -226,7 +226,7 @@ pub const SMOOTH: egui::TextureOptions = egui::TextureOptions {
 // ============================== pasar la hoja ==============================
 
 /// Cómo se pasa de página en modo páginas: 0 = de golpe, 1 = deslizando, 2 = la hoja se da vuelta (como un tomo de verdad).
-pub const ANIM_NAMES: [&str; 3] = ["NINGUNA", "DESLIZAR", "HOJA"];
+pub const ANIM_NAMES: [&str; 4] = ["NINGUNA", "DESLIZAR", "HOJA", "TOMO"];
 
 /// Papel del dorso de las hojas.
 pub const PAPER: Color32 = Color32::from_rgb(0xf6, 0xf3, 0xec);
@@ -372,19 +372,19 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
 /// Hoja simple para atrás, como en un tomo de papel: la hoja anterior (que quedó del otro lado del lomo)
 /// vuelve. `l` va de 2 (del otro lado, escondida atrás) a 1 (parada en el lomo) y a 0 (apoyada encima,
 /// la vista nueva). Es la misma hoja curvada del avance, al revés.
-pub fn leaf_back(p: &Painter, page: Rect, cur: Option<TextureId>, prev: Option<TextureId>, l: f32) {
+pub fn leaf_back(p: &Painter, cur_r: Rect, prev_r: Rect, cur: Option<TextureId>, prev: Option<TextureId>, l: f32) {
     let l = l.clamp(0.0, 2.0);
     let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     let flat = |t: Option<TextureId>| match t {
-        Some(t) => p.image(t, page, full, WHITE),
-        None => p.rect_filled(page, 0.0, PAPER),
+        Some(t) => p.image(t, cur_r, full, WHITE),
+        None => p.rect_filled(cur_r, 0.0, PAPER),
     };
     if l > 1.0 {
-        page_leaf(p, prev, prev, page, page.right(), l);
+        page_leaf(p, prev, prev, prev_r, prev_r.right(), l);
         flat(cur);
     } else {
         flat(cur);
-        page_leaf(p, prev, prev, page, page.right(), l);
+        page_leaf(p, prev, prev, prev_r, prev_r.right(), l);
     }
 }
 
@@ -392,9 +392,11 @@ pub fn leaf_back(p: &Painter, page: Rect, cur: Option<TextureId>, prev: Option<T
 /// donde vas. `ang` de 0 a ±PI: positivo gira hacia un lado (siguiente), negativo hacia el otro (anterior).
 /// `front`/`back`: las hojas de cada lado, con su tramo del ancho (de 0 a 1, de izquierda a derecha tal como
 /// se ven de frente).
-pub fn tome_flip(p: &Painter, block: Rect, front: &[(Option<TextureId>, f32, f32)], back: &[(Option<TextureId>, f32, f32)], ang: f32) {
+/// `front_r`/`back_r`: dónde va cada lado (pueden tener otro tamaño; se cambia cuando el tomo está de canto).
+pub fn tome_flip(p: &Painter, front_r: Rect, back_r: Rect, front: &[(Option<TextureId>, f32, f32)], back: &[(Option<TextureId>, f32, f32)], ang: f32) {
     let (cos, sin) = (ang.cos(), ang.sin());
     let showing_back = cos < 0.0;
+    let block = if showing_back { back_r } else { front_r };
     let (w, h) = (block.width(), block.height());
     let f = w.max(h) * 2.4;
     let c = block.center();

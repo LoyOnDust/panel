@@ -249,11 +249,13 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
             let spine = spine0 + (spine_t - spine0) * k;
             // el centro de una hoja apoyada con ese lomo
             let center_for = |w: f32, sp: f32| Pos2::new(if rtl { sp - w / 2.0 } else { sp + w / 2.0 }, r.center().y);
-            let ub = fit(r, ratio_of(under.min(n.saturating_sub(1))));
-            let uoff = if under < n { center_for(ub.width() * sc, spine) - ub.center() } else { Vec2::ZERO };
+            // la de abajo queda en su lugar de siempre: si las hojas tienen otro tamaño, correrla para
+            // alinearla al lomo la hacía saltar al terminar (se veía raro al volver)
+            let _ = center_for;
+            let uoff = Vec2::ZERO;
             // cuánto se corre la hoja hacia atrás de la nueva (hacia el lado de la página)
             let shift = back_k * lw * 0.95 * if rtl { -1.0 } else { 1.0 };
-            let leaf_rect = Rect::from_center_size(center_for(lw, spine + shift), base.size() * sc);
+            let leaf_rect = base.translate(Vec2::new(shift, 0.0));
             let draw_leaf = |app: &mut App, ui: &mut egui::Ui| {
                 if leaf < n {
                     page_leaf(&ui.painter_at(r), tex_of(app, leaf), tex_of(app, leaf), leaf_rect, spine + shift, ang);
@@ -267,7 +269,15 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
                 draw_leaf(app, ui);
             }
         }
-        Some((from, to, a)) if a > 0.0 && anim == 1 => {
+        Some((from, to, a)) if a > 0.0 && anim == 3 && from < n && to < n => {
+            // TOMO: la hoja entera gira como una carta; del otro lado está a la que vas. Siguiente para un
+            // lado, anterior para el otro. Sigue al dedo.
+            let sign = if (to > from) == rtl { 1.0 } else { -1.0 };
+            let ang = sign * std::f32::consts::PI * a;
+            let (fr, br) = (fit(r, ratio_of(from)), fit(r, ratio_of(to)));
+            tome_flip(&ui.painter_at(r), fr, br, &[(tex_of(app, from), 0.0, 1.0)], &[(tex_of(app, to), 0.0, 1.0)], ang);
+        }
+        Some((from, to, a)) if a > 0.0 && (anim == 1 || anim == 3) => {
             let fwd = to > from;
             // como manga, avanzar corre todo hacia la derecha
             let s = if rtl == fwd { 1.0 } else { -1.0 };
@@ -376,12 +386,12 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize) {
         }
         y += 84.0;
         p.text(Pos2::new(x0, y), Align2::LEFT_TOP, i18n::tr("AL PASAR DE HOJA"), dela(13.0), INK);
-        let third = (cw - 20.0) / 3.0;
+        let quarter = (cw - 24.0) / 4.0;
         // mismo orden que en Ajustes
-        for (k, a) in [0usize, 1, 2].into_iter().enumerate() {
-            let b = Rect::from_min_size(Pos2::new(x0 + k as f32 * (third + 10.0), y + 24.0), Vec2::new(third, 42.0));
+        for (k, a) in [0usize, 1, 2, 3].into_iter().enumerate() {
+            let b = Rect::from_min_size(Pos2::new(x0 + k as f32 * (quarter + 8.0), y + 24.0), Vec2::new(quarter, 42.0));
             let on = app.store.page_anim as usize == a;
-            if skew_button(ui, b, crate::i18n::tr(crate::theme::ANIM_NAMES[a]), if on { ORANGE } else { WHITE }, INK, dela(12.0), Id::new(("dir_anim", k))).clicked() {
+            if skew_button(ui, b, crate::i18n::tr(crate::theme::ANIM_NAMES[a]), if on { ORANGE } else { WHITE }, INK, dela(10.0), Id::new(("dir_anim", k))).clicked() {
                 app.store.page_anim = a as u8;
                 changed = true;
             }

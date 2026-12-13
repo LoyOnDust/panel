@@ -852,6 +852,12 @@ impl App {
                 };
                 let aspect = |i: usize| rd.tex.get(&i).map(|t| t.size_vec2()).map(|s| s.x / s.y.max(1.0)).unwrap_or(0.69);
                 let tid0 = |i: usize| rd.tex.get(&i).map(|tx| tx.id());
+                // dónde va una vista (una hoja o el par) con su propio ancho: si las hojas tienen otro
+                // tamaño, cada una se dibuja con el suyo (antes la vieja se estiraba al de la nueva)
+                let view_rect = |v: &[usize]| {
+                    let wsum: f32 = v.iter().map(|&i| h * aspect(i)).sum::<f32>() + 4.0 * v.len().saturating_sub(1) as f32;
+                    Rect::from_center_size(Pos2::new(xs + tw / 2.0, y + h / 2.0), Vec2::new(wsum, h))
+                };
                 // las hojas de una vista, con su tramo del ancho (izquierda a derecha como se ven)
                 let pieces = |v: &[usize]| -> Vec<(Option<egui::TextureId>, f32, f32)> {
                     if v.len() == 2 {
@@ -892,13 +898,13 @@ impl App {
                         let sign = if fwd { 1.0 } else { -1.0 };
                         let a0 = sign * TOME_PRE * rd.turn_peel.clamp(0.0, 1.0);
                         let ang = if el < 0.0 { a0 } else { a0 + (sign * std::f32::consts::PI - a0) * e };
-                        tome_flip(&p, block, &pieces(&old), &pieces(&view), ang);
+                        tome_flip(&p, view_rect(&old), block, &pieces(&old), &pieces(&view), ang);
                     } else if card_back && el >= 0.0 {
                         // hoja simple para atrás: como en un tomo, la anterior vuelve desde atrás del lomo, se
                         // levanta y cae encima de la actual (el avance, al revés). Sin doblar la punta.
                         let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
                         let l0 = 2.0 - (2.0 - PEEK_TO) * rd.turn_peel.clamp(0.0, 1.0);
-                        leaf_back(&p, pr, tid(old[0]), tid(view[0]), l0 * (1.0 - e));
+                        leaf_back(&p, view_rect(&old[..1]), pr, tid(old[0]), tid(view[0]), l0 * (1.0 - e));
                     } else if el < 0.0 {
                         // por partes: la cámara todavía se está alejando, la hoja vieja quieta
                         if dbl && view.len() == 2 && old.len() == 2 {
@@ -907,7 +913,7 @@ impl App {
                             flat(old[1], left);
                             flat(old[0], right);
                         } else {
-                            flat(old[0], Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h)));
+                            flat(old[0], view_rect(&old[..1]));
                         }
                     } else if el < ph1 {
                         let k = rd.turn_peel + (1.0 - rd.turn_peel) * ease_out((el / ph1) as f32);
@@ -923,7 +929,7 @@ impl App {
                                 dog_ear(&p, right, tid(or), tid(nr), tid(nl), false, k);
                             }
                         } else {
-                            let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
+                            let pr = view_rect(&old[..1]);
                             flat(old[0], pr);
                             dog_ear(&p, pr, tid(old[0]), tid(view[0]), None, fwd, k);
                         }
@@ -950,25 +956,29 @@ impl App {
                         let (under, leaf, la) = if fwd { (view[0], old[0], e) } else { (old[0], view[0], 1.0 - e) };
                         let (behind, ang, k) = single_flip(la);
                         // pasado el lomo, la hoja se corre hacia atrás de la página de abajo
-                        let lr = pr.translate(Vec2::new(-k * pr.width() * 0.95, 0.0));
+                        // cada hoja con su tamaño (no se estira la vieja al de la nueva)
+                        let _ = pr;
+                        let (ur, lfr) = (view_rect(&[under]), view_rect(&[leaf]));
+                        let lr = lfr.translate(Vec2::new(-k * lfr.width() * 0.95, 0.0));
                         if behind {
                             page_leaf(&p, tid(leaf), tid(leaf), lr, lr.right(), ang);
-                            flat(under, pr);
+                            flat(under, ur);
                         } else {
-                            flat(under, pr);
-                            page_leaf(&p, tid(leaf), tid(leaf), pr, pr.right(), ang);
+                            flat(under, ur);
+                            page_leaf(&p, tid(leaf), tid(leaf), lfr, lfr.right(), ang);
                         }
                     }
                 }
                 if let Some(ang) = tome_tilt {
                     let block = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
-                    tome_flip(&p, block, &pieces(&view), &[], ang);
+                    tome_flip(&p, block, block, &pieces(&view), &[], ang);
                 }
                 if let (Some(out), Some(&cur)) = (tilt, view.first()) {
                     let pr = Rect::from_min_size(Pos2::new(xs, y), Vec2::new(tw, h));
                     let prev = rd.first(dbl).checked_sub(1).and_then(|i| tid(i));
                     // sale de atrás del lomo de a poco: primero el canto, después se va abriendo
-                    leaf_back(&p, pr, tid(cur), prev, 2.0 - (2.0 - PEEK_TO) * out);
+                    let prev_r = rd.first(dbl).checked_sub(1).map(|i| view_rect(&[i])).unwrap_or(pr);
+                    leaf_back(&p, pr, prev_r, tid(cur), prev, 2.0 - (2.0 - PEEK_TO) * out);
                 }
                 for (idx, w) in order.into_iter().filter(|_| !flipping && tilt.is_none() && tome_tilt.is_none()) {
                     let pr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));

@@ -35,7 +35,7 @@ pub struct Store {
     /// Lectura vertical con scroll continuo (como en el navegador).
     pub vertical: bool,
     /// Animación al pasar de página (simple/doble): 0 ninguna, 1 deslizar, 2 hoja (como un tomo de papel),
-    /// 3 tomo (el tomo entero gira como una carta; solo en PC).
+    /// 3 tomo (el tomo entero gira como una carta).
     #[serde(default = "two_u8")]
     pub page_anim: u8,
     /// Zoom del lector (Ctrl + rueda), 1 = ajustado a la pantalla.
