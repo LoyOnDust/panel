@@ -40,9 +40,12 @@ pub struct Store {
     /// Zoom del lector (Ctrl + rueda), 1 = ajustado a la pantalla.
     #[serde(default = "one")]
     pub zoom: f32,
-    /// Interfaz escondida del todo (H).
+    /// Interfaz escondida del todo (F).
     #[serde(default)]
     pub hide_ui: bool,
+    /// Leer la hoja por partes (Z): la rueda recorre arriba/abajo de cada hoja antes de pasar.
+    #[serde(default)]
+    pub parts: bool,
     /// Esconder la interfaz sola en automático o al scrollear.
     #[serde(default = "yes")]
     pub auto_hide: bool,
@@ -173,6 +176,7 @@ impl Default for Store {
             page_anim: 2,
             zoom: 1.0,
             hide_ui: false,
+            parts: false,
             auto_hide: true,
             ui_float: true,
             yt_browser: String::new(),

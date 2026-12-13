@@ -8,6 +8,73 @@ use crate::App;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, TextureHandle, Vec2};
 use std::collections::{HashMap, HashSet};
 
+/// Por partes: dónde cortar una hoja. Busca el espacio entre viñetas (renglones parejos, blancos o
+/// negros) más cerca de la mitad, o de los tercios si la hoja es muy alta; así no corta una viñeta.
+/// Si no encuentra, corta en la mitad pero cada parte se pisa un poco con la otra (no se pierde un
+/// renglón de un globo). Las hojas apaisadas (dobles) quedan enteras.
+pub fn page_parts(img: &egui::ColorImage) -> Vec<(f32, f32)> {
+    let [w, h] = img.size();
+    let pixels = img.pixels();
+    if w == 0 || h == 0 || w > h {
+        return vec![(0.0, 1.0)];
+    }
+    let n = if h as f32 / w as f32 > 1.9 { 3 } else { 2 };
+    // qué tan "vacío" es cada renglón (parejo y claro u oscuro)
+    let step = (w / 160).max(1);
+    let blank: Vec<bool> = (0..h)
+        .map(|y| {
+            let row = &pixels[y * w..(y + 1) * w];
+            let (mut lo, mut hi, mut sum, mut c) = (255u8, 0u8, 0u32, 0u32);
+            for px in row.iter().step_by(step) {
+                let l = ((px.r() as u32 * 3 + px.g() as u32 * 6 + px.b() as u32) / 10) as u8;
+                lo = lo.min(l);
+                hi = hi.max(l);
+                sum += l as u32;
+                c += 1;
+            }
+            let avg = sum / c.max(1);
+            hi.saturating_sub(lo) < 40 && !(70..=200).contains(&avg)
+        })
+        .collect();
+    let min_run = (h as f32 * 0.004).max(3.0) as usize;
+    let mut runs: Vec<f32> = vec![];
+    let mut y = 0;
+    while y < h {
+        if blank[y] {
+            let s = y;
+            while y < h && blank[y] {
+                y += 1;
+            }
+            if y - s >= min_run {
+                runs.push((s + y) as f32 / 2.0 / h as f32);
+            }
+        } else {
+            y += 1;
+        }
+    }
+    let mut cuts = vec![];
+    let mut smart = true;
+    for k in 1..n {
+        let target = k as f32 / n as f32;
+        match runs.iter().copied().filter(|c| (c - target).abs() < 0.16).min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs())) {
+            Some(c) => cuts.push(c),
+            None => {
+                cuts.push(target);
+                smart = false;
+            }
+        }
+    }
+    let over = if smart { 0.0 } else { 0.06 };
+    let mut out = vec![];
+    let mut prev: f32 = 0.0;
+    for c in cuts {
+        out.push(((prev - over).max(0.0), (c + over).min(1.0)));
+        prev = c;
+    }
+    out.push(((prev - over).max(0.0), 1.0));
+    out
+}
+
 /// Lectura automática continua: píxeles por segundo de cada velocidad (1 a 20). La mayoría de los
 /// pasos están entre lento y medio, que es como se lee; la más rápida no es una locura.
 pub const AUTO_MAX: u8 = 20;
@@ -77,6 +144,13 @@ pub struct Reader {
     pan: Vec2,
     pan_max: Vec2,
     zoom_time: f64,
+    /// Cámara de simple/doble (zoom y corrimiento que se ven), que va suave hacia lo pedido.
+    cam_z: f32,
+    cam_pan: Vec2,
+    /// Por partes (Z): en qué parte de la hoja (o del par) estás; usize::MAX = la última.
+    part: usize,
+    /// Por partes: dónde cortar cada hoja (de arriba a abajo, en fracciones del alto).
+    pub splits: HashMap<usize, Vec<(f32, f32)>>,
     /// Vertical: píxeles bajados dentro de la placa final (después de la última página).
     extra: f32,
     finished_mark: bool,
@@ -145,6 +219,10 @@ impl Reader {
             pan: Vec2::new(0.0, 1e6),
             pan_max: Vec2::ZERO,
             zoom_time: -10.0,
+            cam_z: 1.0,
+            cam_pan: Vec2::ZERO,
+            part: 0,
+            splits: HashMap::new(),
             extra: 0.0,
             finished_mark: false,
             end_wait: None,
@@ -259,7 +337,18 @@ impl App {
         let full = ui.max_rect();
         // mouse que se mueve: vuelve la interfaz
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
-        let hk = ui.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.ctrl);
+        let typing_now = ui.ctx().egui_wants_keyboard_input();
+        let hk = !typing_now && ui.input(|i| i.key_pressed(egui::Key::F) && !i.modifiers.ctrl);
+        // Z: leer la hoja por partes (simple/doble)
+        if !typing_now && ui.input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.ctrl) {
+            self.store.parts = !self.store.parts;
+            self.store.zoom = 1.0;
+            if let Some(rd) = self.reader.as_mut() {
+                rd.part = 0;
+            }
+            self.toast(if self.store.parts { i18n::tr("Por partes: la rueda recorre la hoja de a pedazos (Z para salir)") } else { i18n::tr("Hoja entera") });
+            self.mark_dirty();
+        }
         if let Some(rd) = self.reader.as_mut() {
             if moved {
                 rd.mouse_time = t;
@@ -388,7 +477,7 @@ impl App {
                 i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageUp) || i.key_pressed(egui::Key::Backspace),
                 false,
                 i.key_pressed(egui::Key::V),
-                i.key_pressed(egui::Key::F) && !i.modifiers.ctrl,
+                i.key_pressed(egui::Key::H) && !i.modifiers.ctrl,
                 i.smooth_scroll_delta.y,
             )
         });
@@ -457,11 +546,24 @@ impl App {
             }
         }
         let zoom = self.store.zoom;
+        let parts_on = self.store.parts && !vertical && self.store.zoom <= 1.01;
         if next_k && !vertical {
-            act = Act::Next;
+            if parts_on {
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.wheel = -1000.0;
+                }
+            } else {
+                act = Act::Next;
+            }
         }
         if prev_k && !vertical {
-            act = Act::Prev;
+            if parts_on {
+                if let Some(rd) = self.reader.as_mut() {
+                    rd.wheel = 1000.0;
+                }
+            } else {
+                act = Act::Prev;
+            }
         }
         if v {
             act = Act::ToggleDouble;
@@ -504,24 +606,8 @@ impl App {
                 rd.wheel_t = t;
             }
             if in_main && wheel != 0.0 {
-                if zoom > 1.01 && rd.pan_max.y > 0.0 {
-                    // la página nueva llega con pan ±1e6 ("pegada arriba/abajo"): primero se acota,
-                    // si no el exceso se tomaba como ruedita y pasaba de página en bucle
-                    let lim = rd.pan_max.y;
-                    rd.pan.y = rd.pan.y.clamp(-lim, lim);
-                    let want = rd.pan.y + wheel;
-                    if want > lim {
-                        rd.pan.y = lim;
-                        rd.wheel += want - lim;
-                    } else if want < -lim {
-                        rd.pan.y = -lim;
-                        rd.wheel += want + lim;
-                    } else {
-                        rd.pan.y = want;
-                    }
-                } else {
-                    rd.wheel += wheel;
-                }
+                // con zoom la hoja la mueve el mouse (no la rueda): la rueda pasa de hoja como siempre
+                rd.wheel += wheel;
             }
             // lectura automática en simple/doble: pasa de página cada X segundos
             if rd.auto && rd.ended.is_none() && t >= rd.timer_next && rd.pages.as_ref().is_some_and(|p| p.is_ok()) {
@@ -530,7 +616,30 @@ impl App {
             }
             // con HOJA, la ruedita va doblando la punta de abajo de a poco; al llegar al tope da vuelta la
             // página. Si la soltás, la punta queda donde estaba hasta que sigas girando para un lado o el otro.
-            let peel = self.store.page_anim == 2;
+            // por partes: la rueda recorre las partes de la hoja (o del par) y recién después pasa
+            if parts_on {
+                let view = rd.view(dbl);
+                let total: usize = view.iter().map(|i| rd.splits.get(i).map(|v| v.len()).unwrap_or(1)).sum::<usize>().max(1);
+                let k = rd.part.min(total - 1);
+                if rd.wheel <= -70.0 {
+                    rd.wheel = 0.0;
+                    if k + 1 < total {
+                        rd.part = k + 1;
+                    } else {
+                        rd.part = 0;
+                        act = Act::Next;
+                    }
+                } else if rd.wheel >= 70.0 {
+                    rd.wheel = 0.0;
+                    if k > 0 {
+                        rd.part = k - 1;
+                    } else {
+                        rd.part = usize::MAX;
+                        act = Act::Prev;
+                    }
+                }
+            }
+            let peel = self.store.page_anim == 2 && !parts_on;
             let thr = if peel { PEEL_THR } else { 70.0 };
             let dt = (t - rd.peel_frame).clamp(0.0, 0.1) as f32;
             rd.peel_frame = t;
@@ -563,22 +672,21 @@ impl App {
 
         // la página no tiene zonas de clic (se pasa con la ruedita, las flechas o la barrita):
         // así un clic nunca hace algo distinto según dónde caiga. Con zoom se arrastra para moverla.
-        let zsense = if vertical { egui::Sense::hover() } else { egui::Sense::drag() };
+        // con zoom la hoja sigue al mouse (sin arrastrar); doble clic la deja entera y centrada
+        let zsense = if vertical { egui::Sense::hover() } else { egui::Sense::click() };
         let rm = ui.interact(main, Id::new("zone_m"), zsense);
-        if zoom > 1.01 && rm.drag_delta() != Vec2::ZERO && !vertical {
-            if let Some(r) = self.reader.as_mut() {
-                r.pan += rm.drag_delta();
-            }
+        if !vertical && rm.double_clicked() && zoom > 1.01 {
+            self.store.zoom = 1.0;
+            self.mark_dirty();
         }
-        if rm.dragged() && zoom > 1.01 {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if rm.hovered() && zoom > 1.01 && !vertical {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
+        let zoom = self.store.zoom;
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|q| main.contains(*q));
+        let dt_cam = ui.input(|i| i.stable_dt).min(0.05);
         let rd = self.reader.as_ref().unwrap();
 
         // páginas
         let mut paged_pan: Option<(Vec2, Vec2)> = None;
+        let mut cam_now: Option<(f32, Vec2)> = None;
         let mut paged_col: Option<(f32, f32)> = None;
         let hide_ui = !chrome;
         match &rd.pages {
@@ -597,14 +705,62 @@ impl App {
                 let h_fit = avail.height();
                 let total_w: f32 = sizes.iter().map(|s| s.x / s.y * h_fit).sum::<f32>() + 4.0 * (sizes.len() as f32 - 1.0);
                 let scale = if total_w > avail.width() { avail.width() / total_w } else { 1.0 };
-                let h = h_fit * scale * zoom;
+                // ---- cámara: qué zoom y qué corrimiento se quieren
+                let h0 = h_fit * scale;
+                let w0: Vec<f32> = sizes.iter().map(|s| s.x / s.y * h0).collect();
+                let tw0: f32 = w0.iter().sum::<f32>() + 4.0 * (w0.len() as f32 - 1.0);
+                let parts_on = self.store.parts && zoom <= 1.01;
+                let (want_z, want_pan) = if parts_on {
+                    // por partes: la parte (de la hoja derecha y después la izquierda, como manga) llena la pantalla
+                    let mut regions: Vec<Rect> = vec![];
+                    // posición de cada hoja en el par (dibujadas de izquierda a derecha, al revés de la vista)
+                    let mut xs_of: HashMap<usize, (f32, f32)> = HashMap::new();
+                    let mut xx = 0.0;
+                    for (idx, w) in view.iter().copied().zip(w0.iter().copied()).rev() {
+                        xs_of.insert(idx, (xx, w));
+                        xx += w + 4.0;
+                    }
+                    for idx in view.iter() {
+                        let (x0, w) = xs_of.get(idx).copied().unwrap_or((0.0, tw0));
+                        let sp = rd.splits.get(idx).cloned().unwrap_or_else(|| vec![(0.0, 1.0)]);
+                        for (a, b) in sp {
+                            regions.push(Rect::from_min_max(Pos2::new(x0, a * h0), Pos2::new(x0 + w, b * h0)));
+                        }
+                    }
+                    let k = rd.part.min(regions.len().saturating_sub(1));
+                    let reg = regions.get(k).copied().unwrap_or(Rect::from_min_size(Pos2::ZERO, Vec2::new(tw0, h0)));
+                    let z = (main.width() * 0.96 / reg.width()).min(main.height() * 0.96 / reg.height()).max(1.0);
+                    let c = reg.center();
+                    (z, Vec2::new(tw0 * z / 2.0 - c.x * z, h0 * z / 2.0 - c.y * z))
+                } else if zoom > 1.01 {
+                    // zoom que sigue al mouse: según dónde está, se ve esa parte de la hoja (sin arrastrar)
+                    let (tw, h) = (tw0 * zoom, h0 * zoom);
+                    let pm = Vec2::new(((tw - main.width()) / 2.0 + 30.0).max(0.0), ((h - main.height()) / 2.0 + 30.0).max(0.0));
+                    let f = mouse.map(|q| {
+                        let inner = main.shrink2(main.size() * 0.12);
+                        Vec2::new(((q.x - inner.center().x) / (inner.width() / 2.0)).clamp(-1.0, 1.0), ((q.y - inner.center().y) / (inner.height() / 2.0)).clamp(-1.0, 1.0))
+                    });
+                    let keep = if rd.pan_max.x > 0.0 || rd.pan_max.y > 0.0 { rd.cam_pan } else { Vec2::ZERO };
+                    (zoom, f.map(|f| Vec2::new(-f.x * pm.x, -f.y * pm.y)).unwrap_or(keep))
+                } else {
+                    // al 100%: entera y centrada (antes quedaba corrida si la habías movido con zoom)
+                    (1.0, Vec2::ZERO)
+                };
+                // suave: la cámara va hacia lo pedido
+                let k = 1.0 - (-dt_cam * 14.0).exp();
+                let (cz, cp) = (rd.cam_z + (want_z - rd.cam_z) * k, rd.cam_pan + (want_pan - rd.cam_pan) * k);
+                let settled = (cz - want_z).abs() < 0.002 && (cp - want_pan).length() < 0.5;
+                let (cz, cp) = if settled { (want_z, want_pan) } else { (cz, cp) };
+                if !settled {
+                    ui.ctx().request_repaint();
+                }
+                let ez = cz;
+                let h = h0 * ez;
                 let widths: Vec<f32> = sizes.iter().map(|s| s.x / s.y * h).collect();
                 let tw: f32 = widths.iter().sum::<f32>() + 4.0 * (widths.len() as f32 - 1.0);
-                // arriba y abajo hay margen de sobra: con zoom se puede llevar el borde de la hoja hasta
-                // cerca del centro y leer cómodo lo de las puntas
-                let margin_y = (main.height() * 0.2).max(80.0);
-                let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 40.0).max(0.0), if h > main.height() * 0.9 { (h - main.height()) / 2.0 + margin_y } else { 0.0 });
-                let pan = Vec2::new(rd.pan.x.clamp(-pan_max.x, pan_max.x), rd.pan.y.clamp(-pan_max.y, pan_max.y));
+                let pan_max = Vec2::new(((tw - main.width()) / 2.0 + 30.0).max(0.0), ((h - main.height()) / 2.0 + 30.0).max(0.0));
+                let pan = cp;
+                cam_now = Some((ez, cp));
                 let anim = self.store.page_anim;
                 let ph1 = if anim == 2 { PEEL_SECS * (1.0 - rd.turn_peel.clamp(0.0, 1.0)) as f64 } else { 0.0 };
                 let a = ((t - rd.turn_time) / if anim == 2 { ph1 + FLIP_SECS } else { 0.45 }) as f32;
@@ -742,6 +898,10 @@ impl App {
                 r.pan_max = pan_max;
             }
         }
+        if let (Some((z, c)), Some(r)) = (cam_now, self.reader.as_mut()) {
+            r.cam_z = z;
+            r.cam_pan = c;
+        }
         if let (Some(c), Some(r)) = (paged_col, self.reader.as_mut()) {
             r.col_x = c;
             let last = *view.last().unwrap_or(&0);
@@ -793,6 +953,22 @@ impl App {
             }
             if let Some(a) = self.p_tabs(ui, main, t, band_over) {
                 v_go = Some(a);
+            }
+        }
+        // por partes: en qué parte estás (las rayitas de la derecha)
+        if self.store.parts && !vertical && zoom <= 1.01 {
+            if let Some(rd) = self.reader.as_ref().filter(|r| r.ended.is_none()) {
+                let view = rd.view(dbl);
+                let total: usize = view.iter().map(|i| rd.splits.get(i).map(|v| v.len()).unwrap_or(1)).sum::<usize>().max(1);
+                if total > 1 {
+                    let k = rd.part.min(total - 1);
+                    let x = main.right() - 18.0;
+                    let y0 = main.center().y - total as f32 * 15.0;
+                    for j in 0..total {
+                        let rr = Rect::from_min_size(Pos2::new(x, y0 + j as f32 * 30.0), Vec2::new(8.0, 24.0));
+                        p.rect(rr, 0.0, if j == k { ORANGE } else { alpha(INK, 0.6) }, Stroke::new(2.0, WHITE), egui::StrokeKind::Middle);
+                    }
+                }
             }
         }
         if zoom != 1.0 {
@@ -851,7 +1027,7 @@ impl App {
         } else if self.store.hide_ui && self.reader.as_ref().is_some_and(|r| t - r.mouse_time < 1.5) {
             // interfaz escondida con H: al mover el mouse aparece cómo volver
             let pr = Rect::from_min_size(Pos2::new(main.right() - 230.0, main.top() + 18.0), Vec2::new(210.0, 34.0));
-            if skew_button(ui, pr, i18n::tr("MOSTRAR INTERFAZ (H)"), INK, WHITE, body(13.0), Id::new("show_ui")).clicked() {
+            if skew_button(ui, pr, i18n::tr("MOSTRAR INTERFAZ (F)"), INK, WHITE, body(13.0), Id::new("show_ui")).clicked() {
                 show_ui = true;
             }
         }
@@ -1499,7 +1675,7 @@ impl App {
         }
         y += 44.0;
         let hb = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 30.0));
-        if skew_button(ui, hb, i18n::tr("◐ OCULTAR INTERFAZ (H)"), MENU2, INK, body(12.0), Id::new("hide_ui")).clicked() {
+        if skew_button(ui, hb, i18n::tr("◐ OCULTAR INTERFAZ (F)"), MENU2, INK, body(12.0), Id::new("hide_ui")).clicked() {
             self.store.hide_ui = true;
             if let Some(rd) = self.reader.as_mut() {
                 rd.mouse_time = t - 10.0;
@@ -1682,7 +1858,7 @@ impl App {
                 self.mark_dirty();
             }
         }
-        if chip(ui, x0 + 164.0, y, 128.0, i18n::tr("◐ OCULTAR (H)"), false, ("p_mode", 9)) {
+        if chip(ui, x0 + 164.0, y, 128.0, i18n::tr("◐ OCULTAR (F)"), false, ("p_mode", 9)) {
             self.store.hide_ui = true;
             self.music_open = false;
             if let Some(rd) = self.reader.as_mut() {
@@ -2331,5 +2507,33 @@ pub(crate) fn draw_icon(p: &egui::Painter, c: Pos2, name: &str) {
             p.circle_filled(c, 2.8, INK);
             p.line_segment([c + Vec2::new(-9.0, 8.0), c + Vec2::new(9.0, -8.0)], Stroke::new(2.4, INK));
         }
+    }
+}
+
+#[cfg(test)]
+mod partes_tests {
+    use super::page_parts;
+    use eframe::egui::{Color32, ColorImage};
+
+    #[test]
+    fn corta_en_el_espacio_entre_vinetas() {
+        // hoja 100x150: viñetas grises con una franja blanca en 0.40
+        let (w, h) = (100usize, 150usize);
+        let mut px = vec![Color32::WHITE; w * h];
+        for y in 0..h {
+            let blank = (57..63).contains(&y) || y < 3 || y > 146;
+            for x in 0..w {
+                if !blank && x > 4 && x < 95 {
+                    px[y * w + x] = if (x + y) % 7 == 0 { Color32::BLACK } else { Color32::from_gray(140) };
+                }
+            }
+        }
+        let img = ColorImage::new([w, h], px);
+        let p = page_parts(&img);
+        assert_eq!(p.len(), 2);
+        assert!((p[0].1 - 0.4).abs() < 0.03, "{p:?}");
+        // apaisada: entera
+        let img = ColorImage::new([200, 100], vec![Color32::WHITE; 20000]);
+        assert_eq!(page_parts(&img), vec![(0.0, 1.0)]);
     }
 }

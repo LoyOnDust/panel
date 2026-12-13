@@ -319,7 +319,7 @@ impl App {
                 y += 52.0;
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Sentido: derecha → izquierda (manga)"), body(16.0), INK);
                 y += 40.0;
-                let g = p.layout(i18n::tr("H: esconder/mostrar toda la interfaz · A: lectura automática · Ctrl + rueda: zoom (Ctrl+0 vuelve) · arrastrá la barrita de la izquierda para saltar").to_string(), body(13.0), INK, inner.width());
+                let g = p.layout(i18n::tr("F: esconder/mostrar toda la interfaz · A: lectura automática · Ctrl + rueda: zoom que sigue al mouse (doble clic vuelve) · Z: por partes · arrastrá la barrita de la izquierda para saltar").to_string(), body(13.0), INK, inner.width());
                 p.galley(Pos2::new(inner.left(), y), g, INK);
             }
             2 => {
@@ -421,11 +421,12 @@ impl App {
                     (i18n::tr("← / espacio"), i18n::tr("página siguiente")),
                     ("→", i18n::tr("página anterior")),
                     (i18n::tr("A · espacio"), i18n::tr("lectura automática")),
-                    ("H", i18n::tr("esconder / mostrar todo")),
-                    (i18n::tr("Ctrl + rueda"), i18n::tr("zoom de a 10%")),
+                    ("F", i18n::tr("esconder / mostrar todo")),
+                    (i18n::tr("Ctrl + rueda"), i18n::tr("zoom: la hoja sigue al mouse · doble clic vuelve")),
+                    ("Z", i18n::tr("leer la hoja por partes")),
                     ("F1", i18n::tr("música (en el lector)")),
                     ("M · N", i18n::tr("pausa · siguiente tema")),
-                    ("V · F", i18n::tr("simple / doble · favorito")),
+                    ("V · H", i18n::tr("simple / doble · favorito")),
                     ("Ctrl+F", "buscar"),
                     ("Ctrl+R", i18n::tr("estirar los señaladores")),
                     ("F3", "ajustes"),

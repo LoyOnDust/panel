@@ -1009,6 +1009,7 @@ impl App {
                         if r.token == token {
                             match image {
                                 Ok(img) => {
+                                    r.splits.insert(index, ui_reader::page_parts(&img));
                                     let tex = ctx.load_texture(format!("p{token}-{index}"), img, theme::SMOOTH);
                                     let sz = tex.size_vec2();
                                     r.aspects.insert(index, sz.y / sz.x.max(1.0));
