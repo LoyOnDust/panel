@@ -465,6 +465,8 @@ fn remote_row(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[crate::sync::S
             app.go_tab(Screen::Settings);
             app.cfg_sec = super::settings::SEC_DISPOSITIVO;
             if app.store.sync.peer.is_some() {
+                // se baja sola apenas llega la lista de la PC
+                app.sync.want_series = Some(s.title.clone());
                 app.lan_fetch_files();
             }
         }

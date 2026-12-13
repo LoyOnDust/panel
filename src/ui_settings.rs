@@ -184,6 +184,10 @@ impl App {
             skew_box(&p, r.translate(Vec2::splat(3.0)), 8.0, INK, Stroke::NONE);
             skew_box(&p, r, 8.0, if on { ORANGE } else if resp.hovered() { BG } else { WHITE }, Stroke::new(3.0, INK));
             crate::ui_reader::draw_icon(&p, r.center(), icons[k]);
+            // DISPOSITIVOS: puntito verde si ya está conectado (GitHub o el celu por wifi)
+            if k == 7 && (self.store.sync.connected() || self.store.sync.peer.is_some()) {
+                online_dot(&p, r.right_top() + Vec2::new(-6.0, 6.0), 5.5);
+            }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 let tip = Rect::from_min_size(Pos2::new(r.left(), r.bottom() + 8.0), Vec2::new(name.chars().count() as f32 * 9.0 + 16.0, 20.0));

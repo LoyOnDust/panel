@@ -43,6 +43,8 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("Sueltos", "Loose files"),
+    ("Código copiado", "Code copied"),
     ("La descarga se cortó, probá de nuevo", "The download got cut off, try again"),
     ("Un toque: Panel la baja y abre el instalador. Se instala encima y no perdés nada.", "One tap: Panel downloads it and opens the installer. It installs on top and you lose nothing."),
     ("ABRIR GITHUB", "OPEN GITHUB"),

@@ -109,6 +109,19 @@ pub fn clean_update() {
     android::clean_update();
 }
 
+/// Copia texto al portapapeles del teléfono (en la compu: nada, ahí copia egui).
+pub fn set_clipboard(text: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::set_clipboard(text).map_err(|e| log::warn!("copiar: {e}")).is_ok()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = text;
+        false
+    }
+}
+
 /// Muestra o esconde el teclado en pantalla (en la compu no hace nada).
 pub fn keyboard(show: bool) {
     #[cfg(target_os = "android")]
@@ -166,6 +179,18 @@ mod android {
                 let token = env.call_method(&view, "getWindowToken", "()Landroid/os/IBinder;", &[])?.l()?;
                 env.call_method(&imm, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", &[JValue::Object(&token), JValue::Int(0)])?;
             }
+            Ok(())
+        })
+    }
+
+    pub fn set_clipboard(text: &str) -> Result<(), String> {
+        with_env(|env, activity| {
+            let name = env.new_string("clipboard")?;
+            let cm = env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+            let label = env.new_string("Panel")?;
+            let txt = env.new_string(text)?;
+            let clip = env.call_static_method("android/content/ClipData", "newPlainText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;", &[JValue::Object(&label), JValue::Object(&txt)])?.l()?;
+            env.call_method(&cm, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
             Ok(())
         })
     }

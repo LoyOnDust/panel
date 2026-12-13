@@ -311,14 +311,26 @@ pub fn gh_wait(dc: &DeviceCode, cancel: &std::sync::atomic::AtomicBool) -> Resul
         if cancel.load(Ordering::Relaxed) {
             return Err(String::new());
         }
-        let mut r = agent()
+        // mientras estás en el navegador, Android puede dejar a Panel sin red un rato ("failed to
+        // lookup address"): no es un error, se vuelve a preguntar hasta que venza el código
+        let asked = agent()
             .post("https://github.com/login/oauth/access_token")
             .header("Accept", "application/json")
-            .send_form([("client_id", GH_CLIENT_ID), ("device_code", dc.device_code.as_str()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")])
-            .map_err(|e| e.to_string())?;
-        let v: serde_json::Value = r.body_mut().read_json().map_err(|e| e.to_string())?;
+            .send_form([("client_id", GH_CLIENT_ID), ("device_code", dc.device_code.as_str()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")]);
+        let v: serde_json::Value = match asked.map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().read_json().map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
         if let Some(t) = v.get("access_token").and_then(|x| x.as_str()) {
-            let user = gh_user(t).unwrap_or_default();
+            // el usuario también puede tardar en salir si la red recién vuelve
+            let mut user = String::new();
+            for _ in 0..10 {
+                if let Ok(u) = gh_user(t) {
+                    user = u;
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
             return Ok((t.to_string(), user));
         }
         match v.get("error").and_then(|x| x.as_str()).unwrap_or("") {
@@ -411,6 +423,10 @@ pub fn list_files(roots: &[PathBuf]) -> Vec<(FileEntry, PathBuf)> {
         items.sort_by_key(|e| e.file_name());
         for e in items {
             let p = e.path();
+            // ocultos afuera: ahí está lo que Panel baja solo para leer sin internet (.panel-offline)
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             if p.is_dir() {
                 if depth < 4 {
                     walk(root, &p, depth + 1, ri, out);
@@ -435,6 +451,35 @@ pub fn list_files(roots: &[PathBuf]) -> Vec<(FileEntry, PathBuf)> {
         walk(r, r, 0, i, &mut out);
     }
     out
+}
+
+/// La lista agrupada por serie (los sueltos al final), para mostrarla ordenada.
+pub fn by_series(list: &[FileEntry]) -> Vec<(String, Vec<FileEntry>)> {
+    let mut m: BTreeMap<String, Vec<FileEntry>> = BTreeMap::new();
+    for e in list {
+        m.entry(e.series.clone()).or_default().push(e.clone());
+    }
+    let loose = m.remove("");
+    let mut v: Vec<(String, Vec<FileEntry>)> = m.into_iter().collect();
+    if let Some(l) = loose {
+        v.push((String::new(), l));
+    }
+    v
+}
+
+/// ¿Ya está acá? (mismo nombre y tamaño en alguna de estas carpetas, en la carpeta de la serie o suelto)
+pub fn have_file(roots: &[PathBuf], e: &FileEntry) -> bool {
+    roots.iter().any(|r| [r.join(&e.series).join(&e.name), r.join(&e.name)].iter().any(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == e.size)))
+}
+
+pub fn size_txt(b: u64) -> String {
+    if b >= 1 << 30 {
+        format!("{:.1} GB", b as f64 / (1u64 << 30) as f64)
+    } else if b >= 1 << 20 {
+        format!("{:.0} MB", b as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{} KB", (b >> 10).max(1))
+    }
 }
 
 /// Lo que el servidor necesita de la app.

@@ -438,6 +438,15 @@ pub fn tome_flip(p: &Painter, front_r: Rect, back_r: Rect, front: &[(Option<Text
     }
 }
 
+/// Verde de "conectado".
+pub const ONLINE: Color32 = Color32::from_rgb(0x1d, 0xb9, 0x54);
+
+/// Puntito verde de "conectado" (con borde negro, se ve sobre cualquier fondo).
+pub fn online_dot(p: &Painter, c: Pos2, r: f32) {
+    p.circle_filled(c, r + 2.0, INK);
+    p.circle_filled(c, r, ONLINE);
+}
+
 pub fn single_flip(a: f32) -> (bool, f32, f32) {
     const TURN: f32 = 0.62;
     let l = if a < TURN { a / TURN } else { 1.0 + (a - TURN) / (1.0 - TURN) };

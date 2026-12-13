@@ -39,6 +39,8 @@ pub struct SyncUi {
     files_slot: Slot<Result<Vec<FileEntry>, String>>,
     pub files_busy: bool,
     pub downloads: Vec<Dl>,
+    pub queue: std::collections::VecDeque<FileEntry>,
+    pub have: std::collections::HashSet<String>,
     qr: Option<(String, usize, Vec<bool>)>,
 }
 
@@ -294,10 +296,24 @@ impl App {
     }
 
     pub fn lan_download(&mut self, e: FileEntry) {
-        let Some(peer) = self.store.sync.peer.clone() else { return };
-        if self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && !d.finished) {
+        if self.sync.have.contains(&e.rel) || self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && !d.finished) {
             return;
         }
+        self.sync.queue.push_back(e);
+    }
+
+    pub fn lan_download_all(&mut self, series: Option<&str>) {
+        let list = match &self.sync.files {
+            Some(Ok(v)) => v.clone(),
+            _ => return,
+        };
+        for e in list.into_iter().filter(|e| series.is_none_or(|s| e.series == s)) {
+            self.lan_download(e);
+        }
+    }
+
+    fn lan_start_dl(&mut self, e: FileEntry) {
+        let Some(peer) = self.store.sync.peer.clone() else { return };
         let Some(root) = self.store.library_dirs.first().cloned() else {
             self.toast(i18n::tr("Elegí primero una carpeta de biblioteca"));
             return;
@@ -384,6 +400,10 @@ impl App {
         }
         if let Some(r) = take(&self.sync.files_slot) {
             self.sync.files_busy = false;
+            if let Ok(list) = &r {
+                let roots = self.store.library_dirs.clone();
+                self.sync.have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+            }
             self.sync.files = Some(r);
         }
         let mut got = false;
@@ -391,16 +411,24 @@ impl App {
             if let Some(r) = take(&d.state) {
                 d.finished = true;
                 match r {
-                    Ok(_) => got = true,
+                    Ok(_) => {
+                        got = true;
+                        self.sync.have.insert(d.entry.rel.clone());
+                    }
                     Err(e) => *d.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
                 }
             }
         }
-        if got {
-            self.toast(i18n::tr("Listo: ya está en tu biblioteca"));
-            self.rescan();
+        // de a uno: cuando termina uno arranca el siguiente
+        if !self.sync.downloads.iter().any(|d| !d.finished) {
+            if let Some(e) = self.sync.queue.pop_front() {
+                self.lan_start_dl(e);
+            } else if got {
+                self.toast(i18n::tr("Listo: ya está en tu biblioteca"));
+                self.rescan();
+            }
         }
-        if self.sync.downloads.iter().any(|d| !d.finished) {
+        if self.sync.downloads.iter().any(|d| !d.finished) || !self.sync.queue.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
@@ -421,7 +449,12 @@ impl App {
         let st = &self.store.sync;
         if let Some(dc) = self.sync.login.clone() {
             p.text(Pos2::new(x0, c1.top() + 50.0), Align2::LEFT_TOP, i18n::tr("En GitHub (se abrió en el navegador) escribí este código:"), body(13.0), INK);
-            p.text(Pos2::new(x0, c1.top() + 72.0), Align2::LEFT_TOP, &dc.user_code, dela(30.0), ORANGE);
+            let code_r = p.text(Pos2::new(x0, c1.top() + 72.0), Align2::LEFT_TOP, &dc.user_code, dela(30.0), ORANGE);
+            let cb = Rect::from_min_size(Pos2::new(code_r.right() + 16.0, c1.top() + 76.0), Vec2::new(110.0, 32.0));
+            if skew_button(ui, cb, i18n::tr("COPIAR"), WHITE, INK, body(13.0), Id::new("gh_copy")).clicked() {
+                ui.ctx().copy_text(dc.user_code.clone());
+                self.toast(i18n::tr("Código copiado"));
+            }
             let b = Rect::from_min_size(Pos2::new(x0, c1.top() + 124.0), Vec2::new(170.0, 34.0));
             if skew_button(ui, b, i18n::tr("ABRIR GITHUB"), WHITE, INK, body(13.0), Id::new("gh_open")).clicked() {
                 net_open(&dc.uri);
@@ -433,8 +466,9 @@ impl App {
             }
         } else if st.connected() {
             let ago = if st.last == 0 { i18n::tr("todavía no").to_string() } else { ago(sync::now().saturating_sub(st.last)) };
-            let line = if self.sync.busy { i18n::tr("sincronizando…").to_string() } else { tf!("● conectado como {} · última vez {}", "● connected as {} · last time {}", st.user, ago) };
-            p.text(Pos2::new(x0, c1.top() + 50.0), Align2::LEFT_TOP, line, body(14.0), INK);
+            let line = if self.sync.busy { i18n::tr("sincronizando…").to_string() } else { tf!("conectado como {} · última vez {}", "connected as {} · last time {}", st.user, ago) };
+            online_dot(p, Pos2::new(x0 + 6.0, c1.top() + 59.0), 5.0);
+            p.text(Pos2::new(x0 + 18.0, c1.top() + 50.0), Align2::LEFT_TOP, line, body(14.0), INK);
             let g = p.layout(i18n::tr("Seguí leyendo, biblioteca y fuentes quedan iguales en tus aparatos. Se guarda en un gist privado de tu cuenta.").to_string(), body(12.0), INK, w - 32.0);
             p.galley(Pos2::new(x0, c1.top() + 74.0), g, INK);
             let b = Rect::from_min_size(Pos2::new(x0, c1.top() + 124.0), Vec2::new(210.0, 34.0));
@@ -502,7 +536,8 @@ impl App {
             yy += h + 8.0;
         }
         if let Some(peer) = self.store.sync.peer.clone() {
-            p.text(Pos2::new(inner.left() + 16.0, yy), Align2::LEFT_TOP, format!("● {}", peer.name), dela(14.0), INK);
+            online_dot(p, Pos2::new(inner.left() + 22.0, yy + 9.0), 5.0);
+            p.text(Pos2::new(inner.left() + 34.0, yy), Align2::LEFT_TOP, tf!("{} · vinculado", "{} · linked", peer.name), dela(14.0), INK);
             yy += 28.0;
             let b = Rect::from_min_size(Pos2::new(inner.left() + 16.0, yy), Vec2::new(250.0, 34.0));
             let lab = if self.sync.files_busy { i18n::tr("BUSCANDO…") } else { i18n::tr("VER ARCHIVOS DEL CELU") };
@@ -516,7 +551,7 @@ impl App {
         y = c2.bottom() + 16.0;
 
         // ---- lista de archivos del celu
-        let area = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom()));
+        let area = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - 34.0));
         if area.height() < 40.0 {
             return;
         }
@@ -527,49 +562,57 @@ impl App {
             }
             Some(Ok(list)) => {
                 let list = list.clone();
-                let mut want: Option<FileEntry> = None;
+                let groups = sync::by_series(&list);
+                let missing: u64 = list.iter().filter(|e| !self.sync.have.contains(&e.rel)).map(|e| e.size).sum();
+                let busy = self.sync.downloads.iter().any(|d| !d.finished) || !self.sync.queue.is_empty();
+                let mut want: Option<Option<String>> = None;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                     egui::ScrollArea::vertical().id_salt("lan_files").auto_shrink([false, false]).show(ui, |ui| {
                         if list.is_empty() {
                             ui.label(i18n::tr("El celu no tiene archivos CBZ/CBR/PDF en sus carpetas de Panel."));
                         }
-                        for e in &list {
+                        if missing > 0 {
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(area.width() - 12.0, 46.0), egui::Sense::hover());
+                            let b = Rect::from_min_size(r.min, Vec2::new(r.width(), 36.0));
+                            if busy {
+                                let left = self.sync.queue.len() + self.sync.downloads.iter().filter(|d| !d.finished).count();
+                                ui.painter().text(b.left_center(), Align2::LEFT_CENTER, tf!("TRAYENDO… FALTAN {}", "GETTING… {} LEFT", left), dela(14.0), INK);
+                            } else if skew_button(ui, b, &tf!("⤓ DESCARGAR TODO · {}", "⤓ DOWNLOAD EVERYTHING · {}", sync::size_txt(missing)), ORANGE, INK, body(13.0), Id::new("lan_all")).clicked() {
+                                want = Some(None);
+                            }
+                        }
+                        for (k, (series, files)) in groups.iter().enumerate() {
                             let (r, _) = ui.allocate_exact_size(Vec2::new(area.width() - 12.0, 48.0), egui::Sense::hover());
                             let pp = ui.painter();
                             pp.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, egui::Color32::from_gray(210)));
-                            let room = ((r.width() - 150.0) / 7.0) as usize;
-                            let name = if e.series.is_empty() { e.name.clone() } else { format!("{} › {}", e.series, e.name) };
-                            pp.text(r.left_top() + Vec2::new(0.0, 7.0), Align2::LEFT_TOP, short(&name, room), body(13.0), INK);
-                            pp.text(r.left_top() + Vec2::new(0.0, 26.0), Align2::LEFT_TOP, mb(e.size), body(11.0), egui::Color32::from_gray(90));
-                            let dl = self.sync.downloads.iter().rev().find(|d| d.entry.rel == e.rel);
+                            let room = ((r.width() - 150.0) / 9.0) as usize;
+                            let name = if series.is_empty() { i18n::tr("Sueltos").to_string() } else { series.clone() };
+                            let size: u64 = files.iter().map(|e| e.size).sum();
+                            let have = files.iter().filter(|e| self.sync.have.contains(&e.rel)).count();
+                            pp.text(r.left_top() + Vec2::new(0.0, 6.0), Align2::LEFT_TOP, short(&name, room), dela(14.0), INK);
+                            let sub = if have > 0 && have < files.len() { tf!("{} de {} archivos acá · {}", "{} of {} files here · {}", have, files.len(), sync::size_txt(size)) } else { tf!("{} archivos · {}", "{} files · {}", files.len(), sync::size_txt(size)) };
+                            pp.text(r.left_top() + Vec2::new(0.0, 28.0), Align2::LEFT_TOP, sub, body(11.0), egui::Color32::from_gray(90));
                             let b = Rect::from_min_size(Pos2::new(r.right() - 136.0, r.top() + 9.0), Vec2::new(130.0, 30.0));
-                            match dl {
-                                Some(d) if !d.finished => {
-                                    let f = if e.size > 0 { d.done.load(Ordering::Relaxed) as f32 / e.size as f32 } else { 0.0 };
-                                    let bar = b.shrink2(Vec2::new(0.0, 9.0));
-                                    pp.rect_filled(bar, 0.0, WHITE);
-                                    pp.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * f.clamp(0.0, 1.0), bar.height())), 0.0, ORANGE);
-                                    pp.rect_stroke(bar, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
-                                }
-                                Some(d) if d.state.lock().map(|s| matches!(*s, Some(Err(_)))).unwrap_or(false) => {
-                                    if skew_button(ui, b, i18n::tr("REINTENTAR"), WHITE, INK, body(12.0), Id::new(("lan_dl", &e.rel))).clicked() {
-                                        want = Some(e.clone());
-                                    }
-                                }
-                                Some(_) => {
-                                    pp.text(b.center(), Align2::CENTER_CENTER, i18n::tr("EN TU BIBLIOTECA"), body(11.0), INK);
-                                }
-                                None => {
-                                    if skew_button(ui, b, i18n::tr("DESCARGAR"), ORANGE, INK, body(12.0), Id::new(("lan_dl", &e.rel))).clicked() {
-                                        want = Some(e.clone());
-                                    }
-                                }
+                            let pending: Vec<&FileEntry> = files.iter().filter(|e| self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && !d.finished)).collect();
+                            if have == files.len() {
+                                pp.text(b.center(), Align2::CENTER_CENTER, i18n::tr("EN TU BIBLIOTECA"), body(11.0), INK);
+                            } else if !pending.is_empty() {
+                                let tot: u64 = files.iter().filter(|e| !self.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>().max(1);
+                                let got: u64 = self.sync.downloads.iter().filter(|d| !d.finished && files.iter().any(|e| e.rel == d.entry.rel)).map(|d| d.done.load(Ordering::Relaxed)).sum::<u64>()
+                                    + files.iter().filter(|e| !pending.iter().any(|q| q.rel == e.rel) && !self.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>();
+                                let f = (got as f32 / tot as f32).clamp(0.0, 1.0);
+                                let bar = b.shrink2(Vec2::new(0.0, 9.0));
+                                pp.rect_filled(bar, 0.0, WHITE);
+                                pp.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height())), 0.0, ORANGE);
+                                pp.rect_stroke(bar, 0.0, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
+                            } else if skew_button(ui, b, i18n::tr("DESCARGAR"), ORANGE, INK, body(12.0), Id::new(("lan_dl", k))).clicked() {
+                                want = Some(Some(series.clone()));
                             }
                         }
                     });
                 });
-                if let Some(e) = want {
-                    self.lan_download(e);
+                if let Some(w) = want {
+                    self.lan_download_all(w.as_deref());
                 }
             }
             None => {}
@@ -621,15 +664,6 @@ fn net_open(url: &str) {
     crate::net::open_browser(url);
 }
 
-fn mb(b: u64) -> String {
-    if b >= 1 << 30 {
-        format!("{:.1} GB", b as f64 / (1u64 << 30) as f64)
-    } else if b >= 1 << 20 {
-        format!("{:.0} MB", b as f64 / (1u64 << 20) as f64)
-    } else {
-        format!("{} KB", (b >> 10).max(1))
-    }
-}
 
 fn ago(s: u64) -> String {
     if s < 60 {

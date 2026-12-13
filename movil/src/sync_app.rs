@@ -48,6 +48,12 @@ pub struct SyncUi {
     files_slot: Slot<Result<Vec<FileEntry>, String>>,
     pub files_busy: bool,
     pub downloads: Vec<Dl>,
+    /// Lo que falta bajar (de a uno, así no se traba el wifi).
+    pub queue: std::collections::VecDeque<FileEntry>,
+    /// Archivos de la lista que ya están en el teléfono.
+    pub have: std::collections::HashSet<String>,
+    /// "TRAER" desde la fila EN LA PC: esa serie se baja apenas llega la lista.
+    pub want_series: Option<String>,
     /// Link del QR con el que se abrió Panel (se procesa una vez).
     pub link_done: bool,
 }
@@ -337,11 +343,27 @@ impl App {
         d
     }
 
+    /// A la cola (si no está ya acá, en la cola o bajando).
     pub fn lan_download(&mut self, e: FileEntry) {
-        let Some(peer) = self.store.sync.peer.clone() else { return };
-        if self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && d.result.is_none()) {
+        if self.sync.have.contains(&e.rel) || self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && d.result.is_none()) {
             return;
         }
+        self.sync.queue.push_back(e);
+    }
+
+    /// Todo lo que falta (o lo de una serie).
+    pub fn lan_download_all(&mut self, series: Option<&str>) {
+        let list = match &self.sync.files {
+            Some(Ok(v)) => v.clone(),
+            _ => return,
+        };
+        for e in list.into_iter().filter(|e| series.is_none_or(|s| e.series == s)) {
+            self.lan_download(e);
+        }
+    }
+
+    fn lan_start_dl(&mut self, e: FileEntry) {
+        let Some(peer) = self.store.sync.peer.clone() else { return };
         let root = self.download_root();
         let dest = if e.series.is_empty() { root.join(&e.name) } else { root.join(&e.series).join(&e.name) };
         let d = Dl { entry: e.clone(), done: Arc::new(AtomicU64::new(0)), state: Arc::new(Mutex::new(None)), result: None };
@@ -463,20 +485,42 @@ impl App {
         }
         if let Some(r) = take(&self.sync.files_slot) {
             self.sync.files_busy = false;
+            if let Ok(list) = &r {
+                let roots = self.file_roots();
+                self.sync.have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+            }
             self.sync.files = Some(r);
+            if let Some(title) = self.sync.want_series.take() {
+                let n = sync::norm(&title);
+                let list = match &self.sync.files {
+                    Some(Ok(v)) => v.clone(),
+                    _ => vec![],
+                };
+                for e in list.into_iter().filter(|e| sync::norm(&e.series) == n) {
+                    self.lan_download(e);
+                }
+            }
         }
         let mut got = false;
         for d in self.sync.downloads.iter_mut().filter(|d| d.result.is_none()) {
             if let Some(r) = take(&d.state) {
-                got |= r.is_ok();
+                if r.is_ok() {
+                    got = true;
+                    self.sync.have.insert(d.entry.rel.clone());
+                }
                 d.result = Some(r.map(|_| ()));
             }
         }
-        if got {
-            self.toast(i18n::tr("Listo: ya está en tu biblioteca"), t);
-            self.scan_local();
+        // de a uno: cuando termina uno arranca el siguiente
+        if !self.sync.downloads.iter().any(|d| d.result.is_none()) {
+            if let Some(e) = self.sync.queue.pop_front() {
+                self.lan_start_dl(e);
+            } else if got {
+                self.toast(i18n::tr("Listo: ya está en tu biblioteca"), t);
+                self.scan_local();
+            }
         }
-        if self.sync.downloads.iter().any(|d| d.result.is_none()) || self.sync.searching || self.sync.pairing {
+        if self.sync.downloads.iter().any(|d| d.result.is_none()) || !self.sync.queue.is_empty() || self.sync.searching || self.sync.pairing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
