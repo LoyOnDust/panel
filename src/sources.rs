@@ -83,6 +83,10 @@ pub struct Choice {
     pub name: String,
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
+    /// Varias a la vez (por ejemplo "Ambos" idiomas): el catálogo y la búsqueda se piden una vez con
+    /// cada juego de variables y se mezclan. `vars` queda para lo demás (y para versiones viejas de Panel).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub each: Vec<BTreeMap<String, String>>,
 }
 
 impl Spec {
@@ -891,11 +895,46 @@ pub fn browse(q: &Query, offset: usize) -> Result<Vec<Item>, String> {
 }
 
 pub fn browse_with(spec: &Spec, q: &Query, offset: usize) -> Result<Vec<Item>, String> {
+    // una opción con varias elecciones a la vez ("Ambos"): una tanda por cada una, intercaladas
+    let multi = spec.options.iter().enumerate().find_map(|(oi, o)| o.choices.get(choice_of(spec, o)).filter(|c| !c.each.is_empty()).map(|c| (oi, choice_of(spec, o), c.each.clone())));
+    if let Some((oi, ci, each)) = multi {
+        let mut lists = vec![];
+        let mut err = None;
+        for vars in each {
+            let mut one = spec.clone();
+            one.options[oi].choices[ci].vars = vars;
+            one.options[oi].choices[ci].each.clear();
+            match browse_with(&one, q, offset) {
+                Ok(v) => lists.push(v),
+                Err(e) => err = Some(e),
+            }
+        }
+        if lists.is_empty() {
+            return Err(err.unwrap_or_default());
+        }
+        return Ok(interleave(&lists));
+    }
     load_group_options(spec);
     let html = get(spec, &browse_url(spec, q, offset), &BTreeMap::new())?;
     let out = if spec.json() { parse_browse_json(spec, &html)? } else { parse_browse(spec, &html) };
     remember_hosts(spec, out.iter().map(|i| &i.cover));
     Ok(out)
+}
+
+/// Uno de cada lista por turno (así "Ambos" muestra los dos idiomas mezclados), sin repetidos.
+fn interleave(lists: &[Vec<Item>]) -> Vec<Item> {
+    let mut out: Vec<Item> = vec![];
+    let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+    for i in 0..longest {
+        for l in lists {
+            if let Some(it) = l.get(i) {
+                if !out.iter().any(|o| o.url == it.url) {
+                    out.push(it.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn parse_browse(spec: &Spec, html: &str) -> Vec<Item> {
@@ -2285,6 +2324,24 @@ mod creators_tests {
         assert_eq!(v[0].title, "ANTAGONISTA");
         assert!(browse_url(&s, &Query::default(), 0).ends_with("/titles/popular/?p=m"));
         assert!(browse_url(&s, &Query { text: "amor".into(), ..Default::default() }, 0).contains("/keywords?q=amor"));
+    }
+
+    #[test]
+    fn idioma_en_la_busqueda_y_ambos() {
+        let s: Spec = serde_json::from_str(
+            r#"{"id":"t","name":"T","base":"https://mangaplus-creators.jp",
+            "options":[{"id":"lang","name":"Idioma","default":0,"choices":[
+                {"name":"Español","vars":{"lang":"es"}},{"name":"English","vars":{"lang":"en"}},
+                {"name":"Ambos","vars":{"lang":"es"},"each":[{"lang":"es"},{"lang":"en"}]}]}],
+            "browse":{"url":"{base}/titles/{sort_raw}&l={lang}","search_url":"{base}/keywords?q={query}&s=date&l={lang}","item":"x","title":"x","link":"x"},
+            "filters":{"sorts":[["P","popular/?p=m"]]},"chapters":{"url":"{base}","item":"x","name":"x"},"pages":{"url":"{chapter}","item":"x"}}"#,
+        )
+        .unwrap();
+        assert!(browse_url(&s, &Query { text: "amor".into(), ..Default::default() }, 0).ends_with("/keywords?q=amor&s=date&l=es"));
+        assert_eq!(s.options[0].choices[2].each.len(), 2);
+        let it = |u: &str| Item { title: u.into(), url: u.into(), cover: String::new() };
+        let m = interleave(&[vec![it("es1"), it("es2"), it("x")], vec![it("en1"), it("x")]]);
+        assert_eq!(m.iter().map(|i| i.url.as_str()).collect::<Vec<_>>(), vec!["es1", "en1", "es2", "x"]);
     }
 
     #[test]
