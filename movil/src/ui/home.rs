@@ -128,7 +128,7 @@ fn source_row(app: &mut App, ui: &mut egui::Ui, r: Rect, k: usize) {
 }
 
 fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
-    let reading = app.store.reading();
+    let reading = app.store.recent();
     let p = ui.painter_at(r.expand2(Vec2::new(0.0, 20.0)));
     let top = r.top() - 20.0;
     let w = r.width();
@@ -193,7 +193,12 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     // franja con el título
     let band_top = r.top() + 232.0;
     let g = p.layout(s.title.clone(), dela(22.0), WHITE, w * 0.56);
-    let sub = if s.chapters.is_empty() { i18n::tr("trayendo capítulos…").to_string() } else { if s.pages > 0 { tf!("CAP {num} · PÁG {} DE {} · quedan {}", "CH {num} · PG {} OF {} · {} left", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { tf!("CAP {num} · {} caps", "CH {num} · {} chs", s.chapters.len()) } };
+    let caught_up = !s.chapters.is_empty() && s.done >= s.chapters.len();
+    let sub = if s.chapters.is_empty() {
+        i18n::tr("trayendo capítulos…").to_string()
+    } else if caught_up {
+        tf!("LEÍDO · {} de {} caps", "READ · {} of {} chs", s.chapters.len(), s.chapters.len())
+    } else { if s.pages > 0 { tf!("CAP {num} · PÁG {} DE {} · quedan {}", "CH {num} · PG {} OF {} · {} left", s.page + 1, s.pages, s.pages.saturating_sub(s.page + 1)) } else { tf!("CAP {num} · {} caps", "CH {num} · {} chs", s.chapters.len()) } };
     // el renglón de abajo también entra en la franja (antes se salía y quedaba sobre la imagen)
     let sg = p.layout(sub, body(11.0), ORANGE, w * 0.62);
     let bw = g.size().x.max(sg.size().x).max(150.0) + 36.0;

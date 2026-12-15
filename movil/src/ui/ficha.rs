@@ -24,7 +24,8 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
         egui::ScrollArea::vertical().id_salt(("ficha", url)).auto_shrink([false, false]).show(ui, |ui| {
             let n_ch = chapters.as_ref().and_then(|c| c.as_ref().ok()).map(|v| v.len()).unwrap_or(0);
             // alto estimado: se ajusta abajo con lo que realmente ocupó
-            let est = 820.0 + if more { 600.0 } else { 120.0 } + n_ch as f32 * 58.0 + 60.0;
+            let hid = Id::new(("ficha_h", url, more, n_ch));
+            let est = ui.data(|d| d.get_temp::<f32>(hid)).unwrap_or(820.0 + if more { 600.0 } else { 120.0 } + n_ch as f32 * 58.0 + 60.0);
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, est), egui::Sense::hover());
             let p = ui.painter().clone();
             // portada de fondo (rebanada) y la portada al frente
@@ -96,6 +97,31 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     y += 38.0;
                 }
             }
+            // sinopsis: arriba, debajo de la portada y el título
+            let p = ui.painter().clone();
+            match &det {
+                Some(Ok(d)) if !d.synopsis.trim().is_empty() => {
+                    section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("SINOPSIS"), true);
+                    y += 40.0;
+                    let (h, cut) = paragraph(&p, Pos2::new(area.left() + 22.0, y), d.synopsis.trim(), 14.0, w - 44.0, if more { 4000.0 } else { 110.0 });
+                    y += h + 6.0;
+                    if cut || more {
+                        let mr = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(110.0, 30.0));
+                        if ui.interact(mr, Id::new("f_more"), egui::Sense::click()).clicked() {
+                            more = !more;
+                        }
+                        p.text(mr.left_center(), Align2::LEFT_CENTER, if more { i18n::tr("▴ menos") } else { i18n::tr("▾ leer todo") }, dela(12.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
+                        y += 36.0;
+                    }
+                }
+                None => {
+                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, i18n::tr("trayendo la ficha…"), body(13.0), INK);
+                    y += 30.0;
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                }
+                _ => {}
+            }
+            y += 6.0;
             // botones
             let bw = (w - 44.0 - 12.0) / 2.0;
             let b1 = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(bw, 50.0));
@@ -172,34 +198,12 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     }
                 }
             }
-            // sinopsis
-            let p = ui.painter().clone();
-            match &det {
-                Some(Ok(d)) if !d.synopsis.trim().is_empty() => {
-                    section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("SINOPSIS"), true);
-                    y += 40.0;
-                    let (h, cut) = paragraph(&p, Pos2::new(area.left() + 22.0, y), d.synopsis.trim(), 14.0, w - 44.0, if more { 4000.0 } else { 110.0 });
-                    y += h + 6.0;
-                    if cut || more {
-                        let mr = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(110.0, 30.0));
-                        if ui.interact(mr, Id::new("f_more"), egui::Sense::click()).clicked() {
-                            more = !more;
-                        }
-                        p.text(mr.left_center(), Align2::LEFT_CENTER, if more { i18n::tr("▴ menos") } else { i18n::tr("▾ leer todo") }, dela(12.0), Color32::from_rgb(0xb3, 0x3a, 0x0a));
-                        y += 36.0;
-                    }
-                }
-                None => {
-                    p.text(Pos2::new(area.left() + 22.0, y), Align2::LEFT_TOP, i18n::tr("trayendo la ficha…"), body(13.0), INK);
-                    y += 30.0;
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
-                }
-                _ => {}
-            }
             // capítulos
+            let p = ui.painter().clone();
             y += 10.0;
             section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("CAPÍTULOS"), false);
             y += 42.0;
+            let mut y_end = y + 60.0;
             match &chapters {
                 None => {
                     let dots = ".".repeat(((t * 3.0) as usize % 3) + 1);
@@ -210,6 +214,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     paragraph(&p, Pos2::new(area.left() + 22.0, y), &tf!("No se pudieron traer: {e}", "Couldn't get them: {e}"), 13.0, w - 44.0, 80.0);
                 }
                 Some(Ok(v)) => {
+                    y_end = y + v.len() as f32 * 58.0;
                     let (done, cur) = si.map(|i| (app.store.series[i].done, app.store.series[i].chapter)).unwrap_or((0, usize::MAX));
                     let clip = ui.clip_rect();
                     // del más nuevo al más viejo
@@ -246,6 +251,13 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     }
                 }
             }
+            // lo que de verdad ocupó (con margen abajo para la barra del sistema): si el estimado quedó
+            // corto no se podía bajar hasta el último capítulo
+            let real = y_end + 80.0 - area.top();
+            if real > area.height() {
+                ui.allocate_space(Vec2::new(w, real - area.height()));
+            }
+            ui.data_mut(|d| d.insert_temp(hid, real));
         });
     });
     app.ficha_more = more;

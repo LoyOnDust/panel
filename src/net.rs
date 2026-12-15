@@ -375,9 +375,24 @@ pub fn ani_genres(ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>, String> {
         .collect())
 }
 
+/// El manga de AniList con ese mismo nombre (en cualquiera de sus títulos). Si no hay uno igual, nada:
+/// antes se tomaba el primer resultado parecido y una obra que no está en AniList (MANGA Plus Creators,
+/// WEBTOON CANVAS…) podía marcar progreso en otro manga.
 pub fn ani_search(title: &str) -> Result<Option<i64>, String> {
-    let d = gql(None, "query($q:String){ Page(perPage:1){ media(search:$q, type:MANGA){ id } } }", json!({ "q": title }))?;
-    Ok(d["Page"]["media"].get(0).and_then(|m| m["id"].as_i64()))
+    let d = gql(None, "query($q:String){ Page(perPage:8){ media(search:$q, type:MANGA){ id title{ romaji english native } synonyms } } }", json!({ "q": title }))?;
+    let n = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let want = n(title);
+    if want.is_empty() {
+        return Ok(None);
+    }
+    Ok(d["Page"]["media"].as_array().and_then(|v| {
+        v.iter()
+            .find(|m| {
+                let t = &m["title"];
+                ["romaji", "english", "native"].iter().filter_map(|k| t[*k].as_str()).chain(m["synonyms"].as_array().into_iter().flatten().filter_map(|x| x.as_str())).any(|x| n(x) == want)
+            })
+            .and_then(|m| m["id"].as_i64())
+    }))
 }
 
 pub fn ani_save(token: &str, media: i64, status: Option<&str>, progress: Option<i64>, score10: Option<i64>) -> Result<(), String> {

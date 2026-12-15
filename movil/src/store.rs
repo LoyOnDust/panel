@@ -206,6 +206,14 @@ impl Store {
         v
     }
 
+    /// Para la tarjeta grande de SEGUÍ LEYENDO: todo lo que leíste, lo último primero (como en la compu).
+    /// También lo que ya tenés al día (por ejemplo una obra de un solo capítulo): ahí espera el próximo.
+    pub fn recent(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.series.len()).filter(|&i| self.series[i].last_read > 0).collect();
+        v.sort_by_key(|&i| std::cmp::Reverse(self.series[i].last_read));
+        v
+    }
+
     pub fn combo_now(&self) -> u32 {
         if now().saturating_sub(self.combo_last) < 20 * 60 {
             self.combo
