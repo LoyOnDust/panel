@@ -52,6 +52,13 @@ pub struct SyncUi {
     pub queue: std::collections::VecDeque<FileEntry>,
     /// Archivos de la lista que ya están en el teléfono.
     pub have: std::collections::HashSet<String>,
+    /// En la cola o bajando (para no buscar en listas largas en cada cuadro).
+    pub queued: std::collections::HashSet<String>,
+    /// La lista agrupada por serie (se arma una vez cuando llega, no en cada cuadro).
+    pub groups: Vec<(String, Vec<FileEntry>)>,
+    /// Comparando con lo que ya hay en el teléfono (de fondo: con miles de archivos tarda).
+    pub checking: bool,
+    have_slot: Slot<std::collections::HashSet<String>>,
     /// "TRAER" desde la fila EN LA PC: esa serie se baja apenas llega la lista.
     pub want_series: Option<String>,
     pub rate: sync::Rate,
@@ -348,7 +355,7 @@ impl App {
 
     /// A la cola (si no está ya acá, en la cola o bajando).
     pub fn lan_download(&mut self, e: FileEntry) {
-        if self.sync.have.contains(&e.rel) || self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && d.result.is_none()) {
+        if self.sync.have.contains(&e.rel) || !self.sync.queued.insert(e.rel.clone()) {
             return;
         }
         self.sync.queue.push_back(e);
@@ -494,10 +501,27 @@ impl App {
         if let Some(r) = take(&self.sync.files_slot) {
             self.sync.files_busy = false;
             if let Ok(list) = &r {
-                let roots = self.file_roots();
-                self.sync.have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+                // fijarse qué ya está acá es leer el disco por cada archivo: de fondo, si no con miles de
+                // archivos la pantalla se trababa ("Panel no responde")
+                self.sync.groups = sync::by_series(list);
+                self.sync.have.clear();
+                self.sync.checking = true;
+                let (roots, list, slot, ctx) = (self.file_roots(), list.clone(), self.sync.have_slot.clone(), self.sync.ctx.clone());
+                std::thread::spawn(move || {
+                    let have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(have);
+                    }
+                    if let Some(c) = ctx {
+                        c.request_repaint();
+                    }
+                });
             }
             self.sync.files = Some(r);
+        }
+        if let Some(have) = take(&self.sync.have_slot) {
+            self.sync.checking = false;
+            self.sync.have.extend(have);
             if let Some(title) = self.sync.want_series.take() {
                 let n = sync::norm(&title);
                 let list = match &self.sync.files {
@@ -516,6 +540,7 @@ impl App {
                     got = true;
                     self.sync.have.insert(d.entry.rel.clone());
                 }
+                self.sync.queued.remove(&d.entry.rel);
                 d.result = Some(r.map(|_| ()));
             }
         }

@@ -40,6 +40,10 @@ pub struct SyncUi {
     pub files_busy: bool,
     pub downloads: Vec<Dl>,
     pub queue: std::collections::VecDeque<FileEntry>,
+    pub queued: std::collections::HashSet<String>,
+    pub groups: Vec<(String, Vec<FileEntry>)>,
+    pub checking: bool,
+    have_slot: Slot<std::collections::HashSet<String>>,
     pub have: std::collections::HashSet<String>,
     pub rate: sync::Rate,
     qr: Option<(String, usize, Vec<bool>)>,
@@ -297,7 +301,7 @@ impl App {
     }
 
     pub fn lan_download(&mut self, e: FileEntry) {
-        if self.sync.have.contains(&e.rel) || self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && !d.finished) {
+        if self.sync.have.contains(&e.rel) || !self.sync.queued.insert(e.rel.clone()) {
             return;
         }
         self.sync.queue.push_back(e);
@@ -402,15 +406,32 @@ impl App {
         if let Some(r) = take(&self.sync.files_slot) {
             self.sync.files_busy = false;
             if let Ok(list) = &r {
-                let roots = self.store.library_dirs.clone();
-                self.sync.have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+                // fijarse qué ya está es leer el disco por cada archivo: de fondo (con miles se trababa)
+                self.sync.groups = sync::by_series(list);
+                self.sync.have.clear();
+                self.sync.checking = true;
+                let (roots, list, slot, ctx) = (self.store.library_dirs.clone(), list.clone(), self.sync.have_slot.clone(), self.sync.ctx.clone());
+                std::thread::spawn(move || {
+                    let have = list.iter().filter(|e| sync::have_file(&roots, e)).map(|e| e.rel.clone()).collect();
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(have);
+                    }
+                    if let Some(c) = ctx {
+                        c.request_repaint();
+                    }
+                });
             }
             self.sync.files = Some(r);
+        }
+        if let Some(have) = take(&self.sync.have_slot) {
+            self.sync.checking = false;
+            self.sync.have.extend(have);
         }
         let mut got = false;
         for d in self.sync.downloads.iter_mut().filter(|d| !d.finished) {
             if let Some(r) = take(&d.state) {
                 d.finished = true;
+                self.sync.queued.remove(&d.entry.rel);
                 match r {
                     Ok(_) => {
                         got = true;
@@ -577,7 +598,8 @@ impl App {
             }
             Some(Ok(list)) => {
                 let list = list.clone();
-                let groups = sync::by_series(&list);
+                let groups = std::mem::take(&mut self.sync.groups);
+                let active: std::collections::HashMap<String, u64> = self.sync.downloads.iter().filter(|d| !d.finished).map(|d| (d.entry.rel.clone(), d.done.load(Ordering::Relaxed))).collect();
                 let missing: u64 = list.iter().filter(|e| !self.sync.have.contains(&e.rel)).map(|e| e.size).sum();
                 let busy = self.sync.downloads.iter().any(|d| !d.finished) || !self.sync.queue.is_empty();
                 let mut want: Option<Option<String>> = None;
@@ -586,7 +608,10 @@ impl App {
                         if list.is_empty() {
                             ui.label(i18n::tr("El celu no tiene archivos CBZ/CBR/PDF en sus carpetas de Panel."));
                         }
-                        if missing > 0 {
+                        if self.sync.checking {
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(area.width() - 12.0, 46.0), egui::Sense::hover());
+                            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, i18n::tr("COMPARANDO CON LO QUE YA TENÉS…"), dela(14.0), INK);
+                        } else if missing > 0 {
                             let (r, _) = ui.allocate_exact_size(Vec2::new(area.width() - 12.0, 46.0), egui::Sense::hover());
                             let b = Rect::from_min_size(r.min, Vec2::new(r.width(), 36.0));
                             if busy {
@@ -599,6 +624,10 @@ impl App {
                         }
                         for (k, (series, files)) in groups.iter().enumerate() {
                             let (r, _) = ui.allocate_exact_size(Vec2::new(area.width() - 12.0, 48.0), egui::Sense::hover());
+                            // solo las filas que se ven
+                            if !ui.is_rect_visible(r) {
+                                continue;
+                            }
                             let pp = ui.painter();
                             pp.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, egui::Color32::from_gray(210)));
                             let room = ((r.width() - 150.0) / 9.0) as usize;
@@ -609,13 +638,14 @@ impl App {
                             let sub = if have > 0 && have < files.len() { tf!("{} de {} archivos acá · {}", "{} of {} files here · {}", have, files.len(), sync::size_txt(size)) } else { tf!("{} archivos · {}", "{} files · {}", files.len(), sync::size_txt(size)) };
                             pp.text(r.left_top() + Vec2::new(0.0, 28.0), Align2::LEFT_TOP, sub, body(11.0), egui::Color32::from_gray(90));
                             let b = Rect::from_min_size(Pos2::new(r.right() - 136.0, r.top() + 9.0), Vec2::new(130.0, 30.0));
-                            let pending: Vec<&FileEntry> = files.iter().filter(|e| self.sync.queue.iter().any(|q| q.rel == e.rel) || self.sync.downloads.iter().any(|d| d.entry.rel == e.rel && !d.finished)).collect();
-                            if have == files.len() {
+                            let pending = files.iter().any(|e| self.sync.queued.contains(&e.rel));
+                            if self.sync.checking {
+                            } else if have == files.len() {
                                 pp.text(b.center(), Align2::CENTER_CENTER, i18n::tr("EN TU BIBLIOTECA"), body(11.0), INK);
-                            } else if !pending.is_empty() {
+                            } else if pending {
                                 let tot: u64 = files.iter().filter(|e| !self.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>().max(1);
-                                let got: u64 = self.sync.downloads.iter().filter(|d| !d.finished && files.iter().any(|e| e.rel == d.entry.rel)).map(|d| d.done.load(Ordering::Relaxed)).sum::<u64>()
-                                    + files.iter().filter(|e| !pending.iter().any(|q| q.rel == e.rel) && !self.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>();
+                                let got: u64 = files.iter().filter_map(|e| active.get(&e.rel)).sum::<u64>()
+                                    + files.iter().filter(|e| !self.sync.queued.contains(&e.rel) && !self.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>();
                                 let f = (got as f32 / tot as f32).clamp(0.0, 1.0);
                                 let bar = b.shrink2(Vec2::new(0.0, 9.0));
                                 pp.rect_filled(bar, 0.0, WHITE);
@@ -627,6 +657,7 @@ impl App {
                         }
                     });
                 });
+                self.sync.groups = groups;
                 if let Some(w) = want {
                     self.lan_download_all(w.as_deref());
                 }

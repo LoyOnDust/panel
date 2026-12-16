@@ -842,20 +842,27 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                 let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), i18n::tr("La PC no tiene archivos CBZ/CBR/PDF en su biblioteca."), 12.0, cw - 8.0, 60.0);
                 y += h + 10.0;
             }
-            // agrupado por serie: una fila por manga, no un archivo por renglón
-            let groups = crate::sync::by_series(&list);
-            let missing: Vec<&crate::sync::FileEntry> = list.iter().filter(|e| !app.sync.have.contains(&e.rel)).collect();
+            let mut want_all = false;
+            // agrupado por serie: una fila por manga, no un archivo por renglón (armado una vez al llegar)
+            let groups = std::mem::take(&mut app.sync.groups);
+            let missing: u64 = list.iter().filter(|e| !app.sync.have.contains(&e.rel)).map(|e| e.size).sum();
             let busy = app.sync.downloads.iter().any(|d| d.result.is_none()) || !app.sync.queue.is_empty();
-            if !missing.is_empty() {
-                let size: u64 = missing.iter().map(|e| e.size).sum();
+            // lo que está bajando ahora (son 3 como mucho)
+            let active: std::collections::HashMap<String, u64> = app.sync.downloads.iter().filter(|d| d.result.is_none()).map(|d| (d.entry.rel.clone(), d.done.load(std::sync::atomic::Ordering::Relaxed))).collect();
+            if app.sync.checking {
+                let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
+                skew_box(p, b, 10.0, Color32::from_gray(225), Stroke::new(2.0, INK));
+                p.text(b.center(), Align2::CENTER_CENTER, i18n::tr("COMPARANDO CON LO QUE YA TENÉS…"), dela(12.0), INK);
+                y += 62.0;
+            } else if missing > 0 {
                 let b = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 48.0));
                 if busy {
-                    let left = app.sync.queue.len() + app.sync.downloads.iter().filter(|d| d.result.is_none()).count();
+                    let left = app.sync.queue.len() + active.len();
                     skew_box(p, b, 10.0, Color32::from_gray(225), Stroke::new(2.0, INK));
                     p.text(b.center() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, tf!("TRAYENDO {} ARCHIVOS", "GETTING {} FILES", left), dela(12.0), INK);
                     p.text(b.center() + Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, app.sync.rate.text(app.lan_left()), body(12.0), INK);
-                } else if skew_button(ui, b, &tf!("⤓ TRAER TODO · {}", "⤓ GET EVERYTHING · {}", crate::sync::size_txt(size)), ORANGE, INK, dela(13.0), Id::new("sy_all")).clicked() {
-                    app.lan_download_all(None);
+                } else if skew_button(ui, b, &tf!("⤓ TRAER TODO · {}", "⤓ GET EVERYTHING · {}", crate::sync::size_txt(missing)), ORANGE, INK, dela(13.0), Id::new("sy_all")).clicked() {
+                    want_all = true;
                 }
                 y += 62.0;
                 if busy {
@@ -864,7 +871,13 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                 }
             }
             let mut want: Option<String> = None;
+            // solo se dibujan las filas que se ven (con cientos de series no se traba)
+            let (vis_top, vis_bot) = (ui.clip_rect().top() - 80.0, ui.clip_rect().bottom() + 80.0);
             for (k, (series, files)) in groups.iter().enumerate() {
+                if y + 62.0 < vis_top || y > vis_bot {
+                    y += 62.0;
+                    continue;
+                }
                 let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 58.0));
                 p.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, alpha(INK, 0.2)));
                 let bw = 92.0;
@@ -876,15 +889,16 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                 let sub = if have > 0 && have < files.len() { tf!("{} de {} archivos acá · {}", "{} of {} files here · {}", have, files.len(), crate::sync::size_txt(size)) } else { tf!("{} archivos · {}", "{} files · {}", files.len(), crate::sync::size_txt(size)) };
                 clip_text(p, Pos2::new(x0 + 2.0, y + 30.0), Align2::LEFT_TOP, &sub, body(11.0), alpha(INK, 0.75), tw);
                 let b = Rect::from_min_size(Pos2::new(rr.right() - bw, y + 10.0), Vec2::new(bw, 36.0));
-                let pending: Vec<&crate::sync::FileEntry> = files.iter().filter(|e| app.sync.queue.iter().any(|q| q.rel == e.rel) || app.sync.downloads.iter().any(|d| d.entry.rel == e.rel && d.result.is_none())).collect();
-                if have == files.len() {
+                let pending = files.iter().any(|e| app.sync.queued.contains(&e.rel));
+                if app.sync.checking {
+                } else if have == files.len() {
                     p.text(b.center(), Align2::CENTER_CENTER, i18n::tr("ACÁ ✓"), dela(11.0), INK);
-                } else if !pending.is_empty() {
-                    // cuánto falta de esta serie
+                } else if pending {
+                    // cuánto va de esta serie
                     let tot: u64 = files.iter().filter(|e| !app.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>().max(1);
-                    let got: u64 = app.sync.downloads.iter().filter(|d| d.result.is_none() && files.iter().any(|e| e.rel == d.entry.rel)).map(|d| d.done.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>()
-                        + files.iter().filter(|e| !pending.iter().any(|q| q.rel == e.rel) && !app.sync.have.contains(&e.rel)).map(|e| e.size).sum::<u64>();
-                    let f = (got as f32 / tot as f32).clamp(0.0, 1.0);
+                    let got: u64 = files.iter().filter_map(|e| active.get(&e.rel)).sum::<u64>();
+                    let doneb: u64 = files.iter().filter(|e| !app.sync.have.contains(&e.rel) && !app.sync.queued.contains(&e.rel)).map(|e| e.size).sum();
+                    let f = ((got + doneb) as f32 / tot as f32).clamp(0.0, 1.0);
                     let bar = b.shrink2(Vec2::new(0.0, 12.0));
                     p.rect_filled(bar, 0.0, WHITE);
                     p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height())), 0.0, ORANGE);
@@ -893,6 +907,10 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                     want = Some(series.clone());
                 }
                 y += 62.0;
+            }
+            app.sync.groups = groups;
+            if want_all {
+                app.lan_download_all(None);
             }
             if let Some(s) = want {
                 app.lan_download_all(Some(&s));

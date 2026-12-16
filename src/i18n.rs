@@ -43,6 +43,8 @@ pub(crate) use tf;
 
 /// Español → inglés.
 const PAIRS: &[(&str, &str)] = &[
+    ("COMPARANDO CON LO QUE YA TENÉS…", "COMPARING WITH WHAT YOU HAVE…"),
+    ("LEÍDO · {} de {} caps", "READ · {} of {} chs"),
     ("midiendo…", "measuring…"),
     ("La pantalla queda prendida mientras trae: si se apaga, Android le corta el wifi a Panel.", "The screen stays on while downloading: if it turns off, Android cuts Panel's Wi-Fi."),
     ("Sueltos", "Loose files"),
