@@ -14,7 +14,8 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     // como en la compu: lo que venís leyendo, CAPS NUEVOS, POPULARES, PARA VOS y las filas de tu fuente
     // (tu biblioteca entera está en Explorar › MI BIBLIOTECA)
     let remote = app.sync_remote_items();
-    let extra = app.home_rows.len() as f32 * ROW + if remote.is_empty() { 0.0 } else { 150.0 };
+    let mine = local_items(app);
+    let extra = app.home_rows.len() as f32 * ROW + if mine.is_empty() { 0.0 } else { ROW } + if remote.is_empty() { 0.0 } else { 150.0 };
     let total_h = HERO_H + 24.0 + 2.0 * ROW + extra + 30.0;
     // un mismo gesto mueve una sola cosa: hacia los costados la fila, hacia arriba o abajo la pantalla
     let axis = gesture_axis(ui);
@@ -28,6 +29,10 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             if !remote.is_empty() {
                 remote_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 140.0)), &remote);
                 y += 150.0;
+            }
+            if !mine.is_empty() {
+                local_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)), &mine);
+                y += ROW;
             }
             new_row(app, ui, Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), 190.0)));
             y += ROW;
@@ -136,7 +141,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let pts = [Pos2::new(r.left(), top), Pos2::new(r.right(), top), Pos2::new(r.right(), r.bottom() - lift), Pos2::new(r.left(), r.bottom())];
     if reading.is_empty() {
         p.add(Shape::convex_polygon(pts.to_vec(), INK, Stroke::NONE));
-        let has_src = !crate::sources::installed().is_empty();
+        let has_src = !crate::sources::installed().is_empty() || app.store.series.iter().any(|s| s.url.starts_with("local:"));
         let (msg, btn, to) = if has_src { (i18n::tr("Elegí algo para leer"), i18n::tr("EXPLORAR →"), Screen::Explore) } else { (i18n::tr("Instalá una fuente para empezar"), i18n::tr("IR A AJUSTES →"), Screen::Settings) };
         let g = p.layout(msg.to_uppercase(), dela(30.0), WHITE, w - 90.0);
         let h = g.size().y;
@@ -396,6 +401,24 @@ fn cover_row(app: &mut App, ui: &mut egui::Ui, r: Rect, id: &str, items: &[(Item
     hit
 }
 
+/// Tus archivos (los que trajiste de la PC o de tus carpetas) que todavía no empezaste.
+fn local_items(app: &App) -> Vec<(Item, Option<String>)> {
+    app.store
+        .series
+        .iter()
+        .filter(|s| s.last_read == 0 && s.url.starts_with("local:"))
+        .map(|s| (Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() }, Some(format!("{}", s.chapters.len()))))
+        .collect()
+}
+
+fn local_row(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[(Item, Option<String>)]) {
+    let p = ui.painter_at(r);
+    section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("TUS CÓMICS"), i18n::tr("los archivos que ya tenés acá"), true, r.right() - 18.0);
+    if let Some(it) = cover_row(app, ui, Rect::from_min_max(Pos2::new(r.left(), r.top() + 32.0), r.max), "row_local", items) {
+        app.open_ficha(it);
+    }
+}
+
 fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     let p = ui.painter_at(r);
     section_sub(&p, Pos2::new(r.left() + 16.0, r.top()), i18n::tr("SIN LEER"), i18n::tr("lo que te falta de tus mangas"), false, r.right() - 18.0);
@@ -414,7 +437,7 @@ fn new_row(app: &mut App, ui: &mut egui::Ui, r: Rect) {
         })
         .collect();
     if items.is_empty() {
-        let msg = if app.store.series.is_empty() { i18n::tr("Cuando agregues mangas, acá aparecen los capítulos que te faltan leer.") } else { i18n::tr("Estás al día con todo.") };
+        let msg = if app.store.series.iter().all(|s| s.last_read == 0) { i18n::tr("Cuando empieces un manga, acá aparecen los capítulos que te faltan leer.") } else { i18n::tr("Estás al día con todo.") };
         paragraph(&p, Pos2::new(r.left() + 22.0, r.top() + 46.0), msg, 13.0, r.width() - 44.0, 60.0);
         return;
     }

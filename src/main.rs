@@ -5,6 +5,7 @@ use crate::i18n::tf;
 
 mod i18n;
 mod update;
+mod usb;
 mod library;
 mod loader;
 mod music;
@@ -1258,6 +1259,7 @@ impl eframe::App for App {
                     self.toast = None;
                 }
             }
+            self.usb_bar(ui);
             self.update_banner(ui);
             self.resize_corner(ctx, ui);
         });

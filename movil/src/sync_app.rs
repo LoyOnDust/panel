@@ -70,8 +70,61 @@ pub struct SyncUi {
     pub rate: sync::Rate,
     /// Pantalla siempre prendida mientras trae archivos (si se apaga, Android corta el wifi de Panel).
     screen_on: bool,
+    /// La PC enchufada por USB (mientras está): se trae de ahí, sin wifi ni código.
+    pub cable: Option<Peer>,
+    cable_slot: Slot<Option<Peer>>,
+    pub cable_step: Cable,
+    /// Cómo va, para contárselo a la PC.
+    pub cable_info: Arc<Mutex<sync::CableInfo>>,
+    /// Tamaño y cantidad de la tanda, y cuándo se volvió a mirar la biblioteca.
+    batch: (usize, u64),
+    scanned: (usize, f64),
+    retry_at: f64,
+    /// Se desenchufó en el medio: lo que se cortó no se avisa como error.
+    cut: bool,
     /// Link del QR con el que se abrió Panel (se procesa una vez).
     pub link_done: bool,
+}
+
+/// Los pasos del pase por USB (va solo de uno al otro).
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub enum Cable {
+    #[default]
+    Off,
+    /// Recién enchufado: falta pedir la lista.
+    Plugged,
+    Listing,
+    Copying,
+    Done,
+}
+
+/// Se fija todo el tiempo si la PC está enchufada (en un hilo aparte) y le cuenta cómo va.
+fn cable_watch(slot: Slot<Option<Peer>>, info: Arc<Mutex<sync::CableInfo>>, ctx: eframe::egui::Context) {
+    std::thread::spawn(move || {
+        let peer = Peer { name: String::new(), addr: format!("127.0.0.1:{}", sync::CABLE_PORT), code: String::new() };
+        let (mut on, mut miss) = (false, 0);
+        loop {
+            let now = info.lock().map(|i| i.clone()).unwrap_or_default();
+            let news = match sync::cable_ping(&peer, &now) {
+                Some(name) => {
+                    miss = 0;
+                    (!on).then(|| Some(Peer { name, ..peer.clone() }))
+                }
+                None => {
+                    miss += 1;
+                    (on && miss >= 3).then_some(None)
+                }
+            };
+            if let Some(n) = news {
+                on = n.is_some();
+                if let Ok(mut s) = slot.lock() {
+                    *s = Some(n);
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(if on { 700 } else { 2000 }));
+        }
+    });
 }
 
 fn take<T>(s: &Slot<T>) -> Option<T> {
@@ -342,8 +395,13 @@ impl App {
         self.dirty = true;
     }
 
+    /// De dónde se trae: por el cable si está enchufado, si no por wifi.
+    pub fn lan_peer(&self) -> Option<Peer> {
+        self.sync.cable.clone().or_else(|| self.store.sync.peer.clone())
+    }
+
     pub fn lan_fetch_files(&mut self) {
-        let Some(peer) = self.store.sync.peer.clone() else { return };
+        let Some(peer) = self.lan_peer() else { return };
         if self.sync.files_busy {
             return;
         }
@@ -380,6 +438,8 @@ impl App {
         if self.sync.have.contains(&e.rel) || !self.sync.queued.insert(e.rel.clone()) {
             return;
         }
+        self.sync.batch.0 += 1;
+        self.sync.batch.1 += e.size;
         self.sync.queue.push_back(e);
     }
 
@@ -395,7 +455,10 @@ impl App {
     }
 
     fn lan_start_dl(&mut self, e: FileEntry) {
-        let Some(peer) = self.store.sync.peer.clone() else { return };
+        let Some(peer) = self.lan_peer() else {
+            self.sync.queued.remove(&e.rel);
+            return;
+        };
         let root = self.download_root();
         let dest = if e.series.is_empty() { root.join(&e.name) } else { root.join(&e.series).join(&e.name) };
         let d = Dl { entry: e.clone(), done: Arc::new(AtomicU64::new(0)), state: Arc::new(Mutex::new(None)), result: None };
@@ -433,10 +496,75 @@ impl App {
         }
     }
 
+    /// Se enchufó o se desenchufó el cable, y qué toca hacer.
+    fn cable_tick(&mut self, t: f64) {
+        match take(&self.sync.cable_slot) {
+            Some(Some(p)) => {
+                // la primera vez no arranca encima de los Primeros pasos: espera a que los termines
+                let first = !self.store.guide_seen;
+                self.toast(if first {
+                    i18n::tr("USB conectado: al terminar los Primeros pasos, tus cómics pasan solos").to_string()
+                } else {
+                    tf!("USB: conectado a {}", "USB: connected to {}", p.name)
+                }, t);
+                self.sync.cable = Some(p);
+                self.sync.cable_step = Cable::Plugged;
+                self.sync.retry_at = t;
+                if let Ok(mut i) = self.sync.cable_info.lock() {
+                    *i = sync::CableInfo { state: if first { sync::CableState::Waiting } else { Default::default() }, ..Default::default() };
+                }
+            }
+            Some(None) => {
+                self.sync.cable = None;
+                if self.sync.cable_step == Cable::Copying {
+                    self.sync.cut = true;
+                    // lo que faltaba queda para cuando lo vuelvas a enchufar (sigue desde ahí)
+                    for e in std::mem::take(&mut self.sync.queue) {
+                        self.sync.queued.remove(&e.rel);
+                    }
+                    self.toast(i18n::tr("Se desenchufó el USB: al volver a enchufarlo sigue solo"), t);
+                }
+                self.sync.cable_step = Cable::Off;
+            }
+            None => {}
+        }
+        if self.sync.cable_step == Cable::Plugged && self.store.guide_seen && t >= self.sync.retry_at && !self.sync.files_busy && !self.sync.checking {
+            self.sync.cable_step = Cable::Listing;
+            if let Ok(mut i) = self.sync.cable_info.lock() {
+                *i = Default::default();
+            }
+            self.lan_fetch_files();
+        }
+        // no pudo leer la lista: prueba de nuevo mientras siga enchufado
+        if self.sync.cable_step == Cable::Listing && !self.sync.files_busy && matches!(self.sync.files, Some(Err(_))) {
+            self.sync.cable_step = Cable::Plugged;
+            self.sync.retry_at = t + 3.0;
+        }
+    }
+
+    /// Anota cómo va, para que la PC lo muestre. `end`: terminó (cuántos llegaron y cuántos no).
+    fn cable_tell(&mut self, end: Option<(usize, usize)>) {
+        let left = self.lan_left();
+        let (got, lost) = end.unwrap_or((self.sync.got, self.sync.lost));
+        let info = sync::CableInfo {
+            state: if end.is_some() { sync::CableState::Done } else { sync::CableState::Copying },
+            total: self.sync.batch.0,
+            got,
+            lost,
+            bytes: self.sync.batch.1,
+            left: if end.is_some() { 0 } else { left },
+            bps: self.sync.rate.bps,
+        };
+        if let Ok(mut i) = self.sync.cable_info.lock() {
+            *i = info;
+        }
+    }
+
     pub fn sync_tick(&mut self, ctx: &eframe::egui::Context, t: f64) {
         if self.sync.ctx.is_none() {
             self.sync.ctx = Some(ctx.clone());
             self.sync.next_at = t + 3.0;
+            cable_watch(self.sync.cable_slot.clone(), self.sync.cable_info.clone(), ctx.clone());
             if self.store.sync.peer.is_some() {
                 self.lan_start();
             }
@@ -501,6 +629,7 @@ impl App {
                 }
             }
         }
+        self.cable_tick(t);
         if let Some(v) = take(&self.sync.found_slot) {
             self.sync.searching = false;
             if v.len() == 1 {
@@ -547,6 +676,19 @@ impl App {
         if let Some(have) = take(&self.sync.have_slot) {
             self.sync.checking = false;
             self.sync.have.extend(have);
+            if self.sync.cable_step == Cable::Listing {
+                // todo lo que falta, solo. Lo que ya había llegado y borraste, no.
+                self.sync.cable_step = Cable::Copying;
+                let list = match &self.sync.files {
+                    Some(Ok(v)) => v.clone(),
+                    _ => vec![],
+                };
+                for e in list {
+                    if !self.store.sync.cable_got.contains(&e.key()) {
+                        self.lan_download(e);
+                    }
+                }
+            }
             if let Some(title) = self.sync.want_series.take() {
                 let n = sync::norm(&title);
                 let list = match &self.sync.files {
@@ -562,6 +704,10 @@ impl App {
             if let Some(r) = take(&d.state) {
                 if r.is_ok() {
                     self.sync.got += 1;
+                    if self.sync.cable_step != Cable::Off {
+                        self.store.sync.cable_got.insert(d.entry.key());
+                        self.dirty = true;
+                    }
                     self.sync.have.insert(d.entry.rel.clone());
                 } else {
                     self.sync.lost += 1;
@@ -578,7 +724,17 @@ impl App {
         if !self.sync.downloads.iter().any(|d| d.result.is_none()) && self.sync.queue.is_empty() {
             // (se cuenta la tanda entera: si justo fallaba el último, los demás no aparecían)
             let (got, lost) = (std::mem::take(&mut self.sync.got), std::mem::take(&mut self.sync.lost));
-            if lost > 0 {
+            let copied = self.sync.cable_step == Cable::Copying;
+            if copied {
+                self.sync.cable_step = Cable::Done;
+                self.cable_tell(Some((got, lost)));
+            }
+            self.sync.batch = (0, 0);
+            self.sync.scanned.0 = 0;
+            self.sync.downloads.clear();
+            if copied && got == 0 && lost == 0 {
+                self.toast(i18n::tr("USB: ya tenés todo lo de la PC"), t);
+            } else if lost > 0 && !std::mem::take(&mut self.sync.cut) {
                 self.toast(tf!("{} archivos no llegaron: tocá TRAER de nuevo", "{} files didn't arrive: tap GET again", lost), t);
             } else if got > 0 {
                 self.toast(i18n::tr("Listo: ya está en tu biblioteca"), t);
@@ -589,6 +745,14 @@ impl App {
         }
         let active = self.sync.downloads.iter().any(|d| d.result.is_none()) || !self.sync.queue.is_empty();
         if active {
+            // lo que va llegando aparece en la biblioteca sin esperar al final
+            if self.sync.got > self.sync.scanned.0 && t - self.sync.scanned.1 > 25.0 && !self.local_busy {
+                self.sync.scanned = (self.sync.got, t);
+                self.scan_local();
+            }
+            if self.sync.cable_step == Cable::Copying {
+                self.cable_tell(None);
+            }
             let total: u64 = self.sync.downloads.iter().map(|d| d.done.load(Ordering::Relaxed)).sum();
             self.sync.rate.tick(t, total);
         } else {
@@ -597,6 +761,9 @@ impl App {
         if active != self.sync.screen_on {
             self.sync.screen_on = active;
             crate::platform::keep_screen_on(active);
+        }
+        if self.sync.cable_step == Cable::Plugged {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         if active || self.sync.searching || self.sync.pairing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

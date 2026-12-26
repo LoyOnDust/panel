@@ -1,9 +1,9 @@
-//! Tus archivos en el teléfono: carpetas con .cbz/.zip, .pdf o imágenes sueltas.
+//! Tus archivos en el teléfono: carpetas con .cbz/.zip, .cbr/.rar, .pdf o imágenes sueltas.
 //!
 //! Direcciones que usa Panel para no mezclarlas con las de internet:
 //! - serie: `local:/ruta/de/la/carpeta` (o del archivo suelto)
 //! - capítulo: `local:/ruta/del/archivo.cbz` (o de la carpeta con imágenes)
-//! - página: `zip:/ruta.cbz!entrada.jpg`, `pdf:/ruta.pdf!3`, `img:/ruta/imagen.jpg`
+//! - página: `zip:/ruta.cbz!entrada.jpg`, `rar:/ruta.cbr!entrada.jpg`, `pdf:/ruta.pdf!3`, `img:/ruta/imagen.jpg`
 use crate::i18n::{self, tf};
 use crate::sources::ChapterRef;
 use std::cmp::Ordering;
@@ -25,7 +25,7 @@ pub struct Found {
 }
 
 pub fn is_local(url: &str) -> bool {
-    url.starts_with("local:") || url.starts_with("zip:") || url.starts_with("pdf:") || url.starts_with("img:")
+    url.starts_with("local:") || url.starts_with("zip:") || url.starts_with("rar:") || url.starts_with("pdf:") || url.starts_with("img:")
 }
 
 /// Dónde arranca el explorador de carpetas.
@@ -51,11 +51,48 @@ fn is_chapter(p: &Path) -> bool {
     if p.is_dir() {
         return dir_has_images(p);
     }
-    matches!(ext(p).as_str(), "cbz" | "zip" | "pdf")
+    matches!(ext(p).as_str(), "cbz" | "zip" | "cbr" | "rar" | "pdf")
 }
 
 fn dir_has_images(p: &Path) -> bool {
     fs::read_dir(p).map(|rd| rd.flatten().any(|e| e.path().is_file() && is_image_name(&e.file_name().to_string_lossy()))).unwrap_or(false)
+}
+
+/// ¿Es un RAR de verdad? Muchos .cbr son en realidad un ZIP (y al revés): se mira cómo empieza el archivo.
+fn is_rar(p: &Path) -> bool {
+    let mut b = [0u8; 4];
+    fs::File::open(p).and_then(|mut f| f.read_exact(&mut b)).is_ok() && &b == b"Rar!"
+}
+
+/// El lector de RAR no se puede usar desde dos hilos a la vez.
+static RAR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn rar_names(p: &Path) -> Result<Vec<String>, String> {
+    let _turn = RAR.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v = vec![];
+    for e in unrar::Archive::new(p).open_for_listing().map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        let n = e.filename.to_string_lossy().to_string();
+        if e.is_file() && is_image_name(&n) {
+            v.push(n);
+        }
+    }
+    Ok(v)
+}
+
+fn rar_read(p: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let _turn = RAR.lock().unwrap_or_else(|e| e.into_inner());
+    let mut arc = unrar::Archive::new(p).open_for_processing().map_err(|e| e.to_string())?;
+    while let Some(h) = arc.read_header().map_err(|e| e.to_string())? {
+        if h.entry().filename.to_string_lossy() == name {
+            if h.entry().unpacked_size as u64 > MAX_PAGE_BYTES {
+                return Err(i18n::tr("archivo dañado").into());
+            }
+            return h.read().map(|(data, _)| data).map_err(|e| e.to_string());
+        }
+        arc = h.skip().map_err(|e| e.to_string())?;
+    }
+    Err(i18n::tr("no encontré la página en el .cbr").into())
 }
 
 fn stem(p: &Path) -> String {
@@ -183,7 +220,12 @@ pub fn pages(chapter_url: &str) -> Result<Vec<String>, String> {
         names.into_iter().map(|n| format!("img:{}", path.join(n).to_string_lossy())).collect()
     } else {
         match ext(&path).as_str() {
-            "cbz" | "zip" => {
+            "cbz" | "zip" | "cbr" | "rar" if is_rar(&path) => {
+                let mut names = rar_names(&path)?;
+                names.sort_by(|a, b| natural_cmp(a, b));
+                names.into_iter().map(|n| format!("rar:{}!{n}", path.to_string_lossy())).collect()
+            }
+            "cbz" | "zip" | "cbr" | "rar" => {
                 let f = fs::File::open(&path).map_err(|e| e.to_string())?;
                 let z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 let mut names: Vec<String> = z.file_names().filter_map(|r| r.ok()).filter(|n| is_image_name(n)).map(|s| s.to_string()).collect();
@@ -215,6 +257,10 @@ pub fn read(id: &str) -> Result<Vec<u8>, String> {
         let mut buf = Vec::with_capacity((e.size() as usize).min(32 << 20));
         (&mut e).take(MAX_PAGE_BYTES).read_to_end(&mut buf).map_err(|e| e.to_string())?;
         return Ok(buf);
+    }
+    if let Some(rest) = id.strip_prefix("rar:") {
+        let (path, entry) = rest.rsplit_once('!').ok_or(i18n::tr("página rara"))?;
+        return rar_read(Path::new(path), entry);
     }
     if let Some(rest) = id.strip_prefix("pdf:") {
         let (path, k) = rest.rsplit_once('!').ok_or(i18n::tr("página rara"))?;

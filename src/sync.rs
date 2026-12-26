@@ -25,6 +25,8 @@ const GIST_FILE: &str = "panel-sincronizacion.json";
 const GIST_DESC: &str = "Panel · sincronización entre tus aparatos (no borrar)";
 /// Puerto del wifi (TCP para los archivos, UDP para encontrarse).
 pub const LAN_PORT: u16 = 47800;
+/// Puerto del cable USB, del lado del celu: Panel de la PC lo conecta con el suyo a través del cable.
+pub const CABLE_PORT: u16 = 47899;
 /// Extensiones que se ofrecen para bajar.
 pub const FILE_EXTS: [&str; 6] = ["cbz", "cbr", "zip", "rar", "pdf", "cb7"];
 
@@ -113,6 +115,10 @@ pub struct State {
     pub remote: BTreeMap<String, SSeries>,
     /// El otro aparato por wifi.
     pub peer: Option<Peer>,
+    /// En la PC: no pasar nada solo al enchufar el celu.
+    pub cable_off: bool,
+    /// Lo que ya llegó por USB alguna vez: si después lo borrás del celu, no vuelve solo.
+    pub cable_got: std::collections::BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -415,6 +421,48 @@ pub struct FileEntry {
     pub rel: String,
 }
 
+impl FileEntry {
+    /// Para reconocer un archivo aunque cambie de carpeta.
+    pub fn key(&self) -> String {
+        format!("{}/{}|{}", self.series, self.name, self.size)
+    }
+}
+
+/// Cómo va el pase por USB: lo cuenta el celu y lo muestra la PC.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct CableInfo {
+    pub state: CableState,
+    /// Archivos de esta tanda: cuántos son, cuántos llegaron y cuántos fallaron.
+    pub total: usize,
+    pub got: usize,
+    pub lost: usize,
+    pub bytes: u64,
+    pub left: u64,
+    pub bps: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq)]
+pub enum CableState {
+    /// Mirando qué falta.
+    #[default]
+    Looking,
+    /// La primera vez: espera a que termines los Primeros pasos en el celu.
+    Waiting,
+    Copying,
+    Done,
+}
+
+impl CableInfo {
+    /// Cuánto va, de 0 a 1.
+    pub fn frac(&self) -> f32 {
+        if self.bytes == 0 { 0.0 } else { (1.0 - self.left as f64 / self.bytes as f64).clamp(0.0, 1.0) as f32 }
+    }
+    pub fn rate_text(&self) -> String {
+        Rate { bps: self.bps, ..Default::default() }.text(self.left)
+    }
+}
+
 /// Archivos para ofrecer: recorre las carpetas (hasta 4 niveles) buscando CBZ, CBR, PDF…
 pub fn list_files(roots: &[PathBuf]) -> Vec<(FileEntry, PathBuf)> {
     fn walk(root: &Path, dir: &Path, depth: usize, ri: usize, out: &mut Vec<(FileEntry, PathBuf)>) {
@@ -469,7 +517,7 @@ pub fn by_series(list: &[FileEntry]) -> Vec<(String, Vec<FileEntry>)> {
 
 /// ¿Ya está acá? (mismo nombre y tamaño en alguna de estas carpetas, en la carpeta de la serie o suelto)
 pub fn have_file(roots: &[PathBuf], e: &FileEntry) -> bool {
-    roots.iter().any(|r| [r.join(&e.series).join(&e.name), r.join(&e.name)].iter().any(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == e.size)))
+    roots.iter().any(|r| [r.join(&e.series).join(&e.name), r.join(&e.name)].iter().any(|p| [p.clone(), second_name(p)].iter().any(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == e.size))))
 }
 
 /// Velocidad de lo que se está bajando (promediada, para que no salte).
@@ -538,11 +586,18 @@ pub struct Host {
     fails: Mutex<(u32, u64)>,
     /// La última lista que se mandó (rel → archivo): pedir un archivo no recorre la biblioteca de nuevo.
     index: Mutex<std::collections::HashMap<String, PathBuf>>,
+    /// Es el del cable USB: solo escucha en esta misma compu (el cable llega ahí), así que no pide código.
+    cable: bool,
+    /// Lo último que contó el celu por el cable, y cuándo.
+    pub phone: Mutex<Option<(std::time::Instant, CableInfo)>>,
 }
 
 impl Host {
     pub fn new(name: &str, roots: Vec<PathBuf>) -> Arc<Host> {
-        Arc::new(Host { name: name.to_string(), code: Mutex::new(new_code()), roots: Mutex::new(roots), hello: Mutex::new(None), fails: Mutex::new((0, 0)), index: Mutex::new(Default::default()) })
+        Arc::new(Self::build(name, roots, false))
+    }
+    fn build(name: &str, roots: Vec<PathBuf>, cable: bool) -> Host {
+        Host { name: name.to_string(), code: Mutex::new(new_code()), roots: Mutex::new(roots), hello: Mutex::new(None), fails: Mutex::new((0, 0)), index: Mutex::new(Default::default()), cable, phone: Mutex::new(None) }
     }
     pub fn code(&self) -> String {
         self.code.lock().map(|c| c.clone()).unwrap_or_default()
@@ -554,21 +609,45 @@ pub fn new_code() -> String {
     format!("{:04}", n % 10000)
 }
 
+fn listen(l: TcpListener, host: Arc<Host>) {
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let h = host.clone();
+            std::thread::spawn(move || {
+                let _ = handle(c, &h);
+            });
+        }
+    });
+}
+
+/// El servidor del cable USB: solo se puede entrar desde esta misma compu.
+pub fn serve_cable(name: &str, roots: Vec<PathBuf>) -> Result<(Arc<Host>, u16), String> {
+    let l = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let host = Arc::new(Host::build(name, roots, true));
+    listen(l, host.clone());
+    Ok((host, port))
+}
+
+/// El celu pregunta si hay cable (y de paso cuenta cómo va). Devuelve el nombre de la PC.
+pub fn cable_ping(p: &Peer, info: &CableInfo) -> Option<String> {
+    // sin cable, este puerto del celu está cerrado y contesta al instante
+    let addr: SocketAddr = p.addr.parse().ok()?;
+    drop(TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?);
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let a = A.get_or_init(|| ureq::Agent::config_builder().proxy(None).timeout_global(Some(Duration::from_secs(4))).build().into());
+    let extra = format!("&s={}", pct_encode(&serde_json::to_string(info).ok()?));
+    let v: serde_json::Value = a.get(&lan_url(p, "/cable", &extra)).call().ok()?.body_mut().read_json().ok()?;
+    Some(v.get("name")?.as_str()?.to_string())
+}
+
 /// Prende el servidor del wifi (archivos por TCP, "¿quién es Panel?" por UDP). Devuelve el puerto.
 pub fn serve(host: Arc<Host>) -> Result<u16, String> {
     let mut last = String::new();
     for port in LAN_PORT..LAN_PORT + 10 {
         match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => {
-                let h = host.clone();
-                std::thread::spawn(move || {
-                    for c in l.incoming().flatten() {
-                        let h = h.clone();
-                        std::thread::spawn(move || {
-                            let _ = handle(c, &h);
-                        });
-                    }
-                });
+                listen(l, host.clone());
                 // el que busca manda "PANEL?" por difusión; contestamos quién somos y el puerto
                 if let Ok(u) = UdpSocket::bind(("0.0.0.0", LAN_PORT)) {
                     let h = host.clone();
@@ -642,7 +721,7 @@ fn handle(mut c: TcpStream, h: &Host) -> std::io::Result<()> {
             return reply(&mut c, "429 Too Many Requests", "text/plain", b"espera");
         }
     }
-    if query(q, "k") != h.code() {
+    if !h.cable && query(q, "k") != h.code() {
         if let Ok(mut f) = h.fails.lock() {
             *f = (f.0 + 1, now());
         }
@@ -654,6 +733,14 @@ fn handle(mut c: TcpStream, h: &Host) -> std::io::Result<()> {
     let roots = h.roots.lock().map(|r| r.clone()).unwrap_or_default();
     match path {
         "/panel" => reply(&mut c, "200 OK", "application/json", serde_json::json!({ "name": h.name, "v": 1 }).to_string().as_bytes()),
+        "/cable" if h.cable => {
+            if let Ok(info) = serde_json::from_str::<CableInfo>(&query(q, "s")) {
+                if let Ok(mut p) = h.phone.lock() {
+                    *p = Some((std::time::Instant::now(), info));
+                }
+            }
+            reply(&mut c, "200 OK", "application/json", serde_json::json!({ "name": h.name }).to_string().as_bytes())
+        }
         "/hola" => {
             // el otro se presenta con su puerto y su código, así desde acá se pueden ver sus archivos
             if let Some(ip) = from.map(|a| a.ip()) {
@@ -768,12 +855,32 @@ pub fn lan_list(p: &Peer) -> Result<Vec<FileEntry>, String> {
 
 /// Baja un archivo a `dest` (primero a un .parcial, así no queda uno cortado). `done` va contando bytes.
 pub fn lan_get(p: &Peer, rel: &str, dest: &Path, done: &AtomicU64) -> Result<(), String> {
+    let tmp = dest.with_extension("parcial");
+    let r = lan_get_to(p, rel, &tmp, done).and_then(|_| {
+        // en Android, si Panel se reinstaló, los archivos de antes siguen ahí pero ya no lo deja verlos ni
+        // reemplazarlos: el nuevo va al lado, con " (2)"
+        std::fs::rename(&tmp, dest).or_else(|_| std::fs::rename(&tmp, second_name(dest))).map_err(|e| e.to_string())
+    });
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// "Serie 01.cbz" → "Serie 01 (2).cbz"
+fn second_name(p: &Path) -> PathBuf {
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    p.with_file_name(format!("{} (2){ext}", p.file_stem().unwrap_or_default().to_string_lossy()))
+}
+
+fn lan_get_to(p: &Peer, rel: &str, tmp: &Path, done: &AtomicU64) -> Result<(), String> {
     let r = lan_agent().get(&lan_url(p, "/archivo", &format!("&f={}", pct_encode(rel)))).call().map_err(|e| e.to_string())?;
-    if let Some(d) = dest.parent() {
+    if let Some(d) = tmp.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    let tmp = dest.with_extension("parcial");
-    let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
+    let size = r.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let mut got = 0u64;
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(tmp).map_err(|e| e.to_string())?);
     let mut rd = r.into_body().into_reader();
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -782,11 +889,14 @@ pub fn lan_get(p: &Peer, rel: &str, dest: &Path, done: &AtomicU64) -> Result<(),
             break;
         }
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        got += n as u64;
         done.fetch_add(n as u64, Ordering::Relaxed);
     }
-    out.flush().map_err(|e| e.to_string())?;
-    drop(out);
-    std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
+    // se cortó por la mitad (se desenchufó el cable, se fue el wifi): no se da por bueno
+    if size.is_some_and(|s| s != got) {
+        return Err(crate::i18n::tr("se cortó la conexión").to_string());
+    }
+    out.flush().map_err(|e| e.to_string())
 }
 
 /// Dirección para el QR: abre Panel en el celu ya con la PC y el código.
@@ -836,6 +946,37 @@ mod tests {
     }
 
     #[test]
+    fn por_el_cable_no_pide_codigo_y_cuenta_como_va() {
+        let dir = std::env::temp_dir().join(format!("panel-cable-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Serie")).unwrap();
+        std::fs::write(dir.join("Serie").join("1.cbr"), b"hola").unwrap();
+        let (host, port) = serve_cable("PC", vec![dir.clone()]).unwrap();
+        let peer = Peer { addr: format!("127.0.0.1:{port}"), ..Default::default() };
+        let info = CableInfo { state: CableState::Copying, total: 3, got: 1, bytes: 100, left: 25, ..Default::default() };
+        assert_eq!(cable_ping(&peer, &info).as_deref(), Some("PC"));
+        assert_eq!(host.phone.lock().unwrap().as_ref().unwrap().1, info);
+        assert!((info.frac() - 0.75).abs() < 0.001);
+        assert_eq!(lan_list(&peer).unwrap()[0].key(), "Serie/1.cbr|4");
+        // sin cable no contesta nadie
+        assert!(cable_ping(&Peer { addr: "127.0.0.1:1".into(), ..Default::default() }, &info).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn un_archivo_cortado_no_se_da_por_bueno() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let _ = c.read(&mut [0u8; 1024]);
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nmedio");
+        });
+        let dest = std::env::temp_dir().join(format!("panel-corte-{}.cbz", std::process::id()));
+        assert!(lan_get(&Peer { addr, ..Default::default() }, "0/x", &dest, &AtomicU64::new(0)).is_err());
+        assert!(!dest.exists());
+    }
+
+    #[test]
     fn link_y_archivos_por_wifi() {
         let p = parse_link(&pair_link("192.168.0.5:47800", "4821", "PC de Loy")).unwrap();
         assert_eq!(p, Peer { name: "PC de Loy".into(), addr: "192.168.0.5:47800".into(), code: "4821".into() });
@@ -859,6 +1000,12 @@ mod tests {
         lan_get(&peer, &list[0].rel, &dest, &done).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"hola manga");
         // una ruta que no está en la lista no se sirve
+        // el nombre está ocupado por algo que no se puede reemplazar: va al lado y se reconoce igual
+        let busy = dir.join("celu");
+        std::fs::create_dir_all(busy.join(&list[0].name).join("algo")).unwrap();
+        lan_get(&peer, &list[0].rel, &busy.join(&list[0].name), &done).unwrap();
+        assert!(have_file(&[busy.clone()], &list[0]));
+        assert!(!busy.join(&list[0].name).with_extension("parcial").exists());
         assert!(lan_get(&peer, "0/../../etc/passwd", &dir.join("x"), &done).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

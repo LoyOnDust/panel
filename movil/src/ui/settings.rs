@@ -780,7 +780,14 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
     let mut yy = top + 28.0 + th;
     let slot = p.add(Shape::Noop);
     let (h, _) = paragraph(p, Pos2::new(ix, yy), i18n::tr("En Panel de la PC abrí Ajustes › Dispositivos. Escaneá el código con la cámara del celu, o tocá BUSCAR LA PC y poné el código de 4 números. Tienen que estar en el mismo wifi."), 12.0, iw, 120.0);
+    yy += h + 8.0;
+    let (h, _) = paragraph(p, Pos2::new(ix, yy), i18n::tr("O enchufá el celu a la PC por USB, con Panel abierto en la PC: lo que falta pasa solo y mucho más rápido."), 12.0, iw, 80.0);
     yy += h + 12.0;
+    if let Some(pc) = app.sync.cable.clone() {
+        online_dot(p, Pos2::new(ix + 6.0, yy + 9.0), 5.0);
+        p.text(Pos2::new(ix + 18.0, yy), Align2::LEFT_TOP, tf!("{} · por USB", "{} · over USB", pc.name), dela(14.0), INK);
+        yy += 30.0;
+    }
     if let Some(peer) = app.store.sync.peer.clone() {
         online_dot(p, Pos2::new(ix + 6.0, yy + 9.0), 5.0);
         p.text(Pos2::new(ix + 18.0, yy), Align2::LEFT_TOP, tf!("{} · vinculada", "{} · linked", peer.name), dela(14.0), INK);

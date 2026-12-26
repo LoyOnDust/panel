@@ -47,6 +47,10 @@ pub struct SyncUi {
     pub have: std::collections::HashSet<String>,
     pub rate: sync::Rate,
     qr: Option<(String, usize, Vec<bool>)>,
+    /// El celu por cable (se prende solo al abrir Panel).
+    pub usb: Option<crate::usb::Usb>,
+    /// Lo último que contó el celu, para avisar una sola vez cuando termina.
+    usb_last: sync::CableState,
 }
 
 fn take<T>(s: &Slot<T>) -> Option<T> {
@@ -343,10 +347,12 @@ impl App {
         if self.sync.ctx.is_none() {
             self.sync.ctx = Some(ctx.clone());
             self.sync.next_at = 3.0;
+            self.sync.usb = crate::usb::Usb::start(&device_name(), self.store.library_dirs.clone(), false);
             if self.store.sync.peer.is_some() {
                 self.lan_start();
             }
         }
+        self.usb_tick();
         let t = self.time();
         if let Some(r) = take(&self.sync.login_res) {
             self.sync.login = None;
@@ -464,6 +470,103 @@ impl App {
         }
     }
 
+    fn usb_tick(&mut self) {
+        let Some(u) = &self.sync.usb else { return };
+        // la primera vez espera a que termines los Primeros pasos
+        u.on.store(!self.store.sync.cable_off && self.store.guide_seen, Ordering::Relaxed);
+        if let Ok(mut r) = u.host.roots.lock() {
+            if *r != self.store.library_dirs {
+                *r = self.store.library_dirs.clone();
+            }
+        }
+        let info = u.phone().unwrap_or_default();
+        let before = std::mem::replace(&mut self.sync.usb_last, info.state);
+        if info.state == sync::CableState::Done && before != info.state {
+            self.toast(if info.lost > 0 {
+                tf!("Al celu pasaron {} archivos y {} no: desenchufalo y enchufalo de nuevo", "{} files reached the phone and {} did not: unplug it and plug it back in", info.got, info.lost)
+            } else if info.got > 0 {
+                tf!("Listo: {} archivos nuevos en el celu", "Done: {} new files on your phone", info.got)
+            } else {
+                i18n::tr("El celu ya tiene todo").to_string()
+            });
+        }
+    }
+
+    /// Cartelito abajo mientras pasan archivos al celu por USB.
+    pub fn usb_bar(&mut self, ui: &mut egui::Ui) {
+        let info = self.sync.usb.as_ref().and_then(|u| u.phone()).filter(|i| i.state == sync::CableState::Copying && i.total > 0);
+        let k = slide(ui.ctx(), Id::new("usb_slide"), info.is_some() && self.screen != crate::Screen::Reader && !self.guide_open);
+        let memo = Id::new("usb_info");
+        if let Some(i) = &info {
+            ui.data_mut(|d| d.insert_temp(memo, i.clone()));
+        }
+        let Some(i) = ui.data(|d| d.get_temp::<sync::CableInfo>(memo)).filter(|_| k > 0.0) else { return };
+        let full = ui.max_rect();
+        let bar = Rect::from_min_size(Pos2::new(full.left() + 24.0, full.bottom() - 66.0 + 90.0 * (1.0 - k)), Vec2::new(430.0, 44.0));
+        let p = ui.painter();
+        skew_box(p, bar.translate(Vec2::splat(4.0)), 10.0, INK, Stroke::NONE);
+        skew_box(p, bar, 10.0, WHITE, Stroke::new(3.0, INK));
+        let f = glide(ui.ctx(), Id::new("usb_fill"), i.frac(), 6.0);
+        let fill = Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height()));
+        skew_box(&p.with_clip_rect(fill.intersect(p.clip_rect())), bar.shrink(1.5), 10.0, ORANGE, Stroke::NONE);
+        p.text(Pos2::new(bar.left() + 20.0, bar.center().y - 8.0), Align2::LEFT_CENTER, tf!("AL CELU POR USB · {} DE {}", "TO YOUR PHONE OVER USB · {} OF {}", i.got, i.total), dela(13.0), INK);
+        p.text(Pos2::new(bar.left() + 20.0, bar.center().y + 10.0), Align2::LEFT_CENTER, i.rate_text(), body(12.0), INK);
+    }
+
+    /// Ajustes › DISPOSITIVOS: el cable USB. Devuelve dónde termina.
+    fn usb_card(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, y: f32) -> f32 {
+        use crate::usb::Status as S;
+        let Some(u) = &self.sync.usb else { return y };
+        let c = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 92.0));
+        let x = c.left() + 16.0;
+        let on = !self.store.sync.cable_off;
+        let st = u.status();
+        let fetching = u.fetching.load(Ordering::Relaxed);
+        let err = u.fetch_err.lock().map(|e| e.clone()).unwrap_or_default();
+        let line = if !on {
+            i18n::tr("Apagado: al enchufar el celu no pasa nada.").to_string()
+        } else if fetching != u32::MAX {
+            tf!("Bajando la herramienta de Android… {}%", "Downloading the Android tool… {}%", fetching / 10)
+        } else {
+            match &st {
+                S::NoAdb if !err.is_empty() => tf!("No se pudo bajar: {}", "Couldn't download it: {}", short(&err, 60)),
+                S::NoAdb => i18n::tr("Falta la herramienta de Android (la hace Google, 7 MB). Se baja una sola vez.").to_string(),
+                S::NoPhone => i18n::tr("Enchufá el celu y tus cómics pasan solos. La primera vez, activá «Depuración por USB» en el celu: Ajustes › Acerca del teléfono › tocá 7 veces el número de compilación, y después buscala en Ajustes.").to_string(),
+                S::Ask => i18n::tr("Mirá el celu: tildá «Permitir siempre» y aceptá.").to_string(),
+                S::NoApp(m) => tf!("{} está enchufado, pero no tiene Panel instalado.", "{} is plugged in, but Panel isn't installed on it.", m),
+                S::Opening(m) => tf!("{} enchufado: abriendo Panel…", "{} plugged in: opening Panel…", m),
+                S::Silent(m) => tf!("{} está enchufado, pero Panel no contesta: abrilo en el celu y fijate que esté actualizado.", "{} is plugged in, but Panel isn't answering: open it on the phone and make sure it's up to date.", m),
+                S::On(m) => match u.phone() {
+                    Some(i) if i.state == sync::CableState::Copying => tf!("{} · pasando {} de {} · {}", "{} · copying {} of {} · {}", m, i.got, i.total, i.rate_text()),
+                    Some(i) if i.state == sync::CableState::Waiting => tf!("{} enchufado: terminá los Primeros pasos en el celu y arranca solo.", "{} plugged in: finish First steps on the phone and it starts by itself.", m),
+                    Some(i) if i.state == sync::CableState::Done => tf!("{} enchufado: tiene todo.", "{} plugged in: it has everything.", m),
+                    _ => tf!("{} enchufado: mirando qué falta…", "{} plugged in: checking what's missing…", m),
+                },
+            }
+        };
+        let need = on && st == S::NoAdb && fetching == u32::MAX;
+        let room = inner.width() - 32.0 - if need { 150.0 } else { 0.0 };
+        let g = p.layout(line, body(12.0), INK, room);
+        let c = c.with_max_y(c.top() + (52.0 + g.size().y).max(if need { 92.0 } else { 0.0 }));
+        p.rect_filled(c, 0.0, WHITE);
+        p.rect_stroke(c, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
+        p.text(Pos2::new(x, c.top() + 12.0), Align2::LEFT_TOP, i18n::tr("Por USB, solo"), dela(18.0), INK);
+        p.galley(Pos2::new(x, c.top() + 38.0), g, INK);
+        let b = Rect::from_min_size(Pos2::new(c.right() - 80.0, c.top() + 8.0), Vec2::new(62.0, 28.0));
+        let flip = skew_button(ui, b, if on { i18n::tr("SÍ") } else { i18n::tr("NO") }, if on { ORANGE } else { WHITE }, INK, dela(13.0), Id::new("usb_on")).clicked();
+        if need {
+            let b = Rect::from_min_size(Pos2::new(c.right() - 148.0, c.top() + 46.0), Vec2::new(130.0, 32.0));
+            if skew_button(ui, b, i18n::tr("PREPARAR USB"), ORANGE, INK, body(12.0), Id::new("usb_get")).clicked() {
+                u.fetch_tools();
+            }
+        }
+        if flip {
+            self.store.sync.cable_off = on;
+            self.save_now();
+        }
+        c.bottom() + 18.0
+    }
+
     /// Ajustes › DISPOSITIVOS.
     /// Bytes que faltan de lo que se está trayendo.
     fn lan_left(&self) -> u64 {
@@ -472,6 +575,7 @@ impl App {
 
     pub fn devices_tab(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
         self.lan_start();
+        y = self.usb_card(ui, p, inner, y);
         let card = |p: &egui::Painter, r: Rect| {
             p.rect_filled(r, 0.0, WHITE);
             p.rect_stroke(r, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);

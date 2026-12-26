@@ -62,8 +62,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
             nav_veil(ui, body, nav);
             tab_sweep(app, ui, body, t);
             nav_bar(app, ui, Rect::from_min_max(Pos2::new(full.left(), full.bottom() - NAV_H), full.max));
+            cable_bar(app, ui, full.with_max_y(full.bottom() - NAV_H));
             update_banner(app, ui, full, t);
         }
+    }
+    // en las pantallas sin barra de abajo (menos leyendo, para no tapar la página)
+    if matches!(app.screen(), Screen::Ficha(_) | Screen::Guide | Screen::Folders) {
+        cable_bar(app, ui, full.with_max_y(full.bottom() - 16.0));
     }
     peek_overlay(app, ui, full, t);
     // avisos
@@ -600,6 +605,26 @@ impl Taps {
         self.pending = false;
         self.down_pos = None;
     }
+}
+
+/// Mientras llegan archivos por USB: cuántos van, a qué velocidad y cuánto falta (arriba de la barra).
+fn cable_bar(app: &mut App, ui: &mut egui::Ui, full: Rect) {
+    use crate::i18n::tf;
+    let on = app.sync.cable_step == crate::sync_app::Cable::Copying;
+    let k = slide(ui.ctx(), Id::new("cable_slide"), on);
+    if k <= 0.0 {
+        return;
+    }
+    let i = app.sync.cable_info.lock().map(|i| i.clone()).unwrap_or_default();
+    let bar = Rect::from_min_size(Pos2::new(full.left() + 12.0, full.bottom() - 58.0 + 90.0 * (1.0 - k)), Vec2::new(full.width() - 24.0, 46.0));
+    let p = ui.painter_at(full);
+    skew_box(&p, bar.translate(Vec2::splat(3.0)), 8.0, INK, Stroke::NONE);
+    skew_box(&p, bar, 8.0, WHITE, Stroke::new(3.0, INK));
+    let f = glide(ui.ctx(), Id::new("cable_fill"), i.frac(), 6.0);
+    let fill = Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height()));
+    skew_box(&p.with_clip_rect(fill.intersect(p.clip_rect())), bar.shrink(1.5), 8.0, ORANGE, Stroke::NONE);
+    p.text(Pos2::new(bar.left() + 18.0, bar.center().y - 9.0), Align2::LEFT_CENTER, tf!("POR USB · {} DE {}", "OVER USB · {} OF {}", i.got, i.total), dela(12.0), INK);
+    p.text(Pos2::new(bar.left() + 18.0, bar.center().y + 10.0), Align2::LEFT_CENTER, i.rate_text(), body(11.0), INK);
 }
 
 /// Aviso arriba cuando salió una versión nueva: tocarlo baja el .apk; la ✕ lo esconde hasta la próxima vez.

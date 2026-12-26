@@ -127,6 +127,10 @@ pub fn set_clipboard(text: &str) -> bool {
 pub static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
 
 /// Que la pantalla no se apague (mientras trae archivos de la PC). En la compu no hace nada.
+///
+/// Ojo: con android-activity 0.6.1 esto trababa Panel para siempre ("Panel no responde") justo al empezar a
+/// traer archivos: pedía el candado de la app para escribir mientras el dibujo ya lo tenía para leer. La 0.6.2
+/// lo arregla; por eso Cargo.toml la pide como mínimo.
 pub fn keep_screen_on(on: bool) {
     #[cfg(target_os = "android")]
     {
@@ -165,8 +169,11 @@ mod android {
         // SAFETY: el puntero lo da el sistema y vive mientras viva la app
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
         let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        // La actividad (la ventana): desde android-activity 0.6.1 el contexto de arriba es la aplicación, que no
+        // tiene ventana ni link de arranque (por eso no andaba abrir Panel con el QR).
+        let raw = super::ANDROID_APP.get().map(|a| a.activity_as_ptr()).filter(|p| !p.is_null()).unwrap_or(ctx.context());
         // SAFETY: es la actividad de la app
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(raw.cast()) };
         let r = f(&mut env, &activity).map_err(|e| e.to_string());
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_clear();
