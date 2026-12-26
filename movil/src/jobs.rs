@@ -124,6 +124,8 @@ fn decode(bytes: &[u8], max_w: u32, page: bool) -> Result<Decoded, String> {
     let side = MAX_SIDE.load(Ordering::Relaxed).max(1024);
     let limit = side.min(4096);
     // el ancho que se pide, sin pasarse de lo que puede ocupar una página
+    // una página doble se lee partida al medio: cada mitad necesita su nitidez
+    let max_w = if page && crate::ui::is_double(ratio) { max_w * 2 } else { max_w };
     let k = (max_w as f64 / w as f64).min((PAGE_PIXELS / px as f64).sqrt()).min(side as f64 / w as f64).min(1.0);
     let (tw, th) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
     if th <= limit {

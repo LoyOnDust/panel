@@ -209,7 +209,7 @@ fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
                 p.text(b.center(), Align2::CENTER_CENTER, &lab, dela(13.0), if f > 0.5 { WHITE } else { INK });
             }
             None => {
-                if skew_button(ui, b, i18n::tr("⤓ ACTUALIZAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
+                if skew_button(ui, b, i18n::tr("↓ ACTUALIZAR"), INK, WHITE, dela(13.0), Id::new("cfg_upd")).clicked() {
                     app.update_start(t);
                 }
             }
@@ -305,7 +305,7 @@ fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         y += 58.0;
     }
     y += 14.0;
-    p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, format!("Panel {} · Android · barra {:.0}", if crate::update::current().is_empty() { "de prueba" } else { crate::update::current() }, crate::platform::bottom_inset_px()), body(11.0), alpha(INK, 0.6));
+    p.text(Pos2::new(area.center().x, y), Align2::CENTER_TOP, crate::update::label(), dela(14.0), INK);
     y + 30.0
 }
 
@@ -887,7 +887,7 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                     skew_box(p, b, 10.0, Color32::from_gray(225), Stroke::new(2.0, INK));
                     p.text(b.center() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, tf!("TRAYENDO {} ARCHIVOS", "GETTING {} FILES", left), dela(12.0), INK);
                     p.text(b.center() + Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, app.sync.rate.text(app.lan_left()), body(12.0), INK);
-                } else if skew_button(ui, b, &tf!("⤓ TRAER TODO · {}", "⤓ GET EVERYTHING · {}", crate::sync::size_txt(missing)), ORANGE, INK, dela(13.0), Id::new("sy_all")).clicked() {
+                } else if skew_button(ui, b, &tf!("↓ TRAER TODO · {}", "↓ GET EVERYTHING · {}", crate::sync::size_txt(missing)), ORANGE, INK, dela(13.0), Id::new("sy_all")).clicked() {
                     want_all = true;
                 }
                 y += 62.0;

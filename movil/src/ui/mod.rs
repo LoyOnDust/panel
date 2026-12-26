@@ -323,6 +323,11 @@ fn ficha_entry(app: &mut App, ui: &mut egui::Ui, full: Rect, url: &str, t: f64) 
     p.add(Shape::closed_line(pts, Stroke::new(3.0, INK)));
 }
 
+/// ¿Es una página doble? (alto / ancho: más ancha que alta)
+pub fn is_double(ratio: f32) -> bool {
+    ratio < 0.9
+}
+
 /// Un renglón de texto que se corta con "…" si no entra en `max_w` (en vez de cortarse a mitad de letra).
 pub fn clip_text(p: &egui::Painter, pos: Pos2, align: Align2, txt: &str, font: egui::FontId, color: Color32, max_w: f32) {
     let fits = |s: &str| p.layout_no_wrap(s.to_string(), font.clone(), color).size().x <= max_w;
@@ -646,7 +651,7 @@ fn update_banner(app: &mut App, ui: &mut egui::Ui, full: Rect, t: f64) {
             p.with_clip_rect(fill).rect_filled(bar, 0.0, alpha(WHITE, 0.45));
             tf!("BAJANDO PANEL {} · {}%", "DOWNLOADING PANEL {} · {}%", r.tag, (f * 100.0).round())
         }
-        None => tf!("⤓ SALIÓ PANEL {} · TOCÁ PARA ACTUALIZAR", "⤓ PANEL {} IS OUT · TAP TO UPDATE", r.tag),
+        None => tf!("↓ SALIÓ PANEL {} · TOCÁ PARA ACTUALIZAR", "↓ PANEL {} IS OUT · TAP TO UPDATE", r.tag),
     };
     p.text(Pos2::new(bar.left() + 20.0, bar.center().y), Align2::LEFT_CENTER, label, dela(12.0), INK);
     let close = Rect::from_center_size(Pos2::new(bar.right() - 24.0, bar.center().y), Vec2::splat(36.0));

@@ -3,102 +3,11 @@ use crate::i18n::{self, tf};
 use crate::loader::Job;
 use crate::theme::*;
 use crate::App;
-use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, TextureId, Vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Vec2};
 
 const TABS: [&str; 8] = ["BLOQUEO", "LECTOR", "CUENTAS", "MÚSICA", "BIBLIOTECA", "FUENTES", "ATAJOS", "DISPOSITIVOS"];
 
 impl App {
-    /// Imágenes para el bloqueo: portadas de tu biblioteca + las de tu carpeta (si elegiste una).
-    fn lock_pool(&mut self) -> Vec<(TextureId, Vec2, String)> {
-        let mut v: Vec<(TextureId, Vec2, String)> = self
-            .covers
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| c.as_ref().map(|c| (c.tex.id(), c.tex.size_vec2(), self.series[i].title.clone())))
-            .collect();
-        let files = self.lock_files.clone();
-        for f in files {
-            if let Some((id, size)) = self.url_texture(&format!("file:{f}")) {
-                v.push((id, size, String::new()));
-            }
-        }
-        v
-    }
-
-    pub fn scan_lock_dir(&mut self) {
-        self.lock_files.clear();
-        if let Some(d) = &self.store.lock_images_dir {
-            if let Ok(rd) = std::fs::read_dir(d) {
-                for e in rd.flatten() {
-                    let n = e.file_name().to_string_lossy().to_string();
-                    if crate::library::is_image_name(&n) {
-                        self.lock_files.push(e.path().to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
-        self.lock_files.sort();
-        self.lock_files.truncate(60);
-    }
-
-    /// Portadas que van apareciendo con la entrada del opening.
-    fn draw_lock_covers(&mut self, p: &egui::Painter, r: Rect, t: f64, scale: f32) {
-        let pool = self.lock_pool();
-        if pool.is_empty() {
-            text(p, r.center(), Align2::CENTER_CENTER, i18n::tr("todavía no hay portadas"), dela(26.0 * scale), alpha(INK, 0.5));
-            return;
-        }
-        let every = self.store.lock_every.max(1.0) as f64;
-        let n = pool.len();
-        let slots = n.min(8);
-        let period = every * slots as f64;
-        let cycle = (t / period).floor() as usize;
-        for k in 0..slots {
-            let local = (t - k as f64 * every).rem_euclid(period);
-            let life = (every * 4.0).min(period * 0.9);
-            if local > life {
-                continue;
-            }
-            let item = (cycle * slots + k) % n;
-            let (id, size, title) = &pool[(item + k * 3) % n];
-            let seed = ((cycle * 31 + k * 17) % 97) as f32 / 97.0;
-            let seed2 = ((cycle * 13 + k * 29) % 89) as f32 / 89.0;
-            let w = (180.0 + seed * 140.0) * scale;
-            let h = w * 1.45;
-            let x = r.left() + seed2 * (r.width() - w).max(1.0);
-            let y = r.top() + ((seed * 7.3).fract()) * (r.height() - h * 0.8).max(1.0) - 20.0 * scale;
-            let a = local as f32;
-            let life = life as f32;
-            let appear = ease_out_back((a / 0.5).min(1.0));
-            let op = if a < 0.15 { a / 0.15 } else if a > life - 0.6 { ((life - a) / 0.6).max(0.0) } else { 1.0 };
-            let s = 1.3 - 0.3 * appear + 0.04 * (a / life);
-            let c = Pos2::new(x + w / 2.0, y + h / 2.0);
-            let rr = Rect::from_center_size(c, Vec2::new(w * s, h * s));
-            let pts = skew_points(rr, 28.0 * scale);
-            p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(10.0 * scale)).collect(), alpha(INK, op), Stroke::NONE));
-            image_quad(p, *id, *size, [pts[0], pts[1], pts[2], pts[3]], rr, alpha(WHITE, op));
-            p.add(Shape::closed_line(pts, Stroke::new(4.0 * scale, alpha(INK, op))));
-            if !title.is_empty() {
-                let tr = Rect::from_min_max(Pos2::new(rr.left() - 6.0, rr.bottom() - 34.0 * scale), Pos2::new(rr.right() - 10.0, rr.bottom() - 8.0 * scale));
-                p.rect_filled(tr, 0.0, alpha(INK, 0.75 * op));
-                p.text(tr.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, title, dela(16.0 * scale), alpha(WHITE, op));
-            }
-        }
-    }
-
-    pub fn lock_ui(&mut self, ui: &mut egui::Ui) {
-        let t = self.time();
-        let r = ui.max_rect();
-        let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, Color32::from_rgb(0xec, 0xec, 0xec));
-        animated_bg(&p, r, t as f32, MENU);
-        self.draw_lock_covers(&p, r, t, 1.0);
-        p.rect_filled(r, 0.0, alpha(Color32::from_rgb(0xec, 0xec, 0xec), self.store.lock_dim));
-        let now = chrono::Local::now();
-        text(&p, r.right_bottom() - Vec2::new(44.0, 60.0), Align2::RIGHT_BOTTOM, &now.format("%H:%M").to_string(), dela(58.0), INK);
-        text(&p, r.right_bottom() - Vec2::new(44.0, 34.0), Align2::RIGHT_BOTTOM, i18n::tr("mové el mouse para volver"), body(14.0), INK);
-    }
-
     pub fn settings_ui(&mut self, ui: &mut egui::Ui, a: f32) {
         let t = self.time();
         let full = ui.max_rect();
@@ -127,7 +36,7 @@ impl App {
                 let k = self.upd_progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0;
                 tf!("BAJANDO {} · {:.0}%", "DOWNLOADING {} · {:.0}%", r.tag, k)
             } else {
-                tf!("⤓ ACTUALIZAR A {}", "⤓ UPDATE TO {}", r.tag)
+                tf!("↓ ACTUALIZAR A {}", "↓ UPDATE TO {}", r.tag)
             };
             let x = if gb.right() < left.right() - 20.0 { gb.right() + 16.0 } else { tr.right() + 24.0 };
             let ub = Rect::from_min_size(Pos2::new(x, tr.center().y - 20.0), Vec2::new(lab.chars().count() as f32 * 9.0 + 40.0, 40.0));
@@ -141,12 +50,9 @@ impl App {
         // vista previa del bloqueo
         let prev = Rect::from_min_max(left.min + Vec2::new(40.0, 124.0), left.max - Vec2::new(40.0, 40.0));
         p.rect_filled(prev.translate(Vec2::splat(12.0)), 0.0, INK);
-        p.rect_filled(prev, 0.0, Color32::from_rgb(0xec, 0xec, 0xec));
         let pp = ui.painter_at(prev);
-        animated_bg(&pp, prev, t as f32, MENU);
-        self.draw_lock_covers(&pp, prev, t, 0.7);
-        pp.rect_filled(prev, 0.0, alpha(Color32::from_rgb(0xec, 0xec, 0xec), self.store.lock_dim));
-        pp.text(prev.right_bottom() - Vec2::new(24.0, 20.0), Align2::RIGHT_BOTTOM, chrono::Local::now().format("%H:%M").to_string(), dela(40.0), INK);
+        self.lock_preview(&pp, prev, t);
+
         let badge = Rect::from_min_size(prev.min + Vec2::new(18.0, 14.0), Vec2::new(340.0, 26.0));
         skew_box(&pp, badge, 10.0, ORANGE, Stroke::NONE);
         let bl = if self.store.lock_enabled { tf!("BLOQUEO · se activa a los {} min sin uso", "LOCK · turns on after {} min idle", self.store.lock_minutes) } else { i18n::tr("BLOQUEO · apagado").into() };
@@ -215,75 +121,61 @@ impl App {
         }
         match self.settings_tab {
             0 => {
-                if self.toggle_row(ui, &p, row(y), i18n::tr("Bloqueo activado"), self.store.lock_enabled, "lk_on") {
-                    self.store.lock_enabled = !self.store.lock_enabled;
-                    self.mark_dirty();
-                }
-                y += 50.0;
+                // la primera parada es "nunca": no hace falta un interruptor aparte
                 p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Activar después de"), body(16.0), INK);
-                let minus = Rect::from_min_size(Pos2::new(inner.right() - 170.0, y), Vec2::splat(34.0));
+                let minus = Rect::from_min_size(Pos2::new(inner.right() - 184.0, y), Vec2::splat(34.0));
                 let plus = Rect::from_min_size(Pos2::new(inner.right() - 34.0, y), Vec2::splat(34.0));
+                let now = if self.store.lock_enabled { self.store.lock_minutes.max(1) } else { 0 };
+                let mut mins = now;
                 if skew_button(ui, minus, "−", WHITE, INK, dela(18.0), Id::new("lk_m")).clicked() {
-                    self.store.lock_minutes = self.store.lock_minutes.saturating_sub(1).max(1);
-                    self.mark_dirty();
+                    mins = mins.saturating_sub(1);
                 }
                 if skew_button(ui, plus, "+", WHITE, INK, dela(18.0), Id::new("lk_p")).clicked() {
-                    self.store.lock_minutes = (self.store.lock_minutes + 1).min(120);
+                    mins = (mins + 1).min(120);
+                }
+                if mins != now {
+                    self.store.lock_enabled = mins > 0;
+                    self.store.lock_minutes = mins.max(1);
                     self.mark_dirty();
                 }
-                p.text(Pos2::new(inner.right() - 85.0, y + 17.0), Align2::CENTER_CENTER, format!("{} min", self.store.lock_minutes), dela(20.0), INK);
-                y += 56.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, tf!("Atenuado · {}%", "Dimmed · {}%", (self.store.lock_dim * 100.0).round()), body(16.0), INK);
-                y += 26.0;
-                let srect = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 24.0));
-                let dim = &mut self.store.lock_dim;
-                let sl = ui
-                    .scope_builder(egui::UiBuilder::new().max_rect(srect), |ui| {
-                        ui.spacing_mut().slider_width = srect.width() - 10.0;
-                        ui.add(egui::Slider::new(dim, 0.0..=0.8).show_value(false))
-                    })
-                    .inner;
-                if sl.changed() {
-                    self.mark_dirty();
-                }
-                y += 46.0;
-                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Cambiar cada"), body(16.0), INK);
-                for (k, v) in [3.0f32, 6.0, 12.0].iter().enumerate() {
-                    let r = Rect::from_min_size(Pos2::new(inner.right() - 210.0 + k as f32 * 72.0, y), Vec2::new(62.0, 32.0));
-                    let on = (self.store.lock_every - v).abs() < 0.1;
-                    if skew_button(ui, r, &format!("{v} s"), if on { ORANGE } else { WHITE }, INK, body(13.0), Id::new(("lk_e", k))).clicked() {
-                        self.store.lock_every = *v;
+                let lab = if mins == 0 { i18n::tr("NUNCA").to_string() } else { format!("{mins} min") };
+                p.text(Pos2::new(inner.right() - 92.0, y + 17.0), Align2::CENTER_CENTER, lab, dela(17.0), INK);
+                y += 60.0;
+                p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Animaciones"), body(16.0), INK);
+                p.text(row(y).right_center(), Align2::RIGHT_CENTER, i18n::tr("si elegís varias, van rotando"), body(12.0), alpha(INK, 0.6));
+                y += 42.0;
+                let bw = (inner.width() - 12.0) / 2.0;
+                for (k, name) in crate::ui_lock::LOCK_ANIMS.iter().enumerate() {
+                    let br = Rect::from_min_size(Pos2::new(inner.left() + (k % 2) as f32 * (bw + 12.0), y + (k / 2) as f32 * 58.0), Vec2::new(bw, 46.0));
+                    let on = self.store.lock_anims.contains(&(k as u8));
+                    if skew_button(ui, br, i18n::tr(name), if on { ORANGE } else { WHITE }, INK, dela(14.0), Id::new(("lk_an", k))).clicked() {
+                        if !on {
+                            self.store.lock_anims.push(k as u8);
+                        } else if self.store.lock_anims.len() > 1 {
+                            // siempre queda al menos una
+                            self.store.lock_anims.retain(|a| *a != k as u8);
+                        }
+                        // la tocaste: se ve al lado
+                        self.lock_show = Some((k as u8, t));
                         self.mark_dirty();
                     }
                 }
-                y += 56.0;
-                p.text(row(y).left_top(), Align2::LEFT_TOP, i18n::tr("Qué mostrar: portadas de tu biblioteca"), body(16.0), INK);
-                y += 26.0;
-                let dir = self.store.lock_images_dir.as_ref().map(|d| tf!("+ tus imágenes: {}", "+ your images: {}", d.display())).unwrap_or_else(|| i18n::tr("+ una carpeta con tus imágenes (opcional)").into());
-                p.text(row(y).left_top(), Align2::LEFT_TOP, dir, body(13.0), INK);
-                y += 30.0;
-                let b = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(200.0, 38.0));
-                if skew_button(ui, b, i18n::tr("ELEGIR CARPETA"), ORANGE, INK, body(14.0), Id::new("lk_dir")).clicked() {
-                    if let Some(d) = rfd::FileDialog::new().set_title(i18n::tr("Imágenes para el bloqueo")).pick_folder() {
-                        self.store.lock_images_dir = Some(d);
-                        self.scan_lock_dir();
-                        self.save_now();
+                // cada cuánto cae o aparece una (solo donde eso pasa: PILA y COLLAGE)
+                y += crate::ui_lock::LOCK_ANIMS.len().div_ceil(2) as f32 * 58.0 + 14.0;
+                if let Some(a) = [1u8, 0].into_iter().find(|a| self.store.lock_anims.contains(a)) {
+                    p.text(row(y).left_center(), Align2::LEFT_CENTER, i18n::tr("Velocidad"), body(16.0), INK);
+                    p.text(row(y).right_center(), Align2::RIGHT_CENTER, i18n::tr("cada cuánto cae o aparece un manga"), body(12.0), alpha(INK, 0.6));
+                    y += 42.0;
+                    let bw = (inner.width() - 24.0) / 3.0;
+                    for (k, name) in crate::ui_lock::LOCK_SPEEDS.iter().enumerate() {
+                        let br = Rect::from_min_size(Pos2::new(inner.left() + k as f32 * (bw + 12.0), y), Vec2::new(bw, 42.0));
+                        let on = self.store.lock_speed as usize == k;
+                        if skew_button(ui, br, i18n::tr(name), if on { ORANGE } else { WHITE }, INK, dela(13.0), Id::new(("lk_sp", k))).clicked() && !on {
+                            self.store.lock_speed = k as u8;
+                            self.lock_show = Some((a, t));
+                            self.mark_dirty();
+                        }
                     }
-                }
-                if self.store.lock_images_dir.is_some() {
-                    let b2 = Rect::from_min_size(Pos2::new(inner.left() + 216.0, y), Vec2::new(120.0, 38.0));
-                    if skew_button(ui, b2, i18n::tr("QUITAR"), WHITE, INK, body(14.0), Id::new("lk_dir_x")).clicked() {
-                        self.store.lock_images_dir = None;
-                        self.scan_lock_dir();
-                        self.save_now();
-                    }
-                }
-                y += 60.0;
-                let b3 = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(220.0, 38.0));
-                if skew_button(ui, b3, i18n::tr("PROBAR BLOQUEO"), INK, WHITE, body(14.0), Id::new("lk_try")).clicked() {
-                    self.settings_open = false;
-                    self.locked = true;
-                    self.lock_time = t;
                 }
             }
             1 => {
@@ -463,6 +355,7 @@ impl App {
             }
         }
         p.text(Pos2::new(inner.left(), inner.bottom()), Align2::LEFT_BOTTOM, i18n::tr("Se guarda solo · F3 o Esc para volver"), body(12.0), INK);
+        p.text(inner.right_bottom(), Align2::RIGHT_BOTTOM, crate::update::label(), dela(13.0), INK);
     }
 
     fn music_settings(&mut self, ui: &mut egui::Ui, p: &egui::Painter, inner: Rect, mut y: f32) {
@@ -1057,7 +950,7 @@ impl App {
         }
         y += 44.0;
         let g = p.layout(
-            if all { i18n::tr("Toda la biblioteca: baja todos los capítulos de todos tus mangas (primero los de LEYENDO) y no borra nada. Ocupa mucho: subí el límite.") } else { i18n::tr("Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ⤓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.") }.to_string(),
+            if all { i18n::tr("Toda la biblioteca: baja todos los capítulos de todos tus mangas (primero los de LEYENDO) y no borra nada. Ocupa mucho: subí el límite.") } else { i18n::tr("Baja lo que te falta leer de los mangas en LEYENDO (comprimido, a una carpeta escondida dentro de tu biblioteca) y borra cada capítulo cuando lo terminás. La música: las playlists que marques con ↓ en Música › PLAYLISTS, a G:\\Musica; lo nuevo que les agregues se baja solo.") }.to_string(),
             body(12.0),
             INK,
             inner.width(),

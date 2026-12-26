@@ -551,7 +551,7 @@ impl App {
                     pp.rect_filled(Rect::from_min_size(rr.min, Vec2::new(5.0, rr.height())), 0.0, if *saved { ORANGE } else { YELLOW });
                     let fg = if resp.hovered() { WHITE } else { INK };
                     pp.text(rr.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, format!("▶ {name}"), body(13.0), fg);
-                    // ⤓ tener esta playlist sin internet (lo nuevo que le agregues se baja solo)
+                    // ↓ tener esta playlist sin internet (lo nuevo que le agregues se baja solo)
                     let on = self.store.offline_lists.contains(url);
                     let ob = Rect::from_min_size(Pos2::new(rr.right() - 62.0, rr.top() + 5.0), Vec2::new(26.0, 22.0));
                     let oresp = ui.interact(ob, Id::new(("m_pl_off", k)), egui::Sense::click());

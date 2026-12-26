@@ -330,10 +330,35 @@ pub const PAPER: Color32 = Color32::from_rgb(0xf6, 0xf3, 0xec);
 /// La hoja se curva (el borde de afuera va adelantado), se achica por la perspectiva, se sombrea
 /// según el ángulo y tira sombra sobre lo que tiene abajo.
 pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>, page: Rect, spine_x: f32, a: f32) {
+    leaf(p, front, back, page, spine_x, a, None);
+}
+
+/// Lo impreso en una hoja más grande que el dibujo: dónde va (con la hoja apoyada), qué tramo del ancho de la
+/// imagen es (0 a 1, para media página doble) y el color del margen.
+#[derive(Clone, Copy)]
+pub struct Print {
+    pub at: Rect,
+    pub u: (f32, f32),
+    pub paper: Color32,
+}
+
+/// Como `page_leaf`, con el dibujo de los dos lados puesto adentro de una hoja `page` que puede ser más grande:
+/// así dos páginas de distinto tamaño dan vuelta sobre una hoja igual.
+#[allow(dead_code)] // la usa el celu
+pub fn page_leaf_in(p: &Painter, tex: Option<TextureId>, page: Rect, print: Print, spine_x: f32, a: f32) {
+    leaf(p, tex, tex, page, spine_x, a, Some(print));
+}
+
+fn leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>, page: Rect, spine_x: f32, a: f32, print: Option<Print>) {
     use std::f32::consts::PI;
     let a = a.clamp(0.0, 2.0);
     if a <= 0.0005 {
-        if let Some(t) = front {
+        if let Some(pr) = print {
+            p.rect_filled(page, 0.0, pr.paper);
+            if let Some(t) = front {
+                p.image(t, pr.at, Rect::from_min_max(Pos2::new(pr.u.0, 0.0), Pos2::new(pr.u.1, 1.0)), WHITE);
+            }
+        } else if let Some(t) = front {
             p.image(t, page, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
         }
         return;
@@ -342,8 +367,8 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
     // de qué lado del lomo está la hoja: +1 a la derecha, -1 a la izquierda
     let out = if page.center().x >= spine_x { 1.0 } else { -1.0 };
     // N tiras a lo ancho (del lomo hacia afuera) y M renglones a lo alto
-    const N: usize = 28;
-    const M: usize = 10;
+    const N: usize = 48;
+    const M: usize = 24;
     // la curva vuelve a aparecer en la segunda vuelta (cuando se mete atrás)
     let lift = (a * PI).sin().abs();
     let base = a * PI;
@@ -389,11 +414,109 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
         }
     }
     p.add(Shape::mesh(sh));
+    // luz: de frente es más clara; de canto, más oscura (pareja de un punto a otro, sin escalones)
+    let lit = |col: Color32, th: f32| {
+        let l = 0.62 + 0.38 * th.cos().abs();
+        Color32::from_rgb((col.r() as f32 * l) as u8, (col.g() as f32 * l) as u8, (col.b() as f32 * l) as u8)
+    };
+    // el borde del papel de una cara (también alisa los dientes de arriba y de abajo)
+    let rim = |facing: bool| {
+        let st = Stroke::new(1.0, alpha(INK, 0.3 * lift));
+        let q = |c: (f32, f32, f32)| Pos2::new(c.0, c.1);
+        let side = |c: (f32, f32, f32)| (c.2.cos() > 0.0) == facing;
+        for r in [0, M] {
+            let v: Vec<Pos2> = g[r].iter().filter(|c| side(**c)).map(|c| q(*c)).collect();
+            if v.len() > 1 {
+                p.add(Shape::line(v, st));
+            }
+        }
+        let v: Vec<Pos2> = g.iter().filter(|row| side(row[N])).map(|row| q(row[N])).collect();
+        if v.len() > 1 {
+            p.add(Shape::line(v, st));
+        }
+    };
+    // la parte que se dobla para acá tira una sombrita sobre el resto de la hoja
+    let curl_shadow = || {
+        let k = (1.0 - a * 2.0).clamp(0.0, 1.0) * lift;
+        if k <= 0.0 {
+            return;
+        }
+        for s in 1..=4 {
+            let (off, c) = (Vec2::new(out * -3.0 * s as f32 * k, 2.0 * s as f32 * k), alpha(INK, 0.09 * k));
+            let mut m = Mesh::default();
+            for r in 0..M {
+                for i in 0..N {
+                    let q = [g[r][i], g[r][i + 1], g[r + 1][i], g[r + 1][i + 1]];
+                    if (q.iter().map(|c| c.2).sum::<f32>() / 4.0).cos() > 0.0 {
+                        continue;
+                    }
+                    let b = m.vertices.len() as u32;
+                    for pt in q {
+                        m.vertices.push(egui::epaint::Vertex { pos: Pos2::new(pt.0, pt.1) + off, uv: flat_uv, color: c });
+                    }
+                    m.add_triangle(b, b + 1, b + 2);
+                    m.add_triangle(b + 1, b + 2, b + 3);
+                }
+            }
+            p.add(Shape::mesh(m));
+        }
+    };
+    if let Some(pr) = print {
+        // un punto cualquiera de la hoja (d: del lomo hacia afuera; v: de arriba a abajo)
+        let at = |d: f32, v: f32| {
+            let (x, y) = (d.clamp(0.0, 1.0) * N as f32, v.clamp(0.0, 1.0) * M as f32);
+            let (i, r) = ((x as usize).min(N - 1), (y as usize).min(M - 1));
+            let (fx, fy) = (x - i as f32, y - r as f32);
+            let mix = |a: (f32, f32, f32), b: (f32, f32, f32), k: f32| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k);
+            mix(mix(g[r][i], g[r][i + 1], fx), mix(g[r + 1][i], g[r + 1][i + 1], fx), fy)
+        };
+        let d_of = |x: f32| if out > 0.0 { (x - page.left()) / w } else { (page.right() - x) / w };
+        let (dl, dr) = (d_of(pr.at.left()), d_of(pr.at.right()));
+        let (vt, vb) = ((pr.at.top() - page.top()) / page.height(), (pr.at.bottom() - page.top()) / page.height());
+        // primero la cara de frente; la parte que se dobla queda más cerca tuyo y la tapa
+        for facing in [true, false] {
+            if !facing {
+                curl_shadow();
+            }
+            let paint = |m: &mut Mesh, (d0, d1): (f32, f32), (v0, v1): (f32, f32), tint: Color32, printed: bool| {
+                for r in 0..M {
+                    for i in 0..N {
+                        let (q0, q1) = (i as f32 / N as f32, (i + 1) as f32 / N as f32);
+                        let (s0, s1) = (r as f32 / M as f32, (r + 1) as f32 / M as f32);
+                        let (da, db, va, vb) = (d0 + (d1 - d0) * q0, d0 + (d1 - d0) * q1, v0 + (v1 - v0) * s0, v0 + (v1 - v0) * s1);
+                        let c = [at(da, va), at(db, va), at(da, vb), at(db, vb)];
+                        let th = (c[0].2 + c[1].2 + c[2].2 + c[3].2) / 4.0;
+                        if (th.cos() > 0.0) != facing {
+                            continue;
+                        }
+                        // en el dorso se lee derecho igual
+                        let u = |q: f32| pr.u.0 + (pr.u.1 - pr.u.0) * if facing { q } else { 1.0 - q };
+                        let uv = |q: f32, s: f32| if printed { Pos2::new(u(q), s) } else { flat_uv };
+                        let k = m.vertices.len() as u32;
+                        for (pt, uv) in c.into_iter().zip([uv(q0, s0), uv(q1, s0), uv(q0, s1), uv(q1, s1)]) {
+                            m.vertices.push(vtx(pt, uv, lit(tint, pt.2)));
+                        }
+                        m.add_triangle(k, k + 1, k + 2);
+                        m.add_triangle(k + 1, k + 2, k + 3);
+                    }
+                }
+            };
+            let mut m = Mesh::default();
+            paint(&mut m, (0.0, 1.0), (0.0, 1.0), pr.paper, false);
+            p.add(Shape::mesh(m));
+            let mut m = front.map(Mesh::with_texture).unwrap_or_default();
+            paint(&mut m, (dl, dr), (vt, vb), if front.is_some() { WHITE } else { Color32::from_gray(34) }, front.is_some());
+            p.add(Shape::mesh(m));
+            rim(facing);
+        }
+        return;
+    }
     // la hoja, celda por celda: de frente o de dorso según para dónde mire
     let mut fm = front.map(Mesh::with_texture).unwrap_or_default();
     let mut bm = back.map(Mesh::with_texture).unwrap_or_default();
     let mut ghost = front.filter(|_| back.is_none()).map(Mesh::with_texture);
     let mut plain = Mesh::default();
+    let mut plain_f = Mesh::default();
     // coordenada de la imagen: en el frente, el lomo es el borde del lado del lomo
     let uf = |d: f32| if out > 0.0 { d } else { 1.0 - d };
     for r in 0..M {
@@ -404,28 +527,25 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
             let th = (c[0].2 + c[1].2 + c[2].2 + c[3].2) / 4.0;
             // se ve el frente si mira hacia vos (después de media vuelta se ve el dorso)
             let facing_front = th.cos() > 0.0;
-            // luz: de frente es más clara; de canto, más oscura
-            let light = 0.62 + 0.38 * th.cos().abs();
-            let shade = |col: Color32| Color32::from_rgb((col.r() as f32 * light) as u8, (col.g() as f32 * light) as u8, (col.b() as f32 * light) as u8);
             let (m, us, tint): (&mut Mesh, Option<(f32, f32)>, Color32) = if facing_front {
                 if front.is_some() {
-                    (&mut fm, Some((uf(d0), uf(d1))), shade(WHITE))
+                    (&mut fm, Some((uf(d0), uf(d1))), WHITE)
                 } else {
-                    (&mut plain, None, shade(PAPER))
+                    (&mut plain_f, None, PAPER)
                 }
             } else if back.is_some() {
                 // el dorso se ve espejado (la hoja quedó del otro lado del lomo)
-                (&mut bm, Some((1.0 - uf(d0), 1.0 - uf(d1))), shade(WHITE))
+                (&mut bm, Some((1.0 - uf(d0), 1.0 - uf(d1))), WHITE)
             } else {
-                (&mut plain, None, shade(PAPER))
+                (&mut plain, None, PAPER)
             };
             let uv = |u: f32, v: f32| if us.is_some() { Pos2::new(u, v) } else { flat_uv };
             let (u0, u1) = us.unwrap_or((0.0, 0.0));
             let k = m.vertices.len() as u32;
-            m.vertices.push(vtx(c[0], uv(u0, v0), tint));
-            m.vertices.push(vtx(c[1], uv(u1, v0), tint));
-            m.vertices.push(vtx(c[2], uv(u0, v1), tint));
-            m.vertices.push(vtx(c[3], uv(u1, v1), tint));
+            m.vertices.push(vtx(c[0], uv(u0, v0), lit(tint, c[0].2)));
+            m.vertices.push(vtx(c[1], uv(u1, v0), lit(tint, c[1].2)));
+            m.vertices.push(vtx(c[2], uv(u0, v1), lit(tint, c[2].2)));
+            m.vertices.push(vtx(c[3], uv(u1, v1), lit(tint, c[3].2)));
             m.add_triangle(k, k + 1, k + 2);
             m.add_triangle(k + 1, k + 2, k + 3);
             // en el dorso liso se trasluce un poquito lo impreso del frente
@@ -443,15 +563,22 @@ pub fn page_leaf(p: &Painter, front: Option<TextureId>, back: Option<TextureId>,
             }
         }
     }
-    // primero lo que mira para atrás (queda detrás), después lo de frente
-    for m in [plain, bm, fm].into_iter().chain(ghost) {
+    // primero la cara de frente; la parte que se dobla queda más cerca tuyo y la tapa
+    let put = |m: Mesh| {
         if !m.vertices.is_empty() {
             p.add(Shape::mesh(m));
         }
+    };
+    put(plain_f);
+    put(fm);
+    rim(true);
+    curl_shadow();
+    put(plain);
+    put(bm);
+    if let Some(m) = ghost {
+        put(m);
     }
-    // el borde del papel
-    let edge: Vec<Pos2> = (0..=M).map(|r| Pos2::new(g[r][N].0, g[r][N].1)).collect();
-    p.add(Shape::line(edge, Stroke::new(1.0, alpha(INK, 0.25 * lift))));
+    rim(false);
 }
 
 /// Página simple: cómo va la hoja según el avance `a` (0..1). Primero gira sobre el lomo y cae del otro
@@ -482,6 +609,15 @@ pub fn leaf_back(p: &Painter, cur_r: Rect, prev_r: Rect, cur: Option<TextureId>,
 /// se ven de frente).
 /// `front_r`/`back_r`: dónde va cada lado (pueden tener otro tamaño; se cambia cuando el tomo está de canto).
 pub fn tome_flip(p: &Painter, front_r: Rect, back_r: Rect, front: &[(Option<TextureId>, f32, f32)], back: &[(Option<TextureId>, f32, f32)], ang: f32) {
+    let whole = |v: &[(Option<TextureId>, f32, f32)]| v.iter().map(|&(t, a, b)| (t, a, b, (0.0, 1.0))).collect::<Vec<_>>();
+    tome_flip_uv(p, front_r, back_r, &whole(front), &whole(back), ang);
+}
+
+/// Una parte de una cara del tomo: imagen, su tramo del ancho de la hoja y qué tramo de la imagen muestra.
+pub type TomePart = (Option<TextureId>, f32, f32, (f32, f32));
+
+/// Como `tome_flip`, eligiendo qué tramo de cada imagen se ve (media página doble).
+pub fn tome_flip_uv(p: &Painter, front_r: Rect, back_r: Rect, front: &[TomePart], back: &[TomePart], ang: f32) {
     let (cos, sin) = (ang.cos(), ang.sin());
     let showing_back = cos < 0.0;
     let block = if showing_back { back_r } else { front_r };
@@ -499,9 +635,9 @@ pub fn tome_flip(p: &Painter, front_r: Rect, back_r: Rect, front: &[(Option<Text
     };
     // de atrás, lo que se ve en b (0..1 de izquierda a derecha ya dado vuelta) está en u = 1 - b
     let pieces: Vec<(Option<TextureId>, f32, f32, f32, f32)> = if showing_back {
-        back.iter().map(|&(t, b0, b1)| (t, 1.0 - b0, 1.0 - b1, 0.0, 1.0)).collect()
+        back.iter().map(|&(t, b0, b1, u)| (t, 1.0 - b0, 1.0 - b1, u.0, u.1)).collect()
     } else {
-        front.iter().map(|&(t, a0, a1)| (t, a0, a1, 0.0, 1.0)).collect()
+        front.iter().map(|&(t, a0, a1, u)| (t, a0, a1, u.0, u.1)).collect()
     };
     for (tex, ua, ub, ta, tb) in pieces {
         let base = if tex.is_some() { WHITE } else { PAPER };

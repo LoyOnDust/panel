@@ -722,7 +722,7 @@ impl App {
                                 let left = self.sync.queue.len() + self.sync.downloads.iter().filter(|d| !d.finished).count();
                                 let speed = self.sync.rate.text(self.lan_left());
                                 ui.painter().text(b.left_center(), Align2::LEFT_CENTER, tf!("TRAYENDO {} · {}", "GETTING {} · {}", left, speed), dela(14.0), INK);
-                            } else if skew_button(ui, b, &tf!("⤓ DESCARGAR TODO · {}", "⤓ DOWNLOAD EVERYTHING · {}", sync::size_txt(missing)), ORANGE, INK, body(13.0), Id::new("lan_all")).clicked() {
+                            } else if skew_button(ui, b, &tf!("↓ DESCARGAR TODO · {}", "↓ DOWNLOAD EVERYTHING · {}", sync::size_txt(missing)), ORANGE, INK, body(13.0), Id::new("lan_all")).clicked() {
                                 want = Some(None);
                             }
                         }

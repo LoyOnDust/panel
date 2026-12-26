@@ -147,9 +147,10 @@ pub struct Store {
     pub web_series: Vec<WebSeries>,
     pub lock_enabled: bool,
     pub lock_minutes: u32,
-    pub lock_dim: f32,
-    pub lock_every: f32,
-    pub lock_images_dir: Option<PathBuf>,
+    /// Qué animaciones del bloqueo van rotando (posiciones de `ui_lock::LOCK_ANIMS`).
+    pub lock_anims: Vec<u8>,
+    /// Cada cuánto cae o aparece una portada en el bloqueo: 0 lenta, 1 normal, 2 rápida.
+    pub lock_speed: u8,
     /// Sincronización con el celu (GitHub para el estado, wifi para los archivos).
     #[serde(default)]
     pub sync: crate::sync::State,
@@ -225,9 +226,8 @@ impl Default for Store {
             web_series: vec![],
             lock_enabled: true,
             lock_minutes: 5,
-            lock_dim: 0.35,
-            lock_every: 6.0,
-            lock_images_dir: None,
+            lock_anims: vec![0, 1, 2, 3, 4],
+            lock_speed: 1,
             sync: Default::default(),
         }
     }

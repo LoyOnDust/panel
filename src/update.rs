@@ -14,6 +14,11 @@ pub fn current() -> &'static str {
     }
 }
 
+/// "Panel v0.4.2", para mostrar en Ajustes.
+pub fn label() -> String {
+    format!("Panel {}", if current().is_empty() { crate::i18n::tr("de prueba") } else { current() })
+}
+
 /// La última versión publicada.
 #[derive(Clone, Debug, Default)]
 pub struct Release {

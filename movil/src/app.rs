@@ -102,6 +102,8 @@ pub struct Reader {
     pub last_t: f64,
     /// Modo páginas: la hoja que se ve (la última + 1 es la tarjeta del final).
     pub page: usize,
+    /// De una página doble partida, la mitad que se ve (0 la primera que se lee, 1 la segunda).
+    pub half: usize,
     /// Una hoja pasándose (con el dedo o sola).
     pub flip: Option<Flip>,
     /// Cuánto se corrió el dedo de costado en este arrastre.
@@ -120,11 +122,14 @@ pub struct Reader {
 
 /// Una hoja pasándose: de `from` a `to`, con `a` de 0 (apoyada) a 1 (pasada).
 pub struct Flip {
+    /// Lugares en el capítulo: página × 2, más 1 si es la segunda mitad de una doble.
     pub from: usize,
     pub to: usize,
     pub a: f32,
     /// Terminando sola: (cuándo empezó, desde, hasta).
     pub settle: Option<(f64, f32, f32)>,
+    /// Cuánto tarda en terminar sola (según la velocidad con que la soltaste).
+    pub secs: f32,
 }
 
 /// Una fila extra del inicio, de la fuente principal (RECIÉN SALIDOS, NUEVOS…).
@@ -908,6 +913,7 @@ impl App {
             over: 0.0,
             last_t: 0.0,
             page: start_page,
+            half: 0,
             flip: None,
             drag_dx: 0.0,
             pan_y: 0.0,

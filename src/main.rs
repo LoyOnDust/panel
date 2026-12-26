@@ -14,6 +14,7 @@ mod spotify;
 mod offline;
 mod net;
 mod pdf;
+mod physics;
 mod sources;
 mod ui_guide;
 mod store;
@@ -22,6 +23,7 @@ mod sync_pc;
 mod theme;
 mod ui_ficha;
 mod ui_library;
+mod ui_lock;
 mod ui_music;
 mod ui_band;
 mod ui_reader;
@@ -130,7 +132,9 @@ pub struct App {
     para_vos_retry: bool,
     pub trending_from: String,
     pub ani_busy: bool,
-    pub lock_files: Vec<String>,
+    /// Ajustes › Bloqueo: la animación que recién tocaste (y cuándo), para verla en la vista previa.
+    pub lock_show: Option<(u8, f64)>,
+    pub lock_heap: Option<ui_lock::Heap>,
     ani_queue: Vec<(String, String)>,
     genres_asked: std::collections::HashSet<i64>,
     ani_last: f64,
@@ -257,7 +261,8 @@ impl App {
             para_vos_retry: false,
             trending_from: String::new(),
             ani_busy: false,
-            lock_files: vec![],
+            lock_show: None,
+            lock_heap: None,
             ani_queue: vec![],
             ficha: None,
             details: HashMap::new(),
@@ -279,7 +284,6 @@ impl App {
             app.music.scan_local(d);
         }
         app.rescan();
-        app.scan_lock_dir();
         app.loader.send(Job::Trending);
         if app.ani_logged() {
             app.loader.send(Job::AniSync { token: app.store.anilist_token.clone(), user: app.store.anilist_user_id });
@@ -668,7 +672,7 @@ impl App {
             let k = self.upd_progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0;
             tf!("BAJANDO · {:.0}%", "DOWNLOADING · {:.0}%", k)
         } else {
-            i18n::tr("⤓ ACTUALIZAR").to_string()
+            i18n::tr("↓ ACTUALIZAR").to_string()
         };
         let b = egui::Rect::from_min_size(egui::pos2(bar.right() - 250.0, bar.top() + 8.0), egui::vec2(190.0, 34.0));
         if theme::skew_button(ui, b, &lab, theme::INK, theme::WHITE, theme::body(14.0), egui::Id::new("upd_banner_go")).clicked() && !busy {
@@ -1019,6 +1023,17 @@ impl App {
                             match image {
                                 Ok(img) => {
                                     r.splits.insert(index, ui_reader::page_parts(&img));
+                                    // un escaneo de dos páginas en una: también sus mitades, para verlo como dos hojas
+                                    let [w, h] = img.size();
+                                    if ui_reader::is_double(h as f32 / w.max(1) as f32) {
+                                        for (half, x, hw) in [(ui_reader::RIGHT, w / 2, w - w / 2), (ui_reader::LEFT, 0, w / 2)] {
+                                            let part = img.region_by_pixels([x, 0], [hw, h]);
+                                            r.splits.insert(half + index, ui_reader::page_parts(&part));
+                                            let tex = ctx.load_texture(format!("p{token}-{index}-{half}"), part, theme::SMOOTH);
+                                            theme::tex_arrived(ctx, tex.id());
+                                            r.tex.insert(half + index, tex);
+                                        }
+                                    }
                                     let tex = ctx.load_texture(format!("p{token}-{index}"), img, theme::SMOOTH);
                                     theme::tex_arrived(ctx, tex.id());
                                     let sz = tex.size_vec2();

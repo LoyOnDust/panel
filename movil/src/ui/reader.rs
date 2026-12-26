@@ -416,6 +416,7 @@ pub(super) fn switch_mode(app: &mut App, cur: usize) {
             rd.positioned = false;
         } else {
             rd.page = cur;
+            rd.half = 0;
             rd.flip = None;
         }
         rd.zoom = 1.0;
