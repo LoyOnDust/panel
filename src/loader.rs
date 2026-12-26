@@ -115,7 +115,14 @@ impl Loader {
                         import_saved(items, &have, &dtx, &ctx);
                         continue;
                     }
-                    other => run(other),
+                    other => {
+                        // un archivo dañado no puede matar al hilo: esa cosa queda como fallada y se sigue
+                        let fail = failed(&other);
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(other))).ok().or(fail) {
+                            Some(d) => d,
+                            None => continue,
+                        }
+                    }
                 };
                 if dtx.send(out).is_err() {
                     return;
@@ -134,6 +141,21 @@ impl Loader {
         let image = matches!(job, Job::CoverHd { .. } | Job::Cover { .. } | Job::CoverUrl { .. } | Job::CoverFile { .. } | Job::Url { .. });
         let _ = if image { self.images.send(job) } else { self.jobs.send(job) };
     }
+}
+
+/// Lo que se avisa si un trabajo explota.
+fn failed(job: &Job) -> Option<Done> {
+    let e = || i18n::tr("archivo dañado").to_string();
+    Some(match job {
+        Job::Pages { token, .. } => Done::Pages { token: *token, result: Err(e()) },
+        Job::Page { token, index, .. } => Done::Page { token: *token, index: *index, image: Err(e()) },
+        Job::Url { key, .. } => Done::Url { key: key.clone(), image: Err(e()) },
+        Job::WcSearch { token, offset, .. } => Done::WcSearch { token: *token, offset: *offset, result: Err(e()) },
+        Job::Details { key, .. } => Done::Details { key: key.clone(), result: Err(e()) },
+        Job::SrcInstall { .. } => Done::SrcInstalled(Err(e())),
+        Job::RepoFetch { loc } => Done::Repo { loc: loc.clone(), result: Err(e()) },
+        _ => return None,
+    })
 }
 
 fn run(job: Job) -> Done {
@@ -238,7 +260,9 @@ fn decode(bytes: &[u8], max_h: u32) -> Result<ColorImage, String> {
     } else {
         img
     };
-    let rgba = img.to_rgba8();
+    // ninguna placa acepta imágenes más anchas que esto (pasarse cierra la app)
+    let img = if img.width() > 8192 { img.resize(8192, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
+    let rgba = img.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }

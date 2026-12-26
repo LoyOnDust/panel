@@ -876,7 +876,7 @@ impl App {
                 // una hoja (o su lugar mientras carga)
                 let flat = |idx: usize, pr: Rect| match rd.tex.get(&idx) {
                     Some(tx) => {
-                        p.image(tx.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                        page_in(&p, tx.id(), pr, 1.0);
                     }
                     None => {
                         p.rect_filled(pr, 0.0, PAPER);
@@ -984,7 +984,7 @@ impl App {
                     let pr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
                     match rd.tex.get(&idx) {
                         Some(tx) => {
-                            p.image(tx.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), alpha(WHITE, op));
+                            page_in(&p, tx.id(), pr, op);
                         }
                         None => {
                             p.rect_filled(pr, 0.0, alpha(Color32::from_rgb(0xff, 0xfe, 0xfb), op));
@@ -1460,7 +1460,7 @@ impl App {
                 }
                 match rd.tex.get(&i) {
                     Some(tx) => {
-                        p.image(tx.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                        page_in(&p, tx.id(), r, 1.0);
                     }
                     None => {
                         p.rect_filled(r, 0.0, Color32::from_rgb(0xff, 0xfe, 0xfb));
@@ -2195,10 +2195,10 @@ impl App {
                 let active = (k == 0 && pop == 4) || (k == 1 && self.music_open) || (k == 2 && pop == 3);
                 let r = Rect::from_min_size(Pos2::new(x - (1.0 - k_show) * 50.0, y0 + k as f32 * 50.0), Vec2::new(if active { 60.0 } else { 46.0 }, 40.0));
                 let resp = ui.interact(r, Id::new(("p_tab", k)), egui::Sense::click());
-                let w = if resp.hovered() && !active { 54.0 } else { r.width() };
+                let w = glide(ui.ctx(), Id::new(("p_tab_w", k)), if resp.hovered() && !active { 54.0 } else { r.width() }, 20.0);
                 let rr = Rect::from_min_size(r.min, Vec2::new(w, 40.0));
                 p.rect_filled(rr.translate(Vec2::splat(4.0)), 0.0, INK);
-                p.rect_filled(rr, 0.0, if active { ORANGE } else { WHITE });
+                p.rect_filled(rr, 0.0, glide_color(ui.ctx(), Id::new(("p_tab_c", k)), if active { ORANGE } else { WHITE }));
                 p.rect_stroke(rr, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
                 draw_icon(&p, Pos2::new(rr.right() - 19.0, rr.center().y), name);
                 if resp.hovered() {
@@ -2245,14 +2245,19 @@ impl App {
         }
         // globito
         let pop = self.reader.as_ref().map(|r| r.pop).unwrap_or(0);
-        let (w, h) = match (pop, self.music_open) {
+        // entra deslizándose desde su señalador; al cerrarlo se dibuja un ratito más mientras se va
+        let (memo, open) = (Id::new("p_pop_last"), pop != 0 || self.music_open);
+        let k_pop = slide(ui.ctx(), Id::new("p_pop_k"), open);
+        let (pop, music) = if open { (pop, self.music_open) } else { ui.data(|d| d.get_temp(memo)).filter(|_| k_pop > 0.0).unwrap_or((pop, false)) };
+        ui.data_mut(|d| d.insert_temp(memo, (pop, music)));
+        let (w, h) = match (pop, music) {
             (_, true) => (380.0, (main.height() - 120.0).min(560.0)),
             (1, _) => (220.0, 110.0),
             (3, _) => (220.0, 150.0),
             (4, _) => (240.0, (self.series[si].chapters.len() as f32 * 28.0 + 62.0).min((main.height() - 200.0).clamp(220.0, 420.0))),
             _ => (0.0, 0.0),
         };
-        if w <= 0.0 {
+        if w <= 0.0 || !open {
             if let Some(rd) = self.reader.as_mut() {
                 rd.pop_rect = Rect::NOTHING;
             }
@@ -2270,16 +2275,23 @@ impl App {
             }
             // tapa los clics de lo que haya debajo (y la rueda ahí no mueve la página)
             let _ = ui.interact(r, Id::new("p_pop_bg"), egui::Sense::click());
-            if let Some(rd) = self.reader.as_mut() {
+            if let Some(rd) = self.reader.as_mut().filter(|_| open) {
                 rd.pop_rect = r;
             }
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+            ui.multiply_opacity(k_pop);
+            if !open {
+                ui.disable();
+            }
+            let place = r;
+            let r = r.translate(Vec2::new(-18.0 * (1.0 - k_pop), 0.0));
             let pp = ui.painter_at(r.expand(8.0));
             pp.rect_filled(r.translate(Vec2::splat(6.0)), 0.0, ORANGE);
             pp.rect_filled(r, 0.0, WHITE);
             pp.rect_stroke(r, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
             let inner = r.shrink(16.0);
             let pp = ui.painter_at(r);
-            if self.music_open {
+            if music {
                 self.music_panel(ui, &pp, inner, t);
             } else {
                 match pop {
@@ -2353,8 +2365,8 @@ impl App {
                 }
             }
             // clic afuera: se cierra (la franja abre la música, así que no cuenta)
-            let clicked_out = ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|q| !r.contains(q) && !(q.x > x - 4.0 && q.x < x + 70.0 && q.y > y0 && q.y < y0 + 250.0) && !nr.contains(q)));
-            if clicked_out && !band_over {
+            let clicked_out = ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|q| !place.contains(q) && !(q.x > x - 4.0 && q.x < x + 70.0 && q.y > y0 && q.y < y0 + 250.0) && !nr.contains(q)));
+            if open && clicked_out && !band_over {
                 self.music_open = false;
                 if let Some(rd) = self.reader.as_mut() {
                     rd.pop = 0;
@@ -2550,6 +2562,15 @@ fn draw_meter_v(p: &egui::Painter, m: Rect, pct: f32, page_now: usize, n: usize,
 
 fn meter_rect(main: Rect) -> Rect {
     Rect::from_min_max(Pos2::new(main.left() + 34.0, main.top() + 90.0), Pos2::new(main.left() + 56.0, main.bottom() - 130.0))
+}
+
+/// Una página; si recién terminó de cargar aparece de a poco sobre el papel.
+fn page_in(p: &egui::Painter, tex: egui::TextureId, r: Rect, op: f32) {
+    let k = tex_fade(p.ctx(), tex);
+    if k < 1.0 {
+        p.rect_filled(r, 0.0, alpha(PAPER, op));
+    }
+    p.image(tex, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), alpha(WHITE, op * k));
 }
 
 fn p_text_w(ui: &egui::Ui, s: &str, font: egui::FontId) -> f32 {

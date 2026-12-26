@@ -29,6 +29,9 @@ pub struct SyncUi {
     result: Slot<Result<(Doc, String, bool), String>>,
     pub err: String,
     pub login: Option<sync::DeviceCode>,
+    /// Pidiéndole el código a GitHub (de fondo).
+    pub login_busy: bool,
+    login_start: Slot<Result<sync::DeviceCode, String>>,
     login_res: Slot<Result<(String, String), String>>,
     login_cancel: Arc<AtomicBool>,
     pub host: Option<Arc<sync::Host>>,
@@ -48,6 +51,9 @@ pub struct SyncUi {
     files_slot: Slot<Result<Vec<FileEntry>, String>>,
     pub files_busy: bool,
     pub downloads: Vec<Dl>,
+    /// De esta tanda: cuántos llegaron bien y cuántos fallaron (se avisa al terminar).
+    got: usize,
+    lost: usize,
     /// Lo que falta bajar (de a uno, así no se traba el wifi).
     pub queue: std::collections::VecDeque<FileEntry>,
     /// Archivos de la lista que ya están en el teléfono.
@@ -209,12 +215,28 @@ impl App {
         });
     }
 
-    pub fn sync_login(&mut self, t: f64) {
-        if self.sync.login.is_some() {
+    pub fn sync_login(&mut self) {
+        if self.sync.login.is_some() || self.sync.login_busy {
             return;
         }
         self.sync.err.clear();
-        match sync::gh_start() {
+        self.sync.login_busy = true;
+        let (slot, ctx) = (self.sync.login_start.clone(), self.sync.ctx.clone());
+        std::thread::spawn(move || {
+            let r = sync::gh_start();
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(r);
+            }
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+    }
+
+    /// Llegó el código de GitHub: se muestra y se espera a que lo aceptes.
+    fn sync_login_go(&mut self, r: Result<sync::DeviceCode, String>, t: f64) {
+        self.sync.login_busy = false;
+        match r {
             Ok(dc) => {
                 let _ = crate::platform::open_url(&dc.uri);
                 self.sync.login = Some(dc.clone());
@@ -426,6 +448,9 @@ impl App {
                 self.lan_pair(p);
             }
         }
+        if let Some(r) = take(&self.sync.login_start) {
+            self.sync_login_go(r, t);
+        }
         if let Some(r) = take(&self.sync.login_res) {
             self.sync.login = None;
             match r {
@@ -533,12 +558,13 @@ impl App {
                 }
             }
         }
-        let mut got = false;
         for d in self.sync.downloads.iter_mut().filter(|d| d.result.is_none()) {
             if let Some(r) = take(&d.state) {
                 if r.is_ok() {
-                    got = true;
+                    self.sync.got += 1;
                     self.sync.have.insert(d.entry.rel.clone());
+                } else {
+                    self.sync.lost += 1;
                 }
                 self.sync.queued.remove(&d.entry.rel);
                 d.result = Some(r.map(|_| ()));
@@ -550,8 +576,14 @@ impl App {
             self.lan_start_dl(e);
         }
         if !self.sync.downloads.iter().any(|d| d.result.is_none()) && self.sync.queue.is_empty() {
-            if got {
+            // (se cuenta la tanda entera: si justo fallaba el último, los demás no aparecían)
+            let (got, lost) = (std::mem::take(&mut self.sync.got), std::mem::take(&mut self.sync.lost));
+            if lost > 0 {
+                self.toast(tf!("{} archivos no llegaron: tocá TRAER de nuevo", "{} files didn't arrive: tap GET again", lost), t);
+            } else if got > 0 {
                 self.toast(i18n::tr("Listo: ya está en tu biblioteca"), t);
+            }
+            if got > 0 {
                 self.scan_local();
             }
         }

@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 const IMG: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 
+/// Lo más que puede pesar una página (más que esto no es una página, es un archivo dañado).
+const MAX_PAGE_BYTES: u64 = 200 << 20;
+
 /// Una serie encontrada en tus carpetas.
 pub struct Found {
     pub title: String,
@@ -148,12 +151,21 @@ pub fn scan(dirs: &[String]) -> (Vec<Found>, Vec<String>) {
             chapters.sort_by(|a, b| natural_cmp(&a.name, &b.name));
             let title = if p.is_dir() { name } else { stem(&p) };
             // la portada: la primera página del primer capítulo
-            let cover = pages(&chapters[0].url).ok().and_then(|v| v.into_iter().next()).unwrap_or_default();
+            let cover = first_page(&chapters[0].url);
             out.push(Found { title, url: format!("local:{}", p.to_string_lossy()), cover, chapters });
         }
     }
     out.sort_by(|a, b| natural_cmp(&a.title, &b.title));
     (out, readable)
+}
+
+/// La primera página de un capítulo (para la portada). De un PDF no hace falta abrirlo: siempre es la 0.
+fn first_page(chapter_url: &str) -> String {
+    let path = chapter_url.trim_start_matches("local:");
+    if ext(Path::new(path)) == "pdf" {
+        return format!("pdf:{path}!0");
+    }
+    pages(chapter_url).ok().and_then(|v| v.into_iter().next()).unwrap_or_default()
 }
 
 /// Las páginas de un capítulo, en orden.
@@ -199,8 +211,9 @@ pub fn read(id: &str) -> Result<Vec<u8>, String> {
         let f = fs::File::open(path).map_err(|e| e.to_string())?;
         let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
         let mut e = z.by_name(entry).map_err(|e| e.to_string())?;
-        let mut buf = Vec::with_capacity(e.size() as usize);
-        e.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        // el tamaño anotado en el archivo puede ser cualquiera si está dañado: no se reserva a ciegas
+        let mut buf = Vec::with_capacity((e.size() as usize).min(32 << 20));
+        (&mut e).take(MAX_PAGE_BYTES).read_to_end(&mut buf).map_err(|e| e.to_string())?;
         return Ok(buf);
     }
     if let Some(rest) = id.strip_prefix("pdf:") {

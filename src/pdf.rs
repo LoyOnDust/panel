@@ -1,25 +1,109 @@
 //! PDF de mangas/cómics: cada página suele ser una imagen escaneada. Sacamos esa imagen tal cual
 //! (JPEG directo; si está comprimida con Flate, la armamos como PNG). Sin dependencias de C.
+//!
+//! El PDF nunca se carga entero: se lee el índice (qué páginas hay y qué imagen tiene cada una) y las
+//! imágenes quedan en el archivo hasta que se pide una página. Antes un tomo de 500 MB ocupaba más de
+//! 1 GB de memoria solo para saber cuántas páginas tenía, y en el teléfono Android cerraba Panel.
 use crate::i18n::{self, tf};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId, Reader, Stream};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-static CACHE: Mutex<Option<(PathBuf, Arc<Document>)>> = Mutex::new(None);
+/// Los índices de los últimos PDF abiertos (sin imágenes pesan muy poco). El más nuevo, al final.
+static CACHE: Mutex<Vec<(PathBuf, u64, Arc<Document>)>> = Mutex::new(Vec::new());
+const KEEP: usize = 4;
+
+/// Lo más grande que se arma de una imagen sin comprimir (en puntos): más que eso es un archivo dañado.
+const MAX_PIXELS: u64 = 60_000_000;
+
+/// El archivo "mapeado": se lee del disco solo lo que se toca, sin ocupar la memoria de Panel.
+fn map(path: &Path) -> Result<memmap2::Mmap, String> {
+    let f = std::fs::File::open(path).map_err(|e| tf!("no pude abrir el PDF: {e}", "couldn't open the PDF: {e}"))?;
+    // SAFETY: solo se lee, y Panel nunca achica un archivo ya terminado (las descargas se arman aparte y
+    // recién al final toman su nombre)
+    unsafe { memmap2::Mmap::map(&f) }.map_err(|e| tf!("no pude abrir el PDF: {e}", "couldn't open the PDF: {e}"))
+}
+
+fn reader(buffer: &[u8]) -> Reader<'_> {
+    // algunos PDF traen basura antes del encabezado, y las posiciones se cuentan desde ahí
+    let start = buffer[..buffer.len().min(1 << 20)].windows(5).position(|w| w == b"%PDF-").unwrap_or(0);
+    Reader { buffer: &buffer[start..], document: Document::new(), encryption_state: None, raw_objects: BTreeMap::new() }
+}
+
+/// Mientras se lee el índice: de cada imagen queda la descripción y se suelta el contenido.
+fn index_only(id: ObjectId, o: &mut Object) -> Option<(ObjectId, Object)> {
+    match o {
+        Object::Stream(st) => {
+            // estos traen adentro partes del índice: hacen falta enteros
+            if !st.dict.has_type(b"ObjStm") && !st.content.is_empty() {
+                // (un byte y no vacío: lo vacío se vuelve a leer del archivo)
+                st.content = vec![0];
+            }
+            Some((id, Object::Null))
+        }
+        x => Some((id, x.clone())),
+    }
+}
+
+/// ¿Tiene contraseña? Se mira antes de leerlo, al lado del índice y al final del archivo.
+fn has_password(b: &[u8]) -> bool {
+    let find = |b: &[u8], w: &[u8]| b.windows(w.len()).rposition(|x| x == w);
+    let tail = &b[b.len().saturating_sub(4096)..];
+    if find(tail, b"/Encrypt").is_some() {
+        return true;
+    }
+    let at = find(tail, b"startxref").and_then(|i| {
+        let digits: String = tail[i + 9..].iter().map(|c| *c as char).skip_while(|c| c.is_whitespace()).take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse::<usize>().ok()
+    });
+    at.and_then(|i| b.get(i..(i + 2048).min(b.len()))).is_some_and(|x| find(x, b"/Encrypt").is_some())
+}
 
 fn open(path: &Path) -> Result<Arc<Document>, String> {
-    let mut c = CACHE.lock().map_err(|_| i18n::tr("pdf ocupado"))?;
-    if let Some((p, d)) = c.as_ref() {
-        if p == path {
-            return Ok(d.clone());
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    {
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = c.iter().position(|(p, l, _)| p == path && *l == len) {
+            let it = c.remove(i);
+            let doc = it.2.clone();
+            c.push(it);
+            return Ok(doc);
         }
     }
-    let doc = Arc::new(Document::load(path).map_err(|e| tf!("no pude abrir el PDF: {e}", "couldn't open the PDF: {e}"))?);
+    let m = map(path)?;
+    if has_password(&m) {
+        return Err(i18n::tr("el PDF tiene contraseña").into());
+    }
+    let doc = reader(&m).read(Some(index_only)).map_err(|e| tf!("no pude abrir el PDF: {e}", "couldn't open the PDF: {e}"))?;
     if doc.is_encrypted() {
         return Err(i18n::tr("el PDF tiene contraseña").into());
     }
-    *c = Some((path.to_path_buf(), doc.clone()));
+    let doc = Arc::new(doc);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|(p, _, _)| p != path);
+    c.push((path.to_path_buf(), len, doc.clone()));
+    if c.len() > KEEP {
+        c.remove(0);
+    }
     Ok(doc)
+}
+
+/// Una imagen con su contenido, leída recién ahora del archivo.
+fn stream_of(path: &Path, doc: &Document, id: ObjectId) -> Result<Stream, String> {
+    let m = map(path)?;
+    let mut r = reader(&m);
+    r.document.reference_table = doc.reference_table.clone();
+    let o = r.get_object(id, &mut HashSet::new()).map_err(|e| e.to_string())?;
+    let Object::Stream(mut st) = o else { return Err(i18n::tr("imagen cortada").into()) };
+    if st.content.is_empty() {
+        // el largo venía anotado aparte
+        let len = int(doc, &st.dict, b"Length").max(0) as usize;
+        if let Some(b) = st.start_position.and_then(|s| r.buffer.get(s..s.checked_add(len)?)) {
+            st.content = b.to_vec();
+        }
+    }
+    Ok(st)
 }
 
 pub fn page_count(path: &Path) -> Result<usize, String> {
@@ -113,9 +197,9 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
     let best = ids
         .into_iter()
         .filter_map(|id| doc.get_object(id).ok().and_then(|o| o.as_stream().ok()).map(|s| (id, s)))
-        .max_by_key(|(_, s)| int(&doc, &s.dict, b"Width") * int(&doc, &s.dict, b"Height"))
+        .max_by_key(|(_, s)| int(&doc, &s.dict, b"Width").saturating_mul(int(&doc, &s.dict, b"Height")))
         .ok_or(i18n::tr("esta página no tiene imagen (¿es un PDF de texto?)"))?;
-    let st = best.1;
+    let st = &stream_of(path, &doc, best.0)?;
     let f = filters(&doc, &st.dict);
     let last = f.last().map(|s| s.as_str()).unwrap_or("");
     match last {
@@ -130,8 +214,11 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
         "JBIG2Decode" | "CCITTFaxDecode" => return Err(i18n::tr("este PDF usa compresión de fax (blanco y negro) que todavía no leo").into()),
         _ => {}
     }
-    let w = int(&doc, &st.dict, b"Width") as u32;
-    let h = int(&doc, &st.dict, b"Height") as u32;
+    let w = int(&doc, &st.dict, b"Width").clamp(0, u32::MAX as i64) as u32;
+    let h = int(&doc, &st.dict, b"Height").clamp(0, u32::MAX as i64) as u32;
+    if w == 0 || h == 0 || w as u64 * h as u64 > MAX_PIXELS {
+        return Err(i18n::tr("imagen cortada").into());
+    }
     let bpc = int(&doc, &st.dict, b"BitsPerComponent").max(1) as usize;
     let data = if f.is_empty() { st.content.clone() } else { st.decompressed_content().map_err(|e| e.to_string())? };
     let mask = st.dict.get(b"ImageMask").and_then(|o| o.as_bool()).unwrap_or(false);
@@ -145,6 +232,9 @@ pub fn page_image(path: &Path, index: usize) -> Result<Vec<u8>, String> {
         .and_then(|o| o.as_float().ok())
         .is_some_and(|v| v >= 1.0);
     let row_bytes = (w as usize * ch * bpc).div_ceil(8);
+    if data.len() < row_bytes.saturating_mul(h as usize) {
+        return Err(i18n::tr("imagen cortada").into());
+    }
     let mut rgb = image::RgbImage::new(w, h);
     for y in 0..h as usize {
         let row = data.get(y * row_bytes..(y + 1) * row_bytes).ok_or(i18n::tr("imagen cortada"))?;
@@ -218,5 +308,40 @@ mod tests {
         assert_eq!((a.width(), a.height()), (4, 6));
         let b = image::load_from_memory(&super::page_image(&p, 1).unwrap()).unwrap().to_rgb8();
         assert_eq!(b.get_pixel(1, 0).0, [128, 128, 128]);
+    }
+
+    #[test]
+    fn el_indice_no_guarda_las_imagenes() {
+        // una "foto" de 3 MB: en memoria tiene que quedar solo su descripción, y la página salir igual
+        let p = std::env::temp_dir().join("panel_test_liviano.pdf");
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let data: Vec<u8> = (0..3_000_000u32).map(|k| (k % 251) as u8).collect();
+        // el largo anotado aparte, como hacen muchos programas
+        let len = doc.add_object(Object::Integer(data.len() as i64));
+        let img = doc.add_object(Stream::new(dictionary! {"Type"=>"XObject","Subtype"=>"Image","Width"=>1000,"Height"=>3000,"ColorSpace"=>"DeviceGray","BitsPerComponent"=>8}, data));
+        if let Ok(Object::Stream(s)) = doc.get_object_mut(img) {
+            s.dict.set("Length", Object::Reference(len));
+        }
+        let page = doc.add_object(dictionary! {"Type"=>"Page","Parent"=>pages_id,"Resources"=>dictionary!{"XObject"=>dictionary!{"Im0"=>img}}});
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {"Type"=>"Pages","Kids"=>vec![Object::Reference(page)],"Count"=>1}));
+        let cat = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages_id});
+        doc.trailer.set("Root", cat);
+        doc.save(&p).unwrap();
+        let light = super::open(&p).unwrap();
+        let kept: usize = light.objects.values().filter_map(|o| o.as_stream().ok()).map(|s| s.content.len()).sum();
+        assert!(kept < 100, "quedaron {kept} bytes de imágenes en memoria");
+        let im = image::load_from_memory(&super::page_image(&p, 0).unwrap()).unwrap().to_luma8();
+        assert_eq!((im.width(), im.height()), (1000, 3000));
+        assert_eq!(im.get_pixel(7, 2).0[0], (2007 % 251) as u8);
+    }
+
+    #[test]
+    fn un_pdf_roto_da_error() {
+        let p = std::env::temp_dir().join("panel_test_roto.pdf");
+        std::fs::write(&p, b"%PDF-1.5\nesto no es un pdf").unwrap();
+        assert!(super::page_count(&p).is_err());
+        std::fs::write(&p, b"").unwrap();
+        assert!(super::page_count(&p).is_err());
     }
 }

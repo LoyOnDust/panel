@@ -652,13 +652,13 @@ impl App {
 
     /// Aviso arriba cuando salió una versión nueva, con el botón para actualizar ahí mismo.
     fn update_banner(&mut self, ui: &mut egui::Ui) {
-        if self.upd_hidden || matches!(self.screen, Screen::Reader) {
-            return;
-        }
-        let Some(r) = self.update_available() else { return };
+        let rel = self.update_available();
+        // baja desde arriba y, con la ✕, vuelve a subir
+        let k = theme::slide(ui.ctx(), egui::Id::new("upd_slide"), rel.is_some() && !self.upd_hidden && self.screen != Screen::Reader);
+        let Some(r) = rel.filter(|_| k > 0.0) else { return };
         let busy = self.upd.lock().map(|u| u.busy).unwrap_or(false);
         let full = ui.max_rect();
-        let bar = egui::Rect::from_center_size(egui::pos2(full.center().x, full.top() + 44.0), egui::vec2(560.0_f32.min(full.width() - 40.0), 50.0));
+        let bar = egui::Rect::from_center_size(egui::pos2(full.center().x, full.top() + 44.0 - 90.0 * (1.0 - k)), egui::vec2(560.0_f32.min(full.width() - 40.0), 50.0));
         let p = ui.painter().clone();
         theme::skew_box(&p, bar.translate(egui::vec2(5.0, 5.0)), 10.0, theme::INK, egui::Stroke::NONE);
         theme::skew_box(&p, bar, 10.0, theme::ORANGE, egui::Stroke::new(3.0, theme::INK));
@@ -794,6 +794,7 @@ impl App {
                 Done::Cover { series, image, color } => {
                     if let Some(i) = self.series.iter().position(|s| s.key == series) {
                         let tex = ctx.load_texture(format!("cover:{series}"), image, theme::SMOOTH);
+                        theme::tex_arrived(ctx, tex.id());
                         self.covers[i] = Some(Cover { tex, color });
                     }
                 }
@@ -801,16 +802,19 @@ impl App {
                 Done::CoverHd { key, image, banner } => {
                     if let Some(b) = banner {
                         let tex = ctx.load_texture(format!("banner:{key}"), b, theme::SMOOTH);
+                        theme::tex_arrived(ctx, tex.id());
                         self.banners.insert(key.clone(), tex);
                     }
                     if let Ok(img) = image {
                         let tex = ctx.load_texture(format!("hd:{key}"), img, theme::SMOOTH);
+                        theme::tex_arrived(ctx, tex.id());
                         self.covers_hd.insert(key, Some(tex));
                     }
                 }
                 Done::Url { key, image } => {
                     if let Ok(img) = image {
                         let tex = ctx.load_texture(key.clone(), img, theme::SMOOTH);
+                        theme::tex_arrived(ctx, tex.id());
                         self.url_tex.insert(key, Some(tex));
                     }
                 }
@@ -1015,6 +1019,7 @@ impl App {
                                 Ok(img) => {
                                     r.splits.insert(index, ui_reader::page_parts(&img));
                                     let tex = ctx.load_texture(format!("p{token}-{index}"), img, theme::SMOOTH);
+                                    theme::tex_arrived(ctx, tex.id());
                                     let sz = tex.size_vec2();
                                     r.aspects.insert(index, sz.y / sz.x.max(1.0));
                                     r.tex.insert(index, tex);
@@ -1215,18 +1220,37 @@ impl eframe::App for App {
                 Screen::Reader => self.reader_ui(ui),
                 Screen::Sources => self.sources_ui(ui),
             }
-            if self.settings_open {
-                self.settings_ui(ui);
+            // al pasar de una pantalla a otra, la nueva aparece de a poco (y no de golpe)
+            let memo = egui::Id::new("screen_at");
+            let (last, at): (u8, f64) = ctx.data(|d| d.get_temp(memo)).unwrap_or((self.screen as u8, -10.0));
+            let at = if last == self.screen as u8 { at } else { t };
+            ctx.data_mut(|d| d.insert_temp(memo, (self.screen as u8, at)));
+            let k = ((t - at) / 0.25) as f32;
+            if k < 1.0 {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, theme::alpha(theme::BG, 1.0 - theme::ease_out(k)));
             }
-            if self.guide_open {
-                self.guide_ui(ui);
+            // Ajustes y Primeros pasos entran y también se van deslizándose
+            let k = theme::slide(ctx, egui::Id::new("cfg_slide"), self.settings_open);
+            if k > 0.0 {
+                let mut over = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+                over.multiply_opacity(k);
+                self.settings_ui(&mut over, k);
+            }
+            let k = theme::slide(ctx, egui::Id::new("guide_slide"), self.guide_open);
+            if k > 0.0 {
+                let mut over = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+                over.multiply_opacity(k);
+                self.guide_ui(&mut over);
             }
             if let Some((msg, at)) = self.toast.clone() {
                 let age = (self.time() - at) as f32;
                 if age < 2.5 {
-                    let a = (2.5 - age).min(1.0);
+                    // entra saltando desde abajo y se va hundiéndose
+                    let up = theme::ease_out_back(age / 0.30);
+                    let out = ((2.5 - age) / 0.25).clamp(0.0, 1.0);
+                    let a = (age / 0.12).clamp(0.0, 1.0) * out;
                     let r = ui.max_rect();
-                    let pos = egui::pos2(r.center().x, r.bottom() - 70.0);
+                    let pos = egui::pos2(r.center().x, r.bottom() - 70.0 + 50.0 * (1.0 - up) + 14.0 * (1.0 - out));
                     let galley_rect = egui::Rect::from_center_size(pos, egui::vec2(msg.chars().count() as f32 * 10.0 + 60.0, 44.0));
                     theme::skew_box(ui.painter(), galley_rect, 12.0, theme::alpha(theme::INK, a), egui::Stroke::NONE);
                     ui.painter().text(pos, egui::Align2::CENTER_CENTER, &msg, theme::body(16.0), theme::alpha(theme::WHITE, a));

@@ -600,6 +600,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("falta yt-dlp: descargalo en F3 › Cuentas", "yt-dlp is missing: download it in F3 › Accounts"),
     ("guardado · sin internet", "saved · offline"),
     ("imagen cortada", "cut image"),
+    ("archivo dañado", "damaged file"),
     ("importación", "import"),
     ("instalando…", "installing…"),
     ("la descarga tardó demasiado", "the download took too long"),

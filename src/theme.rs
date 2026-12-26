@@ -57,6 +57,93 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Un valor que va suave hacia `target` (arranca rápido y frena llegando). Si lo que lo usa no se dibujó
+/// en el cuadro anterior, aparece directamente en su lugar: solo se anima lo que ya estabas viendo.
+/// `rate`: qué tan rápido (14 ≈ un cuarto de segundo). Se llama una vez por cuadro con cada `id`.
+pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, rate: f32) -> f32 {
+    let nr = ctx.cumulative_frame_nr();
+    let dt = ctx.input(|i| i.stable_dt).min(0.05);
+    let (mut v, last): (f32, u64) = ctx.data(|d| d.get_temp(id)).unwrap_or((target, nr));
+    if nr > last + 1 || !v.is_finite() {
+        v = target;
+    } else {
+        v += (target - v) * (1.0 - (-dt * rate).exp());
+    }
+    if (target - v).abs() < 0.002_f32.max(target.abs() * 0.0008) {
+        v = target;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (v, nr)));
+    v
+}
+
+/// Lo mismo con un color (un botón que se prende o se apaga no cambia de golpe).
+pub fn glide_color(ctx: &egui::Context, id: egui::Id, target: Color32) -> Color32 {
+    let nr = ctx.cumulative_frame_nr();
+    let dt = ctx.input(|i| i.stable_dt).min(0.05);
+    let to = target.to_array().map(|c| c as f32);
+    let (mut v, last): ([f32; 4], u64) = ctx.data(|d| d.get_temp(id)).unwrap_or((to, nr));
+    if nr > last + 1 {
+        v = to;
+    } else {
+        let k = 1.0 - (-dt * 20.0).exp();
+        for i in 0..4 {
+            v[i] += (to[i] - v[i]) * k;
+        }
+    }
+    if (0..4).all(|i| (to[i] - v[i]).abs() < 1.5) {
+        v = to;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (v, nr)));
+    let [r, g, b, a] = v.map(|c| c.round().clamp(0.0, 255.0) as u8);
+    Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+/// Anota que una imagen acaba de llegar, para que aparezca con un fundido corto.
+#[allow(dead_code)]
+pub fn tex_arrived(ctx: &egui::Context, tex: TextureId) {
+    let t = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("tex_at", tex)), t));
+}
+
+/// Cuánto se ve de una imagen recién llegada (de 0 a 1; 1 si ya estaba).
+#[allow(dead_code)]
+pub fn tex_fade(ctx: &egui::Context, tex: TextureId) -> f32 {
+    let id = egui::Id::new(("tex_at", tex));
+    let Some(at) = ctx.data(|d| d.get_temp::<f64>(id)) else { return 1.0 };
+    let k = ((ctx.input(|i| i.time) - at) / 0.25) as f32;
+    if k >= 1.0 {
+        ctx.data_mut(|d| d.remove::<f64>(id));
+        return 1.0;
+    }
+    ctx.request_repaint();
+    ease_out(k.max(0.0))
+}
+
+/// Como `image_quad`, pero si la imagen recién llega aparece de a poco sobre el color `base`.
+#[allow(dead_code)]
+pub fn image_quad_in(p: &Painter, tex: TextureId, tex_size: Vec2, pts: [Pos2; 4], r: Rect, tint: Color32, base: Color32) {
+    let k = tex_fade(p.ctx(), tex);
+    if k < 1.0 {
+        p.add(Shape::convex_polygon(pts.to_vec(), base, Stroke::NONE));
+    }
+    image_quad(p, tex, tex_size, pts, r, tint.gamma_multiply(k));
+}
+
+/// Cuánto se hunde algo que se está apretando (0 a 1, suave).
+pub fn sink(ui: &egui::Ui, resp: &egui::Response) -> f32 {
+    ui.ctx().animate_bool_with_time(resp.id.with("sink"), resp.is_pointer_button_down_on(), 0.09)
+}
+
+/// Un cartel que entra y sale deslizándose: 0 = afuera, 1 = en su lugar. Hay que preguntarlo también
+/// cuando está cerrado.
+pub fn slide(ctx: &egui::Context, id: egui::Id, open: bool) -> f32 {
+    ease_out(ctx.animate_bool_with_time(id, open, 0.24))
+}
+
 /// Paralelogramo inclinado (el "skewX" del diseño): la parte de arriba corrida a la derecha.
 pub fn skew_points(r: Rect, skew: f32) -> Vec<Pos2> {
     let s = skew / 2.0;
@@ -170,7 +257,8 @@ pub fn skew_button(ui: &mut egui::Ui, r: Rect, label: &str, fill: Color32, fg: C
     let resp = ui.interact(r, id, egui::Sense::click());
     // al apretarlo se hunde contra su sombra y al soltar vuelve (suave, en ~0,1 s)
     let k = ui.ctx().animate_bool_with_time(id.with("press"), resp.is_pointer_button_down_on(), 0.09);
-    let lift = if resp.hovered() && k < 0.01 { -3.0 } else { 0.0 };
+    let lift = -3.0 * ui.ctx().animate_bool_with_time(id.with("lift"), resp.hovered(), 0.10) * (1.0 - k);
+    let (fill, fg) = (glide_color(ui.ctx(), id.with("fill"), fill), glide_color(ui.ctx(), id.with("fg"), fg));
     let rr = r.translate(Vec2::new(3.5 * k, lift + 3.5 * k));
     let p = ui.painter();
     skew_box(p, r.translate(Vec2::splat(4.0)), 12.0, INK, Stroke::NONE);

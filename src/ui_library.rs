@@ -106,7 +106,7 @@ impl App {
     /// Dibuja una portada en un paralelogramo (o un color si todavía no cargó).
     fn draw_cover(&self, p: &egui::Painter, i: usize, pts: [Pos2; 4], bounds: Rect, tint: Color32) {
         match self.covers.get(i).and_then(|c| c.as_ref()) {
-            Some(c) => image_quad(p, c.tex.id(), c.tex.size_vec2(), pts, bounds, tint),
+            Some(c) => image_quad_in(p, c.tex.id(), c.tex.size_vec2(), pts, bounds, tint, c.color),
             None => {
                 p.add(Shape::convex_polygon(pts.to_vec(), self.cover_color(i), Stroke::NONE));
             }
@@ -135,8 +135,10 @@ impl App {
             if skew_button(ui, br, i18n::tr("VER MÁS · TODOS LOS MANGAS ▼"), INK, WHITE, dela(16.0), Id::new("vermas")).clicked() {
                 self.open_explore(t);
             }
-            if self.lib.explore {
-                self.explore(ui, main, t);
+            // Explorar sube desde abajo y, al volver, baja
+            let k = ease_out(ui.ctx().animate_bool_with_time(Id::new("explore_k"), self.lib.explore, 0.4));
+            if k > 0.0 {
+                self.explore(ui, main, t, k);
             }
         }
         let aside = Rect::from_min_max(Pos2::new(main.right(), full.top()), full.max);
@@ -229,7 +231,15 @@ impl App {
             // la elegida usa el banner ancho de AniList si existe (se ve nítido de punta a punta)
             let banner = if on && w > 700.0 { self.banners.get(&self.series[i].key).map(|b| (b.id(), b.size_vec2())) } else { None };
             match banner.or_else(|| self.cover_hd(i)) {
-                Some((id, size)) => image_quad(&p, id, size, pts, bounds, if on { WHITE } else { Color32::from_gray(205) }),
+                Some((id, size)) => {
+                    // la portada grande aparece sobre la chica (y no de golpe)
+                    let k = tex_fade(ui.ctx(), id);
+                    if k < 1.0 {
+                        self.draw_cover(&p, i, pts, bounds, WHITE);
+                    }
+                    let lit = glide(ui.ctx(), Id::new(("slice_lit", i)), if on { 255.0 } else { 205.0 }, 12.0);
+                    image_quad(&p, id, size, pts, bounds, Color32::from_gray(lit as u8).gamma_multiply(k));
+                }
                 None => self.draw_cover(&p, i, pts, bounds, WHITE),
             }
             p.add(Shape::closed_line(pts.to_vec(), Stroke::new(3.0, INK)));
@@ -512,7 +522,7 @@ impl App {
         let pts = skew_points(r, 18.0);
         p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(4.0)).collect(), INK, Stroke::NONE));
         match self.url_texture(&it.cover) {
-            Some((id, size)) => image_quad(p, id, size, [pts[0], pts[1], pts[2], pts[3]], r, WHITE),
+            Some((id, size)) => image_quad_in(p, id, size, [pts[0], pts[1], pts[2], pts[3]], r, WHITE, MENU),
             None => {
                 p.add(Shape::convex_polygon(pts.clone(), MENU, Stroke::NONE));
             }
@@ -542,8 +552,7 @@ impl App {
         }
     }
 
-    fn explore(&mut self, ui: &mut egui::Ui, main: Rect, t: f64) {
-        let a = ease_out(((t - self.lib.explore_time) / 0.45) as f32);
+    fn explore(&mut self, ui: &mut egui::Ui, main: Rect, t: f64, a: f32) {
         let r = main.translate(Vec2::new(0.0, (1.0 - a) * main.height()));
         let p = ui.painter_at(main);
         animated_bg(&p, r, t as f32, ORANGE);
@@ -661,7 +670,9 @@ impl App {
             let on = self.lib.filter == k;
             let label = if compact && !on && k > 1 { format!("{}", counts[k]) } else { format!("{name} {}", counts[k]) };
             let w = label.chars().count() as f32 * if on { 11.5 } else { 8.6 } + 28.0;
-            let h = if on { 52.0 } else { 40.0 };
+            // la elegida crece y las demás se corren, sin saltos
+            let w = glide(ui.ctx(), Id::new(("flt_w", k)), w, 18.0);
+            let h = glide(ui.ctx(), Id::new(("flt_h", k)), if on { 52.0 } else { 40.0 }, 18.0);
             let fr = Rect::from_min_size(Pos2::new(fx, head.bottom() + 18.0 + 52.0 - h), Vec2::new(w, h));
             if on {
                 skew_box(&p, fr.translate(Vec2::splat(6.0)), 12.0, INK, Stroke::NONE);
@@ -891,6 +902,7 @@ impl App {
             let resp = ui.interact(nr, Id::new(("nav", k)), egui::Sense::click());
             let fill = if *on { ORANGE } else if resp.hovered() { INK } else { Color32::TRANSPARENT };
             let fg = if resp.hovered() && !*on { WHITE } else { INK };
+            let (fill, fg) = (glide_color(ui.ctx(), Id::new(("nav_c", k)), fill), glide_color(ui.ctx(), Id::new(("nav_f", k)), fg));
             p.rect_filled(nr, 0.0, fill);
             p.text(nr.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, *name, dela(17.0), fg);
             p.text(nr.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, meta, body(12.0), fg);
@@ -946,10 +958,8 @@ impl App {
                 let n = (0..self.series.len()).filter(|&i| self.list_status(i) == *code).count();
                 let lr = Rect::from_min_size(Pos2::new(panel.left(), yy), Vec2::new(panel.width(), 30.0));
                 let resp = ui.interact(lr, Id::new(("estado", k)), egui::Sense::click());
-                if resp.hovered() {
-                    p.rect_filled(lr, 0.0, INK);
-                }
-                let fg = if resp.hovered() { WHITE } else { INK };
+                p.rect_filled(lr, 0.0, glide_color(ui.ctx(), Id::new(("est_c", k)), if resp.hovered() { INK } else { Color32::TRANSPARENT }));
+                let fg = glide_color(ui.ctx(), Id::new(("est_f", k)), if resp.hovered() { WHITE } else { INK });
                 p.rect_filled(Rect::from_min_size(lr.min, Vec2::new(6.0, lr.height())), 0.0, *col);
                 p.text(lr.left_center() + Vec2::new(16.0, 0.0), Align2::LEFT_CENTER, name, body(14.0), fg);
                 p.text(lr.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, n.to_string(), body(14.0), fg);
@@ -1008,6 +1018,7 @@ impl App {
                         _ if resp.hovered() => (alpha(INK, 0.12), INK),
                         _ => (Color32::TRANSPARENT, INK),
                     };
+                    let (fill, fg) = (glide_color(ui.ctx(), Id::new(("genre_c", k)), fill), glide_color(ui.ctx(), Id::new(("genre_f", k)), fg));
                     pp.rect_filled(lr, 0.0, fill);
                     let mark = ["", "+ ", "− "][st];
                     pp.text(lr.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("{mark}{}", genero_es(g)), body(14.0), fg);
@@ -1108,7 +1119,7 @@ impl App {
             let tr = Rect::from_min_max(Pos2::new(r.right() - w, y), Pos2::new(r.right() + 4.0, y + 46.0));
             let resp = ui.interact(tr.union(probe), Id::new(("rail", k)), egui::Sense::click());
             p.rect_filled(tr.translate(Vec2::new(-5.0, 5.0)), 0.0, INK);
-            p.rect_filled(tr, 0.0, if *on { ORANGE } else { WHITE });
+            p.rect_filled(tr, 0.0, glide_color(ui.ctx(), Id::new(("rail_c", k)), if *on { ORANGE } else { WHITE }));
             p.rect_stroke(tr, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
             let ip = Pos2::new(tr.left() + 26.0, tr.center().y);
             if k == 3 && playing {
@@ -1162,15 +1173,21 @@ impl App {
         if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
             self.lib.search_open = true;
         }
-        if self.lib.search_open {
-            let sb = Rect::from_min_size(Pos2::new(search_tab.left() - 330.0, search_tab.top() + 3.0), Vec2::new(320.0, 40.0));
+        let k = slide(ui.ctx(), Id::new("search_k"), self.lib.search_open);
+        if k > 0.0 {
+            // sale desde el señalador y se guarda ahí
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+            ui.multiply_opacity(k);
+            let mut p = p.clone();
+            p.multiply_opacity(k);
+            let sb = Rect::from_min_size(Pos2::new(search_tab.left() - 330.0 + 60.0 * (1.0 - k), search_tab.top() + 3.0), Vec2::new(320.0, 40.0));
             p.rect_filled(sb.translate(Vec2::splat(5.0)), 0.0, ORANGE);
             p.rect_filled(sb, 0.0, WHITE);
             p.rect_stroke(sb, 0.0, Stroke::new(3.0, INK), egui::StrokeKind::Inside);
             p.text(sb.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "⌕", body(18.0), INK);
             let te = egui::TextEdit::singleline(&mut self.lib.search).hint_text(tf!("Buscar en tu biblioteca y {}…", "Search your library and {}…", crate::sources::main_name())).frame(egui::Frame::NONE).font(body(15.0)).text_color(INK).id(Id::new("search"));
             let out = ui.put(sb.shrink2(Vec2::new(16.0, 8.0)).translate(Vec2::new(16.0, 0.0)), te);
-            if !out.has_focus() && ui.memory(|m| m.focused().is_none()) {
+            if self.lib.search_open && !out.has_focus() && ui.memory(|m| m.focused().is_none()) {
                 out.request_focus();
             }
             if out.changed() {

@@ -114,6 +114,15 @@ fn grid(app: &mut App, ui: &mut egui::Ui, r: Rect, items: &[Item], id: &str, scr
 }
 
 pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
+    explore_body(app, ui, r, t);
+    // los filtros suben desde abajo y bajan al cerrarse
+    let k = slide(ui.ctx(), Id::new("flt_slide"), app.explore.filters_open);
+    if k > 0.0 {
+        filters_sheet(app, ui, r, k);
+    }
+}
+
+fn explore_body(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let p = ui.painter_at(r);
     title_band(&p, r, i18n::tr("EXPLORAR"));
     let installed = sources::installed();
@@ -266,20 +275,17 @@ pub fn explore(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     if let Some(it) = hit {
         app.open_ficha(it);
     }
-    if app.explore.filters_open {
-        filters_sheet(app, ui, r);
-    }
 }
 
 /// Filtros de la fuente: tipo, estado y géneros (un toque incluye, otro excluye, otro saca).
-fn filters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect) {
+fn filters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, k: f32) {
     let Some(spec) = sources::by_id(&app.explore.src) else {
         app.explore.filters_open = false;
         return;
     };
     let p = ui.painter_at(r);
-    p.rect_filled(r, 0.0, alpha(INK, 0.55));
-    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + 70.0), r.max);
+    p.rect_filled(r, 0.0, alpha(INK, 0.55 * k));
+    let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + 70.0), r.max).translate(Vec2::new(0.0, (r.height() - 70.0) * (1.0 - k)));
     ui.interact(r, Id::new("flt_block"), egui::Sense::click_and_drag());
     p.rect_filled(sh, 0.0, BG);
     p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, ORANGE));
@@ -472,6 +478,14 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
         egui::ScrollArea::vertical().id_salt("lib_grid").auto_shrink([false, false]).show(ui, |ui| {
             let (area, _) = ui.allocate_exact_size(Vec2::new(r.width(), rows as f32 * (chh + gap + 10.0) + 30.0), egui::Sense::hover());
             let clip = ui.clip_rect();
+            // las que aparecen (al abrir, o al cambiar de filtro) entran de a una
+            let now = ui.input(|i| i.time);
+            let mem = Id::new("lib_appear");
+            let (mut seen, nr): (std::collections::HashMap<String, f64>, String) = ui.ctx().data(|d| d.get_temp(mem)).unwrap_or_default();
+            if nr != app.lib_filter {
+                seen.clear();
+            }
+            let mut fresh = 0;
             for (k, i) in order.iter().copied().enumerate() {
                 let (row, col) = (k / cols, k % cols);
                 let cr = Rect::from_min_size(Pos2::new(area.left() + 22.0 + col as f32 * (cw + gap), area.top() + 14.0 + row as f32 * (chh + gap + 10.0)), Vec2::new(cw, chh));
@@ -482,6 +496,18 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
                 let it = Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() };
                 let (n, done, new) = (s.chapters.len(), s.done, s.unread());
                 let st = app.store.ani_of(i).map(|a| a.status.clone()).unwrap_or_default();
+                let t0 = *seen.entry(it.url.clone()).or_insert_with(|| {
+                    fresh += 1;
+                    now + (fresh - 1) as f64 * 0.03
+                });
+                let e = ease_out(((now - t0) / 0.26) as f32);
+                if e < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                if e <= 0.0 {
+                    continue;
+                }
+                let cr = cr.translate(Vec2::new(0.0, 26.0 * (1.0 - e)));
                 if cover_item(app, ui, cr, &it, Id::new(("lib_c", i))).clicked() {
                     open = Some(it);
                 }
@@ -501,6 +527,7 @@ fn library(app: &mut App, ui: &mut egui::Ui, r: Rect, y0: f32) {
                     p.galley(br.min + Vec2::new(5.0, 2.0), g, INK);
                 }
             }
+            ui.ctx().data_mut(|d| d.insert_temp(mem, (seen, app.lib_filter.clone())));
         });
     });
     if let Some(it) = open {

@@ -78,6 +78,10 @@ pub struct Reader {
     /// Desplazamiento (px de pantalla), zoom y corrimiento de costado.
     pub scroll: f32,
     pub zoom: f32,
+    /// Zoom del doble toque, creciendo de a poco: (cuándo empezó, desde, hasta, alrededor de qué punto).
+    pub zoom_to: Option<(f64, f32, f32, egui::Pos2)>,
+    /// Envión de la hoja con zoom al soltarla (modo páginas).
+    pub pan_v: egui::Vec2,
     pub pan_x: f32,
     pub vel: f32,
     pub bars: bool,
@@ -173,6 +177,17 @@ pub struct App {
     pub stack: Vec<Screen>,
     pub tab: Screen,
     pub tex: HashMap<String, Tex>,
+    /// Tiras muy largas (webtoon): los pedazos en buena calidad de cada página (desde y hasta dónde van,
+    /// de 0 a 1, y la imagen cuando ya se subió a la placa).
+    pub strips: HashMap<String, Vec<(f32, f32, Option<TextureHandle>)>>,
+    /// Pedazos que esperan para subirse (de a poco, para no trabar la pantalla).
+    strip_up: std::collections::VecDeque<(String, usize, egui::ColorImage)>,
+    /// Cuándo llegó cada imagen (para que aparezca con un fundido corto).
+    pub tex_at: HashMap<String, f64>,
+    /// Pantalla nueva: cuándo empezó a entrar y de qué lado (1 = abriste algo, -1 = volviste).
+    pub nav_anim: Option<(f64, f32)>,
+    /// Dónde estabas en el cuadro anterior: (qué tan adentro, pantalla, categoría de Ajustes).
+    pub nav_last: Option<(usize, Screen, u8)>,
     /// Cuándo se usó por última vez cada portada (para soltar las que no se ven hace rato).
     pub tex_used: HashMap<String, f64>,
     pub tex_trim_at: f64,
@@ -220,6 +235,8 @@ pub struct App {
     pub upd_hidden: bool,
     pub hero: usize,
     pub hero_drag: f32,
+    /// La portada grande está volviendo sola a su lugar.
+    pub hero_back: bool,
     pub dirty: bool,
     pub save_at: f64,
     pub kb_open: bool,
@@ -231,6 +248,9 @@ pub struct App {
     pub folder: std::path::PathBuf,
     /// Lo que hay en esa carpeta (se lee una vez, no en cada cuadro): (carpeta, subcarpetas, archivos para leer, cuándo).
     pub folder_list: Option<(std::path::PathBuf, Vec<std::path::PathBuf>, usize, f64)>,
+    /// Se está mirando una carpeta (de fondo) y cuándo apareció la lista (para que entre deslizando).
+    pub folder_busy: bool,
+    pub folder_at: f64,
     /// Última vez que se preguntó si hay permiso de archivos (y la respuesta).
     pub files_ok: (f64, bool),
     pub local_busy: bool,
@@ -269,6 +289,11 @@ impl App {
             stack: vec![],
             jobs,
             tex: HashMap::new(),
+            strips: HashMap::new(),
+            strip_up: Default::default(),
+            tex_at: HashMap::new(),
+            nav_anim: None,
+            nav_last: None,
             tex_used: HashMap::new(),
             tex_trim_at: 0.0,
             details: HashMap::new(),
@@ -314,6 +339,7 @@ impl App {
             upd_hidden: false,
             hero: 0,
             hero_drag: 0.0,
+            hero_back: false,
             dirty: false,
             save_at: 0.0,
             kb_open: false,
@@ -323,6 +349,8 @@ impl App {
             home_rows: vec![],
             folder: crate::local::start_dir(),
             folder_list: None,
+            folder_busy: false,
+            folder_at: -10.0,
             files_ok: (-10.0, false),
             local_busy: false,
             offline: crate::offline::Offline::new(cc.egui_ctx.clone()),
@@ -370,9 +398,41 @@ impl App {
         old.sort_by(|a, b| a.1.total_cmp(&b.1));
         for (k, _) in old.into_iter().take(covers.saturating_sub(60)) {
             if matches!(self.tex.get(&k), Some(Tex::Ready(_))) {
-                self.tex.remove(&k);
+                self.drop_tex(&k);
                 self.tex_used.remove(&k);
             }
+        }
+    }
+
+    /// Suelta una imagen de la memoria.
+    pub fn drop_tex(&mut self, key: &str) {
+        self.tex.remove(key);
+        self.strips.remove(key);
+        self.tex_at.remove(key);
+    }
+
+    /// Cuánto se ve de una imagen recién llegada (de 0 a 1 en un ratito; 1 si ya estaba).
+    pub fn fade(&mut self, ctx: &egui::Context, key: &str) -> f32 {
+        let Some(at) = self.tex_at.get(key) else { return 1.0 };
+        let k = ((self.now - at) / 0.22) as f32;
+        if k >= 1.0 {
+            self.tex_at.remove(key);
+            return 1.0;
+        }
+        ctx.request_repaint();
+        theme::ease_out(k.max(0.0))
+    }
+
+    /// Sube a la placa los pedazos de tiras largas que esperan: `room` puntos por cuadro como mucho.
+    fn upload_strips(&mut self, ctx: &egui::Context, mut room: usize) {
+        while room > 0 {
+            let Some((key, i, img)) = self.strip_up.pop_front() else { return };
+            let Some(s) = self.strips.get_mut(&key).and_then(|v| v.get_mut(i)) else { continue };
+            room = room.saturating_sub(img.size()[0] * img.size()[1]);
+            s.2 = Some(ctx.load_texture(format!("{key}/{i}"), img, theme::SMOOTH));
+        }
+        if !self.strip_up.is_empty() {
+            ctx.request_repaint();
         }
     }
 
@@ -830,6 +890,8 @@ impl App {
             pages: None,
             scroll: 0.0,
             zoom: 1.0,
+            zoom_to: None,
+            pan_v: egui::Vec2::ZERO,
             pan_x: 0.0,
             vel: 0.0,
             bars: false,
@@ -869,7 +931,7 @@ impl App {
     fn forget_pages(&mut self, r: &Reader) {
         if let Some(Ok(pages)) = &r.pages {
             for p in pages {
-                self.tex.remove(&p.key);
+                self.drop_tex(&p.key);
             }
         }
     }
@@ -918,15 +980,38 @@ impl App {
 
     fn handle(&mut self, d: Done, t: f64, ctx: &egui::Context) {
         match d {
-            Done::Img { key, img } => {
+            Done::Folder(dir, dirs, books) => {
+                // si ya entraste a otra carpeta, esta no va
+                if dir == self.folder {
+                    let same = self.folder_list.as_ref().is_some_and(|(p, ..)| *p == dir);
+                    self.folder_list = Some((dir, dirs, books, t));
+                    if !same {
+                        self.folder_at = t;
+                    }
+                }
+                self.folder_busy = false;
+            }
+            Done::Img { key, img, strips, ratio } => {
                 // una página de un capítulo que ya se cerró no se guarda
                 if key.starts_with("pg:") && !self.tex.contains_key(&key) {
                     return;
                 }
                 match img {
                     Ok(ci) => {
-                        let ratio = ci.size()[1] as f32 / ci.size()[0].max(1) as f32;
                         let h = ctx.load_texture(&key, ci, theme::SMOOTH);
+                        self.tex_at.insert(key.clone(), t);
+                        if !strips.is_empty() {
+                            let total: usize = strips.iter().map(|s| s.size()[1]).sum::<usize>().max(1);
+                            let mut y = 0;
+                            let mut v = vec![];
+                            for (i, s) in strips.into_iter().enumerate() {
+                                let y1 = y + s.size()[1];
+                                v.push((y as f32 / total as f32, y1 as f32 / total as f32, None));
+                                self.strip_up.push_back((key.clone(), i, s));
+                                y = y1;
+                            }
+                            self.strips.insert(key.clone(), v);
+                        }
                         if let Some(r) = self.reader.as_mut() {
                             if let Some(Ok(pages)) = r.pages.as_mut() {
                                 if let Some(p) = pages.iter_mut().find(|p| p.key == key) {
@@ -1196,9 +1281,22 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let t = self.time(&ctx);
+        self.now = t;
+        // lo más grande que aguanta la placa: nada de lo que se decodifica puede pasarse (cierra la app)
+        crate::jobs::MAX_SIDE.store(ctx.input(|i| i.max_texture_side) as u32, std::sync::atomic::Ordering::Relaxed);
+        // subir imágenes a la placa tarda: unas pocas por cuadro, así lo que se mueve no pega tirones
+        let mut up = 0usize;
         while let Ok(d) = self.jobs.rx.try_recv() {
+            if let Done::Img { img: Ok(i), .. } = &d {
+                up += i.size()[0] * i.size()[1];
+            }
             self.handle(d, t, &ctx);
+            if up > 2_500_000 {
+                ctx.request_repaint();
+                break;
+            }
         }
+        self.upload_strips(&ctx, 2_500_000usize.saturating_sub(up).max(1));
         // botón "atrás" del teléfono
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
             if let Some(pk) = self.peek.as_mut() {

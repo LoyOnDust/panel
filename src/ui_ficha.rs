@@ -81,7 +81,7 @@ impl App {
             None => web.as_ref().and_then(|w| self.url_texture(&w.cover)),
         };
         match cover_tex {
-            Some((id, size)) => image_quad(p, id, size, [pts[0], pts[1], pts[2], pts[3]], cr, WHITE),
+            Some((id, size)) => image_quad_in(p, id, size, [pts[0], pts[1], pts[2], pts[3]], cr, WHITE, MENU2),
             None => {
                 p.add(Shape::convex_polygon(pts.clone(), MENU2, Stroke::NONE));
             }

@@ -3050,6 +3050,7 @@ dependencies = [
  "image",
  "lofty",
  "lopdf",
+ "memmap2",
  "qrcode",
  "rfd",
  "rodio",

@@ -78,8 +78,9 @@ impl App {
             let w = if k == 1 { bw * 1.5 } else { bw };
             let br = Rect::from_min_size(Pos2::new(x, by), Vec2::new(w, bh));
             let resp = ui.interact(br, Id::new(("pbtn", k)), egui::Sense::click());
-            let down = resp.is_pointer_button_down_on();
-            let lift = if down { 2.0 } else if resp.hovered() { -1.0 } else { 0.0 };
+            let up = ui.ctx().animate_bool_with_time(Id::new(("pbtn_h", k)), resp.hovered(), 0.10);
+            let down = sink(ui, &resp);
+            let lift = 2.0 * down - up * (1.0 - down);
             let br2 = br.translate(Vec2::new(0.0, lift));
             skew_box(p, br.translate(Vec2::splat(4.0)), 9.0, INK, Stroke::NONE);
             skew_box(p, br2, 9.0, if k == 1 { ORANGE } else { WHITE }, Stroke::new(2.5, INK));

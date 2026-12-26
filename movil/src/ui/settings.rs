@@ -79,7 +79,7 @@ fn label(p: &egui::Painter, x: f32, y: f32, txt: &str) {
 /// Una categoría del resumen: título, cómo está ahora y una flecha. Devuelve si se tocó.
 fn cat_card(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ic: &str, title: &str, summary: &str, hot: bool, id: &str) -> bool {
     let resp = ui.interact(r, Id::new(("cfg_cat", id)), egui::Sense::click());
-    let push = if resp.is_pointer_button_down_on() { 3.0 } else { 0.0 };
+    let push = 3.5 * sink(ui, &resp);
     let rr = r.translate(Vec2::splat(push));
     skew_box(p, r.translate(Vec2::splat(5.0)), 6.0, INK, Stroke::NONE);
     skew_box(p, rr, 6.0, if hot { ORANGE } else { WHITE }, Stroke::new(3.0, INK));
@@ -201,6 +201,7 @@ fn sec_resumen(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         let b = Rect::from_min_size(Pos2::new(x0 + 18.0, y + 70.0), Vec2::new(cw - 36.0, 36.0));
         match app.update_progress() {
             Some(f) => {
+                let f = glide(ui.ctx(), Id::new("cfg_upd_fill"), f, 8.0);
                 skew_box(p, b, 10.0, WHITE, Stroke::new(2.0, INK));
                 let fill = Rect::from_min_size(b.min, Vec2::new(b.width() * f, b.height()));
                 skew_box(&p.with_clip_rect(fill), b, 10.0, INK, Stroke::NONE);
@@ -379,6 +380,7 @@ fn sec_offline(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
     let bar = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 18.0));
     skew_box(p, bar, 5.0, WHITE, Stroke::new(2.0, INK));
     let k = if app.store.offline_mb == u32::MAX { 0.0 } else { (st.bytes as f32 / limit.max(1) as f32).clamp(0.0, 1.0) };
+    let k = glide(ui.ctx(), Id::new("off_fill"), k, 9.0);
     if k > 0.0 {
         skew_box(p, Rect::from_min_size(bar.min, Vec2::new(bar.width() * k, bar.height())), 5.0, ORANGE, Stroke::new(2.0, INK));
     }
@@ -595,9 +597,18 @@ fn sec_fuentes(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
         }
         y += 72.0;
         let Ok(repo) = res else { continue };
-        if !open {
+        // se despliega y se pliega deslizándose (lo de abajo se corre con ella)
+        let uk = slide(ui.ctx(), Id::new(("cfg_repo_k", &loc)), open);
+        if uk <= 0.0 {
             continue;
         }
+        let (y_top, clip0, hid) = (y, ui.clip_rect(), Id::new(("cfg_repo_hh", &loc)));
+        let full_h = ui.data(|d| d.get_temp::<f32>(hid)).unwrap_or(0.0);
+        if uk < 1.0 {
+            ui.set_clip_rect(clip0.intersect(Rect::everything_above(y_top + full_h * uk)));
+        }
+        let own = ui.painter().clone();
+        let p = &own;
         let list: Vec<_> = repo.sources.iter().filter(|e| filter.is_empty() || e.name.to_lowercase().contains(&filter) || e.lang.to_lowercase() == filter).collect();
         if list.is_empty() {
             p.text(Pos2::new(x0 + 16.0, y), Align2::LEFT_TOP, if filter.is_empty() { i18n::tr("este repositorio está vacío") } else { i18n::tr("ninguna coincide con la búsqueda") }, body(12.0), alpha(INK, 0.7));
@@ -634,6 +645,9 @@ fn sec_fuentes(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, 
             y += h + 10.0;
         }
         y += 10.0;
+        ui.set_clip_rect(clip0);
+        ui.data_mut(|d| d.insert_temp(hid, y - y_top));
+        y = y_top + (y - y_top) * uk;
     }
     if let Some(loc) = drop_repo {
         app.store.src_repos.retain(|l| l != &loc);
@@ -744,8 +758,9 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
         let (h, _) = paragraph(p, Pos2::new(ix, yy), i18n::tr("Conectalos y lo que leas en uno aparece en el otro: seguí leyendo, biblioteca y fuentes. Si solo usás Panel acá, no hace falta, no tenés que registrarte en nada."), 12.0, iw, 120.0);
         yy += h + 12.0;
         let b = Rect::from_min_size(Pos2::new(ix, yy), Vec2::new(iw, 44.0));
-        if skew_button(ui, b, i18n::tr("CONECTAR CON GITHUB"), ORANGE, INK, dela(13.0), Id::new("sy_in")).clicked() {
-            app.sync_login(t);
+        let lab = if app.sync.login_busy { i18n::tr("conectando…").to_uppercase() } else { i18n::tr("CONECTAR CON GITHUB").to_string() };
+        if skew_button(ui, b, &lab, ORANGE, INK, dela(13.0), Id::new("sy_in")).clicked() {
+            app.sync_login();
         }
         yy += 56.0;
     }
@@ -754,7 +769,8 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
         yy += h + 8.0;
     }
     // el cartel se dibuja abajo de lo de adentro: se pinta primero y lo de adentro encima
-    let c1 = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + cw, yy + 6.0));
+    // (y crece o se achica de a poco cuando cambia lo que tiene adentro)
+    let c1 = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + cw, top + glide(ui.ctx(), Id::new("sy_c1"), yy + 6.0 - top, 16.0)));
     paint_under(p, slot, c1, i18n::tr("¿Usás Panel también en la PC?"));
     y = c1.bottom() + 26.0;
 
@@ -827,11 +843,14 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
             yy += h + 8.0;
         }
     }
-    let c2 = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + cw, yy + 6.0));
+    let c2 = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + cw, top + glide(ui.ctx(), Id::new("sy_c2"), yy + 6.0 - top, 16.0)));
     paint_under(p, slot, c2, i18n::tr("Descargar archivos CBZ/CBR de la PC"));
     y = c2.bottom() + 22.0;
 
-    // ---- lista de archivos de la PC
+    // ---- lista de archivos de la PC (aparece de a poco)
+    let mut own = p.clone();
+    own.multiply_opacity(ui.ctx().animate_bool_with_time(Id::new("sy_files_k"), app.sync.files.is_some(), 0.3));
+    let p = &own;
     match app.sync.files.clone() {
         Some(Err(e)) => {
             let (h, _) = paragraph(p, Pos2::new(x0 + 4.0, y), &tf!("No se pudo hablar con la PC: {e}. ¿Panel está abierto allá y en el mismo wifi?", "Couldn't reach the PC: {e}. Is Panel open there and on the same Wi-Fi?"), 12.0, cw - 8.0, 80.0);
@@ -899,6 +918,7 @@ fn sec_dispositivo(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, area: Re
                     let got: u64 = files.iter().filter_map(|e| active.get(&e.rel)).sum::<u64>();
                     let doneb: u64 = files.iter().filter(|e| !app.sync.have.contains(&e.rel) && !app.sync.queued.contains(&e.rel)).map(|e| e.size).sum();
                     let f = ((got + doneb) as f32 / tot as f32).clamp(0.0, 1.0);
+                    let f = glide(ui.ctx(), Id::new(("sy_fill", k)), f, 7.0);
                     let bar = b.shrink2(Vec2::new(0.0, 12.0));
                     p.rect_filled(bar, 0.0, WHITE);
                     p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height())), 0.0, ORANGE);

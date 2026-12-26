@@ -34,7 +34,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
     }
     for (k, pg) in pages.iter().enumerate() {
         if (k + 5 < cur_page || k > cur_page + 5) && matches!(app.tex.get(&pg.key), Some(Tex::Ready(_))) {
-            app.tex.remove(&pg.key);
+            app.drop_tex(&pg.key);
         }
     }
     let tex_of = |app: &App, k: usize| -> Option<egui::TextureId> {
@@ -53,6 +53,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
     let mut double = false;
     let mut go_next_chapter = false;
     let mut go_prev_chapter = false;
+    let step = ui.input(|i| i.stable_dt.min(0.05));
     {
         let rd = app.reader.as_mut().unwrap();
         if rd.at_end {
@@ -66,24 +67,16 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         if (zoom_delta - 1.0).abs() > 0.0001 {
             let c = pinch_c.or(hover).unwrap_or(r.center());
             let z = (rd.zoom * zoom_delta).clamp(1.0, 4.0);
-            let k = z / rd.zoom;
-            rd.pan_x = (rd.pan_x - (c.x - r.center().x)) * k + (c.x - r.center().x);
-            rd.pan_y = (rd.pan_y - (c.y - r.center().y)) * k + (c.y - r.center().y);
-            rd.zoom = z;
+            zoom_page(rd, r, c, z);
+            rd.zoom_to = None;
+            rd.pan_v = Vec2::ZERO;
         }
         // doble toque: zoom ahí / volver a la hoja entera; un toque: barras (con zoom, un toque no hace nada)
         let tap = rd.taps.update(ui, mine);
         match tap {
             Tap::Double(c) if rd.flip.is_none() => {
-                if rd.zoom > 1.05 {
-                    rd.zoom = 1.0;
-                    rd.pan_x = 0.0;
-                    rd.pan_y = 0.0;
-                } else {
-                    rd.zoom = 2.2;
-                    rd.pan_x = -(c.x - r.center().x) * 1.2;
-                    rd.pan_y = -(c.y - r.center().y) * 1.2;
-                }
+                rd.zoom_to = Some((t, rd.zoom, if rd.zoom > 1.05 { 1.0 } else { 2.2 }, c));
+                rd.pan_v = Vec2::ZERO;
                 double = true;
             }
             Tap::Single(c) if rd.zoom <= 1.05 && rd.flip.is_none() && !super::reader::on_controls(rd, r, c) => {
@@ -92,7 +85,28 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
             }
             _ => {}
         }
+        // el zoom del doble toque crece de a poco alrededor del dedo
+        if let Some((t0, z0, z1, c)) = rd.zoom_to {
+            let k = ((t - t0) / 0.22) as f32;
+            zoom_page(rd, r, c, z0 + (z1 - z0) * ease_out(k));
+            if k >= 1.0 {
+                rd.zoom_to = None;
+            }
+            ui.ctx().request_repaint();
+        }
         let zoomed = rd.zoom > 1.02;
+        // con zoom, la hoja sigue un poco con el envión al soltarla
+        if resp.is_pointer_button_down_on() || !zoomed {
+            rd.pan_v = Vec2::ZERO;
+        } else if rd.pan_v.length() > 12.0 {
+            rd.pan_x += rd.pan_v.x * step;
+            rd.pan_y += rd.pan_v.y * step;
+            rd.pan_v *= (-4.5 * step).exp();
+            ui.ctx().request_repaint();
+        }
+        if !resp.dragged() && !resp.drag_stopped() {
+            super::reader::relax(rd, ui, step);
+        }
         if resp.drag_started() {
             rd.drag_dx = 0.0;
         }
@@ -136,11 +150,13 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
             if rd.over >= super::reader::PULL {
                 go_next_chapter = true;
             }
-            rd.over = 0.0;
             if rd.under >= super::reader::PULL {
                 go_prev_chapter = true;
             }
-            rd.under = 0.0;
+            if zoomed {
+                rd.pan_v = vel;
+            }
+            ui.ctx().request_repaint();
             if let Some(f) = rd.flip.as_mut() {
                 let toward = if rtl { vel.x } else { -vel.x };
                 let fwd = f.to > f.from;
@@ -179,7 +195,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         // para correr el borde de la hoja hacia el centro y leer cómodo los globitos de las puntas
         let base = fit(r, ratio_of(rd.page));
         let mx = ((base.width() * rd.zoom - r.width()) / 2.0).max(0.0);
-        let my = if rd.zoom > 1.01 { ((base.height() * rd.zoom - r.height()) / 2.0).max(0.0) + r.height() * 0.18 } else { 0.0 };
+        let my = if rd.zoom > 1.01 { ((base.height() * rd.zoom - r.height()) / 2.0).max(0.0) + r.height() * 0.18 * ((rd.zoom - 1.0) / 0.4).min(1.0) } else { 0.0 };
         rd.pan_x = rd.pan_x.clamp(-mx, mx);
         rd.pan_y = rd.pan_y.clamp(-my, my);
         if !zoomed && rd.flip.is_none() {
@@ -215,7 +231,20 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
         let p = ui.painter_at(r);
         match tex_of(app, k) {
             Some(id) => {
-                p.image(id, pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                let f = app.fade(ui.ctx(), &pages[k].key);
+                if f < 1.0 {
+                    p.rect_filled(pr, 0.0, Color32::from_gray(34));
+                }
+                let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                p.image(id, pr, all, alpha(WHITE, f));
+                // una tira larga con zoom: los pedazos nítidos
+                if zoom > 1.02 {
+                    for (y0, y1, part) in app.strips.get(&pages[k].key).into_iter().flatten() {
+                        if let Some(h) = part {
+                            p.image(h.id(), Rect::from_min_max(Pos2::new(pr.left(), pr.top() + pr.height() * y0), Pos2::new(pr.right(), pr.top() + pr.height() * y1)), all, alpha(WHITE, f));
+                        }
+                    }
+                }
             }
             None => {
                 p.rect_filled(pr, 0.0, Color32::from_gray(34));
@@ -223,7 +252,7 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
                 p.text(pr.center(), Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
                 p.text(pr.center() + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { i18n::tr("no cargó · tocá dos veces para reintentar") } else { i18n::tr("cargando…") }, body(12.0), alpha(WHITE, 0.5));
                 if failed && double {
-                    app.tex.remove(&pages[k].key);
+                    app.drop_tex(&pages[k].key);
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             }
@@ -325,33 +354,33 @@ pub fn paged(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64, pages: &[Page], 
     over_hint(&ui.painter_at(r), r, over, ch + 1 >= app.store.series[si].chapters.len());
     let chname = app.store.series[si].chapters.get(ch).map(|c| c.name.clone()).unwrap_or_default();
     title_card(app, ui, r, t, num, title, &chname);
-    let (bars, sheet, dir_sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet, r.dir_sheet)).unwrap_or_default();
-    if bars || page >= n {
-        if let Some(pg) = reader_bar(app, ui, r, cur.min(n.saturating_sub(1)), n, app.store.rtl, t) {
-            if let Some(rd) = app.reader.as_mut() {
-                rd.page = pg;
-                rd.flip = None;
-            }
-        }
-        if app.reader.is_none() {
-            return;
+    let show = page >= n || app.reader.as_ref().is_some_and(|r| r.bars);
+    if let Some(pg) = bars(app, ui, r, cur.min(n.saturating_sub(1)), n, app.store.rtl, t, show) {
+        if let Some(rd) = app.reader.as_mut() {
+            rd.page = pg;
+            rd.flip = None;
         }
     }
-    if sheet {
-        chapters_sheet(app, ui, r, si, ch);
-    }
-    if dir_sheet {
-        direction_sheet(app, ui, r, cur);
-    }
+    sheets(app, ui, r, si, ch, cur);
 }
 
-pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize) {
+/// Zoom de la hoja hasta `z` sin que se mueva lo que está en `c`.
+fn zoom_page(rd: &mut crate::app::Reader, r: Rect, c: Pos2, z: f32) {
+    let k = z / rd.zoom;
+    let d = c - r.center();
+    rd.pan_x = (rd.pan_x - d.x) * k + d.x;
+    rd.pan_y = (rd.pan_y - d.y) * k + d.y;
+    rd.zoom = z;
+}
+
+pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, k: f32) {
     // las opciones del lector (la ruedita): una tarjeta abajo, se sigue viendo la hoja
     let paged = app.store.paged;
     let h = if paged { 334.0 } else { 168.0 };
-    let sh = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - h), r.max);
+    let shown = glide(ui.ctx(), Id::new("dir_h"), h, 16.0) * k;
+    let sh = Rect::from_min_size(Pos2::new(r.left(), r.bottom() - shown), Vec2::new(r.width(), h.max(shown)));
     let p = ui.painter_at(r);
-    p.rect_filled(r, 0.0, alpha(INK, 0.35));
+    p.rect_filled(r, 0.0, alpha(INK, 0.35 * k));
     // tocar afuera cierra (con lo que esté elegido)
     let outside = ui.interact(r, Id::new("dir_block"), egui::Sense::click_and_drag());
     p.rect_filled(sh, 0.0, BG);
@@ -415,4 +444,4 @@ pub fn direction_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize) {
 }
 
 /// Lo que se usa del lector vertical.
-use super::reader::{chapters_sheet, end_card, over_hint, reader_bar, switch_mode, title_card, under_hint};
+use super::reader::{bars, end_card, over_hint, sheets, switch_mode, title_card, under_hint};

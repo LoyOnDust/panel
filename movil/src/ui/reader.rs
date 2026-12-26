@@ -24,7 +24,8 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             p.text(r.center(), Align2::CENTER_CENTER, tf!("trayendo las páginas{dots}", "getting the pages{dots}"), body(15.0), WHITE);
             p.text(r.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{} · {} {num}", s.title, i18n::tr("CAP")), body(12.0), alpha(WHITE, 0.6));
             ui.ctx().request_repaint();
-            reader_bar(app, ui, r, 0, 0, false, t);
+            bars(app, ui, r, 0, 0, false, t, true);
+            sheets(app, ui, r, si, ch, 0);
             let chname = s.chapters.get(ch).map(|c| c.name.clone()).unwrap_or_default();
             title_card(app, ui, r, t, &num, &s.title, &chname);
             return;
@@ -37,7 +38,8 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             if skew_button(ui, b, i18n::tr("REINTENTAR"), ORANGE, INK, dela(14.0), Id::new("rd_retry")).clicked() {
                 app.open_reader_again();
             }
-            reader_bar(app, ui, r, 0, 0, false, t);
+            bars(app, ui, r, 0, 0, false, t, true);
+            sheets(app, ui, r, si, ch, 0);
             return;
         }
         Some(Ok(v)) => v.clone(),
@@ -68,11 +70,14 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         rd.last_t = t;
         // una página de arriba cambió de alto: se corrige para que lo que estás leyendo no se mueva
         if rd.ratios.len() == n {
-            let mut fix = 0.0;
+            // (se mira dónde terminaba antes de cambiar: una tira larga al cargar crece muchísimo)
+            let (mut fix, mut end) = (0.0, 0.0);
             for k in 0..n {
-                if (rd.ratios[k] - pages[k].ratio).abs() > 0.001 && tops[k] + heights[k] <= rd.scroll + 1.0 {
+                end += rd.ratios[k] * w;
+                if (rd.ratios[k] - pages[k].ratio).abs() > 0.001 && end <= rd.scroll + 1.0 {
                     fix += (pages[k].ratio - rd.ratios[k]) * w;
                 }
+                end += GAP;
             }
             rd.scroll += fix;
         }
@@ -101,13 +106,15 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             let c = pinch_c.or(hover).unwrap_or(r.center());
             zoom_at(rd, r, c, (rd.zoom * zoom_delta).clamp(1.0, 4.0));
             rd.vel = 0.0;
+            rd.zoom_to = None;
         }
         // doble toque: zoom ahí / volver a la hoja entera; un toque: barras (con zoom, un toque no hace nada)
         let tap = rd.taps.update(ui, mine);
         match tap {
             Tap::Double(c) => {
                 let z = if rd.zoom > 1.05 { 1.0 } else { 2.2 };
-                zoom_at(rd, r, c, z);
+                rd.zoom_to = Some((t, rd.zoom, z, c));
+                rd.vel = 0.0;
                 double_at = Some(c);
             }
             // un toque sobre la barra de abajo o sobre la lista de capítulos es de ellas, no de la hoja
@@ -117,6 +124,15 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 rd.sheet = false;
             }
             _ => {}
+        }
+        // el zoom del doble toque crece de a poco alrededor del dedo
+        if let Some((t0, z0, z1, c)) = rd.zoom_to {
+            let k = ((t - t0) / 0.22) as f32;
+            zoom_at(rd, r, c, z0 + (z1 - z0) * ease_out(k));
+            if k >= 1.0 {
+                rd.zoom_to = None;
+            }
+            ui.ctx().request_repaint();
         }
         // arrastre
         if resp.dragged() && zoom_delta == 1.0 {
@@ -144,6 +160,10 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             } else {
                 rd.vel = 0.0;
             }
+            // el cartelito de "seguí tirando" se vacía de a poco al soltar
+            if !resp.drag_stopped() {
+                relax(rd, ui, dt);
+            }
         }
         // rueda (vista previa en la compu)
         if wheel.y != 0.0 && zoom_delta == 1.0 {
@@ -169,10 +189,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
             app.open_reader_at_end(si, ch - 1);
             return;
         }
-        if let Some(rd) = app.reader.as_mut() {
-            rd.over = 0.0;
-            rd.under = 0.0;
-        }
+        ui.ctx().request_repaint();
     }
 
     // ---------- dibujar las páginas ----------
@@ -194,17 +211,28 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         let key = pages[k].key.clone();
         if !near {
             // lejos: fuera de la memoria
-            if k + 6 < cur || k > cur + 6 {
-                if matches!(app.tex.get(&key), Some(Tex::Ready(_))) {
-                    app.tex.remove(&key);
-                }
+            // (las tiras largas pesan mucho: esas se sueltan apenas quedan lejos)
+            if (k + 6 < cur || k > cur + 6 || app.strips.contains_key(&key)) && matches!(app.tex.get(&key), Some(Tex::Ready(_))) {
+                app.drop_tex(&key);
             }
             continue;
         }
         let pr = Rect::from_min_size(Pos2::new(r.left() + pan_x, to_screen(tops[k])), Vec2::new(w * zoom, heights[k] * zoom));
         match app.texture(&key, &pages[k].url, max_w) {
             Some(tex) => {
-                p.image(tex.id(), pr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), WHITE);
+                let f = app.fade(ui.ctx(), &key);
+                if f < 1.0 {
+                    p.rect_filled(pr, 0.0, Color32::from_gray(34));
+                }
+                let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                p.image(tex.id(), pr, all, alpha(WHITE, f));
+                // una tira larga: encima, los pedazos nítidos que ya están y se ven
+                for (y0, y1, part) in app.strips.get(&key).into_iter().flatten() {
+                    let sr = Rect::from_min_max(Pos2::new(pr.left(), pr.top() + pr.height() * y0), Pos2::new(pr.right(), pr.top() + pr.height() * y1));
+                    if let Some(h) = part.as_ref().filter(|_| sr.intersects(r)) {
+                        p.image(h.id(), sr, all, alpha(WHITE, f));
+                    }
+                }
             }
             None => {
                 p.rect_filled(pr, 0.0, Color32::from_gray(34));
@@ -213,7 +241,7 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), dela(40.0), alpha(WHITE, 0.25));
                 p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, if failed { i18n::tr("no cargó · tocá dos veces acá para reintentar") } else { i18n::tr("cargando…") }, body(12.0), alpha(WHITE, 0.5));
                 if double_at.is_some_and(|c| failed && pr.contains(c)) {
-                    app.tex.remove(&key);
+                    app.drop_tex(&key);
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             }
@@ -256,23 +284,53 @@ pub fn reader(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     under_hint(app, &p, r, under, ch);
     let chname = s.chapters.get(ch).map(|c| c.name.clone()).unwrap_or_default();
     title_card(app, ui, r, t, &num, &s.title, &chname);
-    let (bars, sheet) = app.reader.as_ref().map(|r| (r.bars, r.sheet)).unwrap_or_default();
-    if bars {
-        if let Some(pg) = reader_bar(app, ui, r, cur, n, false, t) {
-            if let Some(rd) = app.reader.as_mut() {
-                rd.scroll = tops.get(pg).copied().unwrap_or(0.0);
-                rd.vel = 0.0;
-            }
-        }
-        if app.reader.is_none() {
-            return;
+    let show = app.reader.as_ref().is_some_and(|r| r.bars);
+    if let Some(pg) = bars(app, ui, r, cur, n, false, t, show) {
+        if let Some(rd) = app.reader.as_mut() {
+            rd.scroll = tops.get(pg).copied().unwrap_or(0.0);
+            rd.vel = 0.0;
         }
     }
-    if sheet {
-        chapters_sheet(app, ui, r, si, ch);
+    sheets(app, ui, r, si, ch, cur);
+}
+
+/// La barra de abajo, que sube y baja (nunca aparece de golpe).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bars(app: &mut App, ui: &mut egui::Ui, r: Rect, cur: usize, n: usize, rtl: bool, t: f64, show: bool) -> Option<usize> {
+    let k = slide(ui.ctx(), Id::new("rd_bars_k"), show);
+    if k <= 0.0 {
+        return None;
     }
-    if app.reader.as_ref().is_some_and(|r| r.dir_sheet) {
-        super::paged::direction_sheet(app, ui, r, cur);
+    reader_bar(app, ui, r.translate(Vec2::new(0.0, 84.0 * (1.0 - k))), cur, n, rtl, t)
+}
+
+/// La lista de capítulos y las opciones: suben desde abajo y bajan al cerrarse.
+pub(super) fn sheets(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, cur: usize) {
+    let Some((sheet, dir)) = app.reader.as_ref().map(|r| (r.sheet, r.dir_sheet)) else { return };
+    let k = slide(ui.ctx(), Id::new("rd_sheet_k"), sheet);
+    if k > 0.0 {
+        chapters_sheet(app, ui, r, si, ch, k);
+    } else {
+        // la próxima vez se abre otra vez en el capítulo donde estás
+        ui.ctx().data_mut(|d| d.remove::<bool>(Id::new("rd_sheet_pos")));
+    }
+    if app.reader.is_none() {
+        return;
+    }
+    let k = slide(ui.ctx(), Id::new("rd_dir_k"), dir);
+    if k > 0.0 {
+        super::paged::direction_sheet(app, ui, r, cur, k);
+    }
+}
+
+/// Lo que tiraste de más vuelve a cero de a poco.
+pub(super) fn relax(rd: &mut crate::app::Reader, ui: &egui::Ui, dt: f32) {
+    let k = (-dt * 13.0).exp();
+    for v in [&mut rd.over, &mut rd.under] {
+        if *v > 0.0 {
+            *v = if *v < 2.0 { 0.0 } else { *v * k };
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -438,10 +496,12 @@ pub(super) fn under_hint(app: &App, p: &egui::Painter, r: Rect, under: f32, ch: 
     let _ = app;
 }
 
-pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize) {
+fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usize, ch: usize, k: f32) {
     // más baja y translúcida: atrás se sigue viendo el manga
     let sh = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.46), Pos2::new(r.right(), r.bottom() - 70.0));
     let p = ui.painter_at(sh);
+    let place = sh;
+    let sh = sh.translate(Vec2::new(0.0, sh.height() * (1.0 - k)));
     p.rect_filled(sh, 0.0, alpha(INK, 0.72));
     p.line_segment([sh.left_top(), sh.right_top()], Stroke::new(4.0, ORANGE));
     section(&p, sh.min + Vec2::new(16.0, 14.0), i18n::tr("CAPÍTULOS"), false);
@@ -450,6 +510,7 @@ pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usiz
     let list = Rect::from_min_max(sh.min + Vec2::new(0.0, 54.0), sh.max);
     let mut pick = None;
     ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+        ui.set_clip_rect(place);
         let row_h = 48.0;
         let mut sa = egui::ScrollArea::vertical().id_salt("rd_sheet").auto_shrink([false, false]);
         if ui.ctx().data(|d| d.get_temp::<bool>(Id::new("rd_sheet_pos"))).is_none() {
@@ -467,6 +528,8 @@ pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usiz
                     continue;
                 }
                 let on = k == ch;
+                let resp = ui.interact(rr, Id::new(("rd_sh", k)), egui::Sense::click());
+                let rr = rr.translate(Vec2::splat(2.5 * sink(ui, &resp)));
                 skew_box(p, rr, 7.0, if on { ORANGE } else if k < done { Color32::from_gray(232) } else { WHITE }, Stroke::new(2.0, INK));
                 let c = &chapters[k];
                 p.text(Pos2::new(rr.left() + 16.0, rr.center().y), Align2::LEFT_CENTER, format!("{} {}", i18n::tr("CAP"), store::chapter_number(c, k)), dela(14.0), INK);
@@ -475,14 +538,13 @@ pub(super) fn chapters_sheet(app: &mut App, ui: &mut egui::Ui, r: Rect, si: usiz
                     name = name.chars().take(27).collect::<String>() + "…";
                 }
                 p.text(Pos2::new(rr.left() + 100.0, rr.center().y), Align2::LEFT_CENTER, name, body(12.0), INK);
-                if ui.interact(rr, Id::new(("rd_sh", k)), egui::Sense::click()).clicked() {
+                if resp.clicked() {
                     pick = Some(k);
                 }
             }
         });
     });
     if let Some(k) = pick {
-        ui.ctx().data_mut(|d| d.remove::<bool>(Id::new("rd_sheet_pos")));
         if k != ch {
             app.open_reader(si, k);
         } else if let Some(rd) = app.reader.as_mut() {

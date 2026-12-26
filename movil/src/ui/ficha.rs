@@ -38,9 +38,19 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             }
             p.line_segment([pts[3], pts[2]], Stroke::new(5.0, INK));
             let cr = Rect::from_min_size(Pos2::new(area.left() + 28.0, area.top() + 92.0), Vec2::new(150.0, 212.0));
-            cover(app, ui, cr, &cover_url, None, Id::new("ficha_cover"));
+            // (mientras la portada que tocaste viene volando, acá no se dibuja otra)
+            if app.ficha_from.is_none() {
+                cover(app, ui, cr, &cover_url, None, Id::new("ficha_cover"));
+            }
             // estado y capítulos al costado
             let p = ui.painter().clone();
+            // los datos que llegan aparecen de a poco, y lo de abajo se corre suave (no salta)
+            let det_k = ui.ctx().animate_bool_with_time(Id::new(("f_det", url)), det.is_some(), 0.28);
+            let moved = Id::new(("f_y", url));
+            let shown_to = area.top() + ui.data(|d| d.get_temp::<f32>(moved.with("last"))).unwrap_or(f32::MAX);
+            let plain = p.clone();
+            let mut p = p;
+            p.multiply_opacity(det_k);
             let mut y = area.top() + 110.0;
             if let Some(Ok(d)) = &det {
                 if !d.status.is_empty() {
@@ -51,6 +61,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     y += 40.0;
                 }
             }
+            let p = plain;
             if n_ch > 0 {
                 filled_num(&p, Pos2::new(cr.right() + 22.0, y), Align2::LEFT_TOP, &n_ch.to_string(), 46.0, si.map(|i| app.store.series[i].done as f32 / n_ch as f32).unwrap_or(0.0), true);
                 p.text(Pos2::new(cr.right() + 24.0, y + 56.0), Align2::LEFT_TOP, i18n::tr("CAPÍTULOS"), body(11.0), WHITE);
@@ -64,6 +75,10 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
             p.galley(Pos2::new(area.left() + 22.0, y + 11.0), g, WHITE);
             y = band.bottom() + 20.0;
             // datos
+            let mut p = p.with_clip_rect(ui.clip_rect().intersect(Rect::everything_above(shown_to)));
+            if det.is_some() {
+                p.multiply_opacity(det_k);
+            }
             if let Some(Ok(d)) = &det {
                 let mut meta = vec![];
                 if !d.kind.is_empty() {
@@ -98,7 +113,6 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                 }
             }
             // sinopsis: arriba, debajo de la portada y el título
-            let p = ui.painter().clone();
             match &det {
                 Some(Ok(d)) if !d.synopsis.trim().is_empty() => {
                     section(&p, Pos2::new(area.left() + 16.0, y), i18n::tr("SINOPSIS"), true);
@@ -122,6 +136,8 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                 _ => {}
             }
             y += 6.0;
+            y = area.top() + glide(ui.ctx(), moved, y - area.top(), 15.0);
+            ui.data_mut(|d| d.insert_temp(moved.with("last"), y - area.top()));
             // botones
             let bw = (w - 44.0 - 12.0) / 2.0;
             let b1 = Rect::from_min_size(Pos2::new(area.left() + 22.0, y), Vec2::new(bw, 50.0));
@@ -174,7 +190,8 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                     for k in 0..10 {
                         let br = Rect::from_min_size(Pos2::new(sx + k as f32 * sw, y), Vec2::new(sw - 4.0, 24.0));
                         let resp = ui.interact(br.expand(2.0), Id::new(("f_sc", k)), egui::Sense::click());
-                        skew_box(&p, br, 4.0, if (k as i64) < cur.score { Color32::from_rgb(0xff, 0xe6, 0x00) } else { WHITE }, Stroke::new(2.0, INK));
+                        let fill = glide_color(ui.ctx(), Id::new(("f_sc_c", k)), if (k as i64) < cur.score { Color32::from_rgb(0xff, 0xe6, 0x00) } else { WHITE });
+                        skew_box(&p, br, 4.0, fill, Stroke::new(2.0, INK));
                         if resp.clicked() {
                             set = Some((None, None, Some(k as i64 + 1)));
                         }
@@ -225,6 +242,7 @@ pub fn ficha(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, t: f64) {
                         }
                         let c = &v[k];
                         let resp = ui.interact(rr, Id::new(("f_ch", k)), egui::Sense::click());
+                        let rr = rr.translate(Vec2::splat(2.5 * sink(ui, &resp)));
                         let read = k < done;
                         let is_cur = k == cur;
                         let fill = if is_cur { ORANGE } else if read { Color32::from_gray(232) } else { WHITE };

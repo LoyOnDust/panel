@@ -154,6 +154,7 @@ impl App {
                         _ if resp.hovered() => (alpha(INK, 0.12), INK),
                         _ => (egui::Color32::TRANSPARENT, INK),
                     };
+                    let (fill, fg) = (glide_color(ui.ctx(), Id::new(("wg_c", k)), fill), glide_color(ui.ctx(), Id::new(("wg_f", k)), fg));
                     pp.rect_filled(lr, 0.0, fill);
                     pp.text(lr.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("{}{n}", ["", "+ ", "− "][st]), body(14.0), fg);
                     if resp.clicked() {
@@ -264,7 +265,7 @@ impl App {
         let pts = skew_points(cr, 18.0);
         pp.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(4.0)).collect(), INK, Stroke::NONE));
         match self.url_texture(&it.cover) {
-            Some((id, size)) => image_quad(pp, id, size, [pts[0], pts[1], pts[2], pts[3]], cr, WHITE),
+            Some((id, size)) => image_quad_in(pp, id, size, [pts[0], pts[1], pts[2], pts[3]], cr, WHITE, MENU),
             None => {
                 pp.add(Shape::convex_polygon(pts.clone(), MENU, Stroke::NONE));
             }
@@ -318,7 +319,8 @@ impl App {
             let on = cur == *v;
             let name = name.as_str();
             let w = name.chars().count() as f32 * if on { 13.0 } else { 9.6 } + 30.0;
-            let h = if on { 52.0 } else { 40.0 };
+            let w = glide(ui.ctx(), Id::new(("wst_w", k)), w, 18.0);
+            let h = glide(ui.ctx(), Id::new(("wst_h", k)), if on { 52.0 } else { 40.0 }, 18.0);
             let fr = Rect::from_min_size(Pos2::new(fx, top + 52.0 - h), Vec2::new(w, h));
             if on {
                 skew_box(&p, fr.translate(Vec2::splat(6.0)), 12.0, INK, Stroke::NONE);

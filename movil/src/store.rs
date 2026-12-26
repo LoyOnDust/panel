@@ -185,14 +185,29 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// Guarda de fondo: escribir en el teléfono puede tardar y, si se hace en la pantalla, se nota como un
+    /// tironcito al pasar de hoja. Un solo hilo escribe, en orden, y si se juntan varios va el último.
     pub fn save(&self) {
-        let _ = std::fs::create_dir_all(data_dir());
-        if let Ok(j) = serde_json::to_string(self) {
-            let tmp = Self::path().with_extension("tmp");
-            if std::fs::write(&tmp, j).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
-            }
-        }
+        use std::sync::mpsc::{channel, Sender};
+        static SAVER: std::sync::OnceLock<Sender<String>> = std::sync::OnceLock::new();
+        let Ok(j) = serde_json::to_string(self) else { return };
+        let tx = SAVER.get_or_init(|| {
+            let (tx, rx) = channel::<String>();
+            std::thread::spawn(move || {
+                while let Ok(mut j) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        j = newer;
+                    }
+                    let _ = std::fs::create_dir_all(data_dir());
+                    let tmp = Self::path().with_extension("tmp");
+                    if std::fs::write(&tmp, j).is_ok() {
+                        let _ = std::fs::rename(&tmp, Self::path());
+                    }
+                }
+            });
+            tx
+        });
+        let _ = tx.send(j);
     }
 
     pub fn find(&self, url: &str) -> Option<usize> {

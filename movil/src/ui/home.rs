@@ -134,7 +134,6 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let w = r.width();
     let lift = w * TAN5;
     let pts = [Pos2::new(r.left(), top), Pos2::new(r.right(), top), Pos2::new(r.right(), r.bottom() - lift), Pos2::new(r.left(), r.bottom())];
-    let bounds = Rect::from_min_max(Pos2::new(r.left(), top), Pos2::new(r.right(), r.bottom()));
     if reading.is_empty() {
         p.add(Shape::convex_polygon(pts.to_vec(), INK, Stroke::NONE));
         let has_src = !crate::sources::installed().is_empty();
@@ -151,30 +150,104 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         return;
     }
     app.hero = app.hero.min(reading.len() - 1);
-    let si = reading[app.hero];
-    let s = app.store.series[si].clone();
-    // la portada llenando la rebanada (y se corre con el dedo)
+    // la portada llenando la rebanada: sigue al dedo y al soltar termina de pasar sola a la de al lado
     let resp = ui.interact(r, Id::new("hero_swipe"), egui::Sense::click_and_drag());
-    if resp.dragged() {
+    let axis: Axis = ui.data(|d| d.get_temp(Id::new("home_axis"))).unwrap_or_default();
+    let (dt, vx) = ui.input(|i| (i.stable_dt.min(0.05), i.pointer.velocity().x));
+    if resp.dragged() && axis == Axis::Side {
         app.hero_drag += resp.drag_delta().x;
+        app.hero_back = false;
     }
     if resp.drag_stopped() {
-        if app.hero_drag < -60.0 && app.hero + 1 < reading.len() {
+        let d = app.hero_drag;
+        if (d < -60.0 || (d < -8.0 && vx < -450.0)) && app.hero + 1 < reading.len() {
             app.hero += 1;
-        } else if app.hero_drag > 60.0 && app.hero > 0 {
+            app.hero_drag += w;
+        } else if (d > 60.0 || (d > 8.0 && vx > 450.0)) && app.hero > 0 {
             app.hero -= 1;
+            app.hero_drag -= w;
         }
-        app.hero_drag = 0.0;
+        app.hero_back = true;
     }
-    let dx = app.hero_drag * 0.5;
-    let shifted = pts.map(|q| q + Vec2::new(dx, 0.0));
-    match app.cover(&s.cover) {
-        Some(tex) => image_quad(&p, tex.id(), tex.size_vec2(), shifted, bounds.translate(Vec2::new(dx, 0.0)), WHITE),
-        None => {
-            p.add(Shape::convex_polygon(shifted.to_vec(), cover_color(&s.url), Stroke::NONE));
+    if app.hero_back {
+        app.hero_drag *= (-13.0 * dt).exp();
+        if app.hero_drag.abs() < 0.6 {
+            app.hero_drag = 0.0;
+            app.hero_back = false;
         }
+        ui.ctx().request_repaint();
     }
+    // la de al lado, si se está asomando; en las puntas no hay otra: se estira y vuelve
+    let next = if app.hero_drag < 0.0 { Some(app.hero + 1).filter(|k| *k < reading.len()) } else if app.hero_drag > 0.0 { app.hero.checked_sub(1) } else { None };
+    let dx = if next.is_some() { app.hero_drag } else { app.hero_drag * 0.3 };
+    if let Some(k) = next {
+        hero_slide(app, ui, &p, r, top, reading[k], dx + if dx < 0.0 { w } else { -w });
+    }
+    let si = reading[app.hero];
+    let s = app.store.series[si].clone();
+    let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
+    hero_slide(app, ui, &p, r, top, si, dx);
     bottom_edge(&p, pts);
+    // seguir
+    let b = Rect::from_min_size(Pos2::new(r.right() - 140.0, r.top() + 262.0), Vec2::new(122.0, 44.0));
+    if skew_button(ui, b, i18n::tr("▶ SEGUIR"), ORANGE, INK, dela(14.0), Id::new("hero_go")).clicked() && !s.chapters.is_empty() {
+        app.open_reader(si, ch);
+    } else if resp.clicked() {
+        // la portada grande se achica hasta su lugar en la ficha
+        app.tapped_cover = Some(Rect::from_min_max(Pos2::new(r.left(), top), r.max));
+        app.open_ficha(Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() });
+    }
+    // puntitos
+    // con más de 8 se muestran los 8 de alrededor del actual, y los de las puntas más chicos
+    // (avisan que hay más para ese lado)
+    let len = reading.len();
+    let n = len.min(8);
+    if n < 2 {
+        return;
+    }
+    let start = app.hero.saturating_sub(3).min(len - n);
+    let size = |i: usize| -> f32 {
+        if i == app.hero {
+            24.0
+        } else if (i == start && start > 0) || (i == start + n - 1 && start + n < len) {
+            7.0
+        } else {
+            12.0
+        }
+    };
+    // se estiran y se achican de a poco al pasar de uno a otro
+    let sizes: Vec<f32> = (start..start + n).map(|i| glide(ui.ctx(), Id::new(("hero_dot", i)), size(i), 16.0)).collect();
+    let total: f32 = sizes.iter().sum::<f32>() + 6.0 * (n as f32 - 1.0);
+    let mut x = r.center().x - total / 2.0;
+    for (i, dw) in (start..start + n).zip(sizes) {
+        let dh = 6.0 + 2.0 * ((dw - 7.0) / 5.0).clamp(0.0, 1.0);
+        let dr = Rect::from_min_size(Pos2::new(x, r.bottom() + 6.0 + (8.0 - dh) / 2.0), Vec2::new(dw, dh));
+        let fill = glide_color(ui.ctx(), Id::new(("hero_dot_c", i)), if i == app.hero { ORANGE } else { WHITE });
+        skew_box(&p, dr, 4.0, fill, Stroke::new(2.0, INK));
+        x += dw + 6.0;
+    }
+    let _ = t;
+}
+
+/// Una de las portadas grandes (imagen, número del capítulo y franja con el título), corrida `dx`.
+fn hero_slide(app: &mut App, ui: &egui::Ui, p: &egui::Painter, r: Rect, top: f32, si: usize, dx: f32) {
+    let s = app.store.series[si].clone();
+    let w = r.width();
+    // el corte de abajo es siempre el mismo aunque la imagen se corra
+    let low = |x: f32| r.bottom() - (x - r.left()) * TAN5;
+    let r0 = r;
+    let r = r.translate(Vec2::new(dx, 0.0));
+    let pts = [Pos2::new(r.left(), top), Pos2::new(r.right(), top), Pos2::new(r.right(), low(r.right())), Pos2::new(r.left(), low(r.left()))];
+    let bounds = Rect::from_min_max(Pos2::new(r.left(), top), Pos2::new(r.right(), r.bottom()));
+    let p = &p.with_clip_rect(p.clip_rect().intersect(Rect::from_min_max(Pos2::new(r0.left(), top), Pos2::new(r0.right(), r0.bottom() + 20.0))));
+    let k = app.fade(ui.ctx(), &s.cover);
+    let tex = app.cover(&s.cover);
+    if tex.is_none() || k < 1.0 {
+        p.add(Shape::convex_polygon(pts.to_vec(), cover_color(&s.url), Stroke::NONE));
+    }
+    if let Some(tex) = tex {
+        image_quad(p, tex.id(), tex.size_vec2(), pts, bounds, alpha(WHITE, k));
+    }
     // arriba, una sombra suave: el reloj y la batería del teléfono se leen sobre cualquier portada
     let mut m = egui::Mesh::default();
     let (c0, c1) = (alpha(INK, 0.55), alpha(INK, 0.0));
@@ -184,8 +257,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     m.colored_vertex(Pos2::new(r.left(), top + 90.0), c1);
     m.add_triangle(0, 1, 2);
     m.add_triangle(0, 2, 3);
-    p.add(Shape::mesh(m));
-    // número del episodio que se llena con el avance del capítulo
+    p.add(Shape::mesh(m));    // número del episodio que se llena con el avance del capítulo
     let ch = s.chapter.min(s.chapters.len().saturating_sub(1));
     let num = s.chapters.get(ch).map(|c| store::chapter_number(c, ch)).unwrap_or_else(|| "1".into());
     let frac = if s.pages == 0 { 0.0 } else { ((s.page + 1) as f32 / s.pages as f32).min(1.0) };
@@ -215,46 +287,12 @@ fn hero(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         let edge = (band_top - (r.right() - 20.0 - num_w(size) - r.left()).clamp(0.0, bw) * TAN5) - 10.0;
         ny = (edge - size * 1.05).clamp(r.top() + 74.0, ny);
     }
-    filled_num(&p, Pos2::new(r.right() - 20.0, ny), Align2::RIGHT_TOP, &shown, size, frac, true);
+    filled_num(p, Pos2::new(r.right() - 20.0, ny), Align2::RIGHT_TOP, &shown, size, frac, true);
     p.add(Shape::convex_polygon(bp.to_vec(), INK, Stroke::NONE));
     let gy = band_top + 6.0 - bw * TAN5 * 0.3;
     let gh = g.size().y;
     p.galley(Pos2::new(r.left() + 18.0, gy), g, WHITE);
     p.galley(Pos2::new(r.left() + 18.0, gy + gh + 2.0), sg, ORANGE);
-    // seguir
-    let b = Rect::from_min_size(Pos2::new(r.right() - 140.0, r.top() + 262.0), Vec2::new(122.0, 44.0));
-    if skew_button(ui, b, i18n::tr("▶ SEGUIR"), ORANGE, INK, dela(14.0), Id::new("hero_go")).clicked() && !s.chapters.is_empty() {
-        app.open_reader(si, ch);
-    } else if resp.clicked() {
-        app.open_ficha(Item { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone() });
-    }
-    // puntitos
-    // con más de 8 se muestran los 8 de alrededor del actual, y los de las puntas más chicos
-    // (avisan que hay más para ese lado)
-    let len = reading.len();
-    let n = len.min(8);
-    if n < 2 {
-        return;
-    }
-    let start = app.hero.saturating_sub(3).min(len - n);
-    let size = |i: usize| -> f32 {
-        if i == app.hero {
-            24.0
-        } else if (i == start && start > 0) || (i == start + n - 1 && start + n < len) {
-            7.0
-        } else {
-            12.0
-        }
-    };
-    let total: f32 = (start..start + n).map(size).sum::<f32>() + 6.0 * (n as f32 - 1.0);
-    let mut x = r.center().x - total / 2.0;
-    for i in start..start + n {
-        let dw = size(i);
-        let dr = Rect::from_min_size(Pos2::new(x, r.bottom() + 6.0 + if dw < 8.0 { 1.0 } else { 0.0 }), Vec2::new(dw, if dw < 8.0 { 6.0 } else { 8.0 }));
-        skew_box(&p, dr, 4.0, if i == app.hero { ORANGE } else { WHITE }, Stroke::new(2.0, INK));
-        x += dw + 6.0;
-    }
-    let _ = t;
 }
 
 fn bottom_edge(p: &egui::Painter, pts: [Pos2; 4]) {

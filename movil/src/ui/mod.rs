@@ -30,22 +30,36 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
     let p = ui.painter_at(full);
     p.rect_filled(full, 0.0, BG);
     stripes(&p, full);
-    match app.screen() {
+    // la pantalla nueva entra deslizándose un poco: desde la derecha si abriste algo, desde la
+    // izquierda si volviste
+    let place = app.screen();
+    let nav = nav_step(app, ui, &place, t);
+    let off = Vec2::new(nav.map(|(k, dir)| dir * 52.0 * (1.0 - ease_out(k))).unwrap_or(0.0), 0.0);
+    match place {
         Screen::Reader => reader::reader(app, ui, full, t),
         Screen::Ficha(url) => {
-            ficha::ficha(app, ui, full, &url, t);
+            ficha::ficha(app, ui, full.translate(off), &url, t);
+            nav_veil(ui, full, nav);
             ficha_entry(app, ui, full, &url, t);
         }
-        Screen::Guide => settings::guide(app, ui, full, t),
-        Screen::Folders => folders::folders(app, ui, full, t),
+        Screen::Guide => {
+            settings::guide(app, ui, full.translate(off), t);
+            nav_veil(ui, full, nav);
+        }
+        Screen::Folders => {
+            folders::folders(app, ui, full.translate(off), t);
+            nav_veil(ui, full, nav);
+        }
         tab => {
             let body = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - NAV_H));
+            let moved = body.translate(off);
             match tab {
-                Screen::Home => home::home(app, ui, body, t),
-                Screen::Explore => explore::explore(app, ui, body, t),
-                Screen::Search => explore::explore(app, ui, body, t),
-                _ => settings::settings(app, ui, body, t),
+                Screen::Home => home::home(app, ui, moved, t),
+                Screen::Explore => explore::explore(app, ui, moved, t),
+                Screen::Search => explore::explore(app, ui, moved, t),
+                _ => settings::settings(app, ui, moved, t),
             }
+            nav_veil(ui, body, nav);
             tab_sweep(app, ui, body, t);
             nav_bar(app, ui, Rect::from_min_max(Pos2::new(full.left(), full.bottom() - NAV_H), full.max));
             update_banner(app, ui, full, t);
@@ -56,17 +70,47 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, t: f64) {
     if let Some((msg, at)) = app.toast.clone() {
         let age = (t - at) as f32;
         if age < 2.8 {
-            let a = (2.8 - age).min(1.0);
+            // entra saltando desde abajo y se va hundiéndose
+            let up = ease_out_back(age / 0.30);
+            let out = ((2.8 - age) / 0.25).clamp(0.0, 1.0);
+            let a = (age / 0.12).clamp(0.0, 1.0) * out;
             // los avisos largos se parten en renglones (no se cortan)
             let g = ui.painter().layout(msg.clone(), body(13.0), alpha(WHITE, a), full.width() - 64.0);
             let size = g.size() + Vec2::new(40.0, 18.0);
-            let r = Rect::from_center_size(Pos2::new(full.center().x, full.bottom() - NAV_H - 24.0 - size.y / 2.0), size);
+            let r = Rect::from_center_size(Pos2::new(full.center().x, full.bottom() - NAV_H - 24.0 - size.y / 2.0 + 46.0 * (1.0 - up) + 14.0 * (1.0 - out)), size);
             skew_box(ui.painter(), r, 12.0, alpha(INK, a), Stroke::NONE);
             ui.painter().galley(r.center() - g.size() / 2.0, g, alpha(WHITE, a));
             ui.ctx().request_repaint();
         } else {
             app.toast = None;
         }
+    }
+}
+
+/// ¿Cambiaste de pantalla? Devuelve cuánto va de la entrada (0 a 1) y de qué lado viene.
+fn nav_step(app: &mut App, ui: &egui::Ui, screen: &Screen, t: f64) -> Option<(f32, f32)> {
+    let sec = if app.stack.is_empty() && *screen == Screen::Settings { app.cfg_sec } else { 0 };
+    let depth = app.stack.len() + (sec != 0) as usize;
+    let here = (depth, screen.clone(), sec);
+    if let Some(last) = app.nav_last.replace(here.clone()).filter(|l| *l != here) {
+        // el cambio de pestaña, la portada que vuela a la ficha y el cartel del capítulo ya tienen lo suyo
+        let own = app.tab_anim.is_some_and(|at| t - at < 0.1) || app.ficha_from.is_some() || *screen == Screen::Reader;
+        app.nav_anim = (!own && (last.0 > 0 || depth > 0)).then_some((t, if depth < last.0 { -1.0 } else { 1.0 }));
+    }
+    let (t0, dir) = app.nav_anim?;
+    let k = ((t - t0) / 0.26) as f32;
+    if k >= 1.0 {
+        app.nav_anim = None;
+        return None;
+    }
+    ui.ctx().request_repaint();
+    Some((k.max(0.0), dir))
+}
+
+/// Lo que entra aparece de a poco (se dibuja encima, no frena los toques).
+fn nav_veil(ui: &egui::Ui, r: Rect, nav: Option<(f32, f32)>) {
+    if let Some((k, _)) = nav {
+        ui.painter_at(r).rect_filled(r, 0.0, alpha(BG, 1.0 - k * 1.7));
     }
 }
 
@@ -88,15 +132,17 @@ fn nav_bar(app: &mut App, ui: &mut egui::Ui, r: Rect) {
     // BUSCAR vive ahora arriba de EXPLORAR (busca en tus mangas y en todas tus fuentes)
     let items = [(Screen::Home, "home", i18n::tr("INICIO")), (Screen::Explore, "exp", i18n::tr("EXPLORAR")), (Screen::Settings, "gear", i18n::tr("AJUSTES"))];
     let w = r.width() / items.len() as f32;
+    // la marca naranja se desliza hasta la pestaña que tocaste
+    let at = items.iter().position(|(s, ..)| app.tab == *s || (*s == Screen::Explore && app.tab == Screen::Search)).unwrap_or(0);
+    let x = glide(ui.ctx(), Id::new("nav_mark"), at as f32, 16.0);
+    let mark = Rect::from_center_size(Pos2::new(r.left() + (x + 0.5) * w, r.center().y + 2.0), Vec2::new((w - 12.0).min(110.0), 54.0));
+    skew_box(&p, mark.translate(Vec2::splat(3.0)), 10.0, INK, Stroke::NONE);
+    skew_box(&p, mark, 10.0, ORANGE, Stroke::new(3.0, INK));
     for (k, (s, ic, lab)) in items.iter().enumerate() {
         let cell = Rect::from_min_size(Pos2::new(r.left() + k as f32 * w, r.top() + 4.0), Vec2::new(w, r.height() - 4.0));
         let b = Rect::from_center_size(cell.center(), Vec2::new((w - 12.0).min(110.0), 54.0));
-        let on = (app.tab == *s || (*s == Screen::Explore && app.tab == Screen::Search)) && app.stack.is_empty();
         let resp = ui.interact(cell, Id::new(("nav", k)), egui::Sense::click());
-        if on {
-            skew_box(&p, b.translate(Vec2::splat(3.0)), 10.0, INK, Stroke::NONE);
-            skew_box(&p, b, 10.0, ORANGE, Stroke::new(3.0, INK));
-        }
+        let b = b.translate(Vec2::new(0.0, 2.5 * sink(ui, &resp)));
         icon(&p, b.center() - Vec2::new(0.0, 8.0), ic, 20.0);
         p.text(b.center() + Vec2::new(0.0, 15.0), Align2::CENTER_CENTER, *lab, body(11.0), INK);
         if resp.clicked() {
@@ -191,15 +237,20 @@ pub fn filled_num(p: &egui::Painter, pos: Pos2, anchor: Align2, txt: &str, size:
 pub fn cover(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, title: Option<&str>, id: Id) -> egui::Response {
     // con una portada ampliada abierta, las de abajo no se tocan (si no, al soltar el dedo se abría la ficha)
     let resp = ui.interact(r, id, if app.peek.is_some() { egui::Sense::hover() } else { egui::Sense::click() });
-    let p = ui.painter();
     let skew = r.height() * 0.1;
+    p_shadow(ui, r, skew);
+    // al apretarla se hunde contra su sombra
+    let r = r.translate(Vec2::splat(3.0 * sink(ui, &resp)));
+    let p = ui.painter();
     let pts = skew_points(r, skew);
-    p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(5.0)).collect(), INK, Stroke::NONE));
-    match app.cover(url) {
-        Some(tex) => image_quad(p, tex.id(), tex.size_vec2(), [pts[0], pts[1], pts[2], pts[3]], r, WHITE),
-        None => {
-            p.add(Shape::convex_polygon(pts.clone(), cover_color(url), Stroke::NONE));
-        }
+    // la imagen aparece sobre el color de relleno (la portada nunca se ve transparente)
+    let k = app.fade(ui.ctx(), url);
+    let tex = app.cover(url);
+    if tex.is_none() || k < 1.0 {
+        p.add(Shape::convex_polygon(pts.clone(), cover_color(url), Stroke::NONE));
+    }
+    if let Some(tex) = tex {
+        image_quad(p, tex.id(), tex.size_vec2(), [pts[0], pts[1], pts[2], pts[3]], r, alpha(WHITE, k));
     }
     p.add(Shape::closed_line(pts, Stroke::new(3.0, INK)));
     if let Some(t) = title {
@@ -209,6 +260,10 @@ pub fn cover(app: &mut App, ui: &mut egui::Ui, r: Rect, url: &str, title: Option
         clip_text(p, Pos2::new(clip.left(), band.center().y), Align2::LEFT_CENTER, t, body(11.0), WHITE, clip.width());
     }
     resp
+}
+
+fn p_shadow(ui: &egui::Ui, r: Rect, skew: f32) {
+    ui.painter().add(Shape::convex_polygon(skew_points(r, skew).iter().map(|q| *q + Vec2::splat(5.0)).collect(), INK, Stroke::NONE));
 }
 
 /// Cambio de pestaña: una franja naranja en diagonal barre la pantalla y la pestaña nueva queda
@@ -432,8 +487,10 @@ pub fn section_sub(p: &egui::Painter, pos: Pos2, label: &str, sub: &str, dark: b
 /// Botón cuadrado con ícono (volver, buscar…).
 pub fn icon_button(ui: &mut egui::Ui, r: Rect, ic: &str, fill: Color32, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, egui::Sense::click());
+    let k = sink(ui, &resp);
     let p = ui.painter();
     skew_box(p, r.translate(Vec2::splat(3.0)), 10.0, ORANGE, Stroke::NONE);
+    let r = r.translate(Vec2::splat(3.0 * k));
     skew_box(p, r, 10.0, fill, Stroke::new(3.0, INK));
     icon(p, r.center(), ic, 20.0);
     resp
@@ -548,17 +605,18 @@ impl Taps {
 /// Aviso arriba cuando salió una versión nueva: tocarlo baja el .apk; la ✕ lo esconde hasta la próxima vez.
 fn update_banner(app: &mut App, ui: &mut egui::Ui, full: Rect, t: f64) {
     use crate::i18n::tf;
-    if app.upd_hidden {
-        return;
-    }
-    let Some(r) = app.update_available() else { return };
-    let bar = Rect::from_min_size(Pos2::new(full.left() + 10.0, full.top() + 40.0), Vec2::new(full.width() - 20.0, 46.0));
+    let rel = app.update_available();
+    // baja desde arriba y, con la ✕, vuelve a subir
+    let k = slide(ui.ctx(), Id::new("upd_slide"), rel.is_some() && !app.upd_hidden);
+    let Some(r) = rel.filter(|_| k > 0.0) else { return };
+    let bar = Rect::from_min_size(Pos2::new(full.left() + 10.0, full.top() + 40.0 - 100.0 * (1.0 - k)), Vec2::new(full.width() - 20.0, 46.0));
     let p = ui.painter();
     skew_box(p, bar.translate(Vec2::splat(4.0)), 8.0, INK, Stroke::NONE);
     skew_box(p, bar, 8.0, ORANGE, Stroke::new(3.0, INK));
     let label = match app.update_progress() {
         Some(f) => {
             // la barra se llena mientras baja
+            let f = glide(ui.ctx(), Id::new("upd_fill"), f, 8.0);
             let fill = Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height()));
             p.with_clip_rect(fill).rect_filled(bar, 0.0, alpha(WHITE, 0.45));
             tf!("BAJANDO PANEL {} · {}%", "DOWNLOADING PANEL {} · {}%", r.tag, (f * 100.0).round())

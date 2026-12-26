@@ -99,10 +99,9 @@ impl App {
         text(&p, r.right_bottom() - Vec2::new(44.0, 34.0), Align2::RIGHT_BOTTOM, i18n::tr("mové el mouse para volver"), body(14.0), INK);
     }
 
-    pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn settings_ui(&mut self, ui: &mut egui::Ui, a: f32) {
         let t = self.time();
         let full = ui.max_rect();
-        let a = ease_out(((t - self.settings_time) / 0.35) as f32);
         let p = ui.painter_at(full);
         p.rect_filled(full, 0.0, alpha(BG, a));
         let side_w = 470.0;
@@ -182,7 +181,9 @@ impl App {
             let on = self.settings_tab == k;
             let resp = ui.interact(r, Id::new(("stab", k)), egui::Sense::click());
             skew_box(&p, r.translate(Vec2::splat(3.0)), 8.0, INK, Stroke::NONE);
-            skew_box(&p, r, 8.0, if on { ORANGE } else if resp.hovered() { BG } else { WHITE }, Stroke::new(3.0, INK));
+            let r = r.translate(Vec2::splat(3.0 * sink(ui, &resp)));
+            let fill = glide_color(ui.ctx(), Id::new(("stab_c", k)), if on { ORANGE } else if resp.hovered() { BG } else { WHITE });
+            skew_box(&p, r, 8.0, fill, Stroke::new(3.0, INK));
             crate::ui_reader::draw_icon(&p, r.center(), icons[k]);
             // DISPOSITIVOS: puntito verde si ya está conectado (GitHub o el celu por wifi)
             if k == 7 && (self.store.sync.connected() || self.store.sync.peer.is_some()) {
@@ -200,6 +201,18 @@ impl App {
         }
         y += tsz + if compact { 22.0 } else { 32.0 };
         let row = |y: f32| Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 36.0));
+        // al cambiar de sección, lo de adentro entra subiendo un poco
+        let memo = Id::new("stab_at");
+        let (last, at): (usize, f64) = ui.data(|d| d.get_temp(memo)).unwrap_or((self.settings_tab, -10.0));
+        let at = if last == self.settings_tab { at } else { t };
+        ui.data_mut(|d| d.insert_temp(memo, (self.settings_tab, at)));
+        let k = ease_out(((t - at) / 0.25) as f32);
+        let mut p = p;
+        if k < 1.0 {
+            p.multiply_opacity(k);
+            ui.multiply_opacity(k);
+            y += 22.0 * (1.0 - k);
+        }
         match self.settings_tab {
             0 => {
                 if self.toggle_row(ui, &p, row(y), i18n::tr("Bloqueo activado"), self.store.lock_enabled, "lk_on") {

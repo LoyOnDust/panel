@@ -3,7 +3,6 @@
 use crate::i18n::{self, tf};
 use super::*;
 use crate::app::App;
-use crate::local;
 
 pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     let p = ui.painter_at(r);
@@ -45,12 +44,18 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
     y += h + 8.0;
     // se lee la carpeta una vez (y de nuevo cada tanto por si bajaste algo), no en cada cuadro
     let stale = app.folder_list.as_ref().is_none_or(|(p, _, _, at)| *p != here || t - at > 3.0);
-    if stale {
-        let (d, b) = local::list_dir(&here);
-        app.folder_list = Some((here.clone(), d, b, t));
+    if stale && !app.folder_busy {
+        app.folder_busy = true;
+        app.jobs.send(crate::jobs::Job::Folder { dir: here.clone() });
     }
-    let (dirs, books) = app.folder_list.as_ref().map(|(_, d, b, _)| (d.clone(), *b)).unwrap_or_default();
-    let info = if books > 0 { tf!("{books} archivos para leer acá", "{books} files to read here") } else { i18n::tr("Elegí la carpeta que tiene una carpeta por manga (o los archivos sueltos).").to_string() };
+    // (la lista llega de fondo: mientras tanto no se muestra la de la carpeta anterior)
+    let ready = app.folder_list.as_ref().is_some_and(|(p, ..)| *p == here);
+    let (dirs, books) = app.folder_list.as_ref().filter(|_| ready).map(|(_, d, b, _)| (d.clone(), *b)).unwrap_or_default();
+    let e = if ready { ease_out(((t - app.folder_at) / 0.26) as f32) } else { 0.0 };
+    if ready && e < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let info = if !ready { "…".to_string() } else if books > 0 { tf!("{books} archivos para leer acá", "{books} files to read here") } else { i18n::tr("Elegí la carpeta que tiene una carpeta por manga (o los archivos sueltos).").to_string() };
     let (h, _) = paragraph(&p, Pos2::new(x0, y), &info, 12.0, cw, 40.0);
     y += h + 12.0;
     // usar esta
@@ -77,6 +82,8 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
         egui::ScrollArea::vertical().id_salt(("fd_list", shown.clone())).auto_shrink([false, false]).show(ui, |ui| {
             let n = dirs.len() + up.is_some() as usize;
             let (area, _) = ui.allocate_exact_size(Vec2::new(w, n as f32 * 54.0 + 20.0), egui::Sense::hover());
+            ui.multiply_opacity(e);
+            let area = area.translate(Vec2::new(36.0 * (1.0 - e), 0.0));
             let p = ui.painter().clone();
             let clip = ui.clip_rect();
             let mut k = 0;
@@ -87,6 +94,7 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                     return;
                 }
                 let resp = ui.interact(rr, Id::new(("fd_row", &label, upward)), egui::Sense::click());
+                let rr = rr.translate(Vec2::splat(2.5 * sink(ui, &resp)));
                 skew_box(&p, rr, 7.0, if upward { MENU2 } else { WHITE }, Stroke::new(2.0, INK));
                 icon(&p, Pos2::new(rr.left() + 26.0, rr.center().y), if upward { "back" } else { "folder" }, 20.0);
                 let g = p.layout_no_wrap(label, body(14.0), INK);
@@ -102,7 +110,7 @@ pub fn folders(app: &mut App, ui: &mut egui::Ui, r: Rect, t: f64) {
                 let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 row(ui, name, d.clone(), false);
             }
-            if dirs.is_empty() {
+            if dirs.is_empty() && ready {
                 p.text(Pos2::new(area.left() + 20.0, area.top() + k as f32 * 54.0 + 8.0), Align2::LEFT_TOP, i18n::tr("No hay más carpetas adentro."), body(13.0), INK);
             }
         });

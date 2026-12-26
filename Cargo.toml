@@ -17,6 +17,7 @@ scraper = "0.29.0"
 chrono = "0.4.45"
 unrar = "0.5.8"
 lopdf = { version = "0.38", default-features = false }
+memmap2 = "0.9"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3", "symphonia-flac", "symphonia-vorbis", "symphonia-ogg", "symphonia-wav", "symphonia-pcm"] }
 lofty = "0.22"
 sha2 = "0.10"
