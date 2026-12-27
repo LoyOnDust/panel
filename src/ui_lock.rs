@@ -5,6 +5,7 @@ use crate::physics::{Pile, HEIGHT, WALLS};
 use crate::theme::*;
 use crate::App;
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Shape, Stroke, TextureId, Vec2};
+use std::collections::HashMap;
 
 pub const LOCK_ANIMS: [&str; 5] = ["COLLAGE", "PILA", "PELEA", "MAZO", "ESTANTERÍA"];
 pub const LOCK_SPEEDS: [&str; 3] = ["LENTA", "NORMAL", "RÁPIDA"];
@@ -13,6 +14,7 @@ const SCENE: f64 = 45.0;
 const RATIO: f32 = 1.45;
 
 /// Una portada del bloqueo.
+#[derive(Clone)]
 struct Card {
     tex: Option<(TextureId, Vec2)>,
     color: Color32,
@@ -22,6 +24,54 @@ struct Card {
     read: usize,
     /// En qué capítulo te quedaste.
     cap: Option<String>,
+}
+
+/// Las portadas que participan. Cada una guarda su lugar y cada turno su portada: si llegan imágenes nuevas en el
+/// medio, las que ya están en pantalla no cambian.
+#[derive(Default)]
+pub struct Cast {
+    session: u64,
+    keys: Vec<String>,
+    cards: Vec<Card>,
+    turns: HashMap<(u64, usize), usize>,
+}
+
+impl Cast {
+    /// `ready`: las que ahora tienen imagen; `order`: en qué orden se suman las nuevas.
+    fn fill(&mut self, order: Vec<String>, ready: HashMap<String, Card>) {
+        for k in order {
+            if !self.keys.contains(&k) {
+                self.keys.push(k);
+            }
+        }
+        // si a una se le soltó la imagen, en su lugar va otra
+        let spare: Vec<&Card> = self.keys.iter().filter_map(|k| ready.get(k)).collect();
+        self.cards = if spare.is_empty() { vec![] } else { self.keys.iter().enumerate().map(|(i, k)| ready.get(k).unwrap_or(spare[i % spare.len()]).clone()).collect() };
+    }
+
+    /// La portada del turno `k`: se decide una sola vez, con `choose`.
+    fn turn_with(&mut self, seed: u64, k: usize, choose: impl FnOnce(&[Card]) -> usize) -> usize {
+        let cards = &self.cards;
+        *self.turns.entry((seed, k)).or_insert_with(|| choose(cards))
+    }
+
+    fn turn(&mut self, seed: u64, k: usize) -> usize {
+        self.turn_with(seed, k, |c| pick(k, c.len(), seed))
+    }
+}
+
+/// Si una imagen es lisa (casi todo del mismo color): como portada parecería vacía.
+pub fn is_blank(img: &egui::ColorImage) -> bool {
+    let step = (img.pixels().len() / 4000).max(1);
+    let mut px: Vec<Color32> = img.pixels().iter().step_by(step).copied().collect();
+    if px.is_empty() {
+        return true;
+    }
+    px.sort_by_key(|c| c.r() as u32 + c.g() as u32 + c.b() as u32);
+    let mid = px[px.len() / 2];
+    let near = |a: u8, b: u8| a.abs_diff(b) <= 14;
+    let same = px.iter().filter(|c| near(c.r(), mid.r()) && near(c.g(), mid.g()) && near(c.b(), mid.b())).count();
+    same as f32 > px.len() as f32 * 0.96
 }
 
 /// Un número "al azar" de 0 a 1 que para el mismo `k` siempre da lo mismo.
@@ -69,7 +119,8 @@ fn card(p: &egui::Painter, c: &Card, big: Option<(TextureId, Vec2)>, at: Pos2, s
     let pts = [pt(-0.5, -0.5), pt(0.5, -0.5), pt(0.5, 0.5), pt(-0.5, 0.5)];
     p.add(Shape::convex_polygon(pts.iter().map(|q| *q + Vec2::splat(8.0 * s)).collect(), alpha(INK, 0.85 * op), Stroke::NONE));
     p.add(Shape::convex_polygon(pts.to_vec(), alpha(c.color, op), Stroke::NONE));
-    if let Some((id, sz)) = big.or(c.tex) {
+    // la grande aparece de a poco arriba de la chica, nunca sobre el color solo
+    for (id, sz) in c.tex.into_iter().chain(big) {
         let k = tex_fade(p.ctx(), id);
         image_quad(p, id, sz, pts, Rect::from_center_size(at, size), alpha(WHITE, op * k));
     }
@@ -94,33 +145,66 @@ fn sign(p: &egui::Painter, c: Pos2, s: &str, size: f32, fill: Color32, fg: Color
 }
 
 impl App {
-    /// Las portadas del bloqueo: tu biblioteca (primero lo último que leíste) y, si son pocas, las populares.
-    fn lock_cards(&mut self) -> Vec<Card> {
-        let mut order: Vec<(u64, usize)> = self.series.iter().enumerate().map(|(i, s)| (self.store.progress.get(&s.key).map(|p| p.last_read).unwrap_or(0), i)).collect();
-        order.sort_by_key(|(at, i)| (std::cmp::Reverse(*at), *i));
-        let mut v: Vec<Card> = vec![];
-        for (at, i) in order.into_iter().take(60) {
+    /// La imagen de una portada, solo si ya se ve entera y no es una hoja lisa.
+    fn lock_ready(&self, ctx: &egui::Context, tex: Option<(TextureId, Vec2)>) -> Option<(TextureId, Vec2)> {
+        tex.filter(|(id, sz)| sz.x > 1.0 && sz.y > 1.0 && !self.blank_tex.contains(id) && tex_fade(ctx, *id) >= 1.0)
+    }
+
+    fn lock_cover(&self, ctx: &egui::Context, i: usize) -> Option<(TextureId, Vec2)> {
+        self.lock_ready(ctx, self.covers.get(i).and_then(|c| c.as_ref()).map(|c| (c.tex.id(), c.tex.size_vec2())))
+    }
+
+    /// La portada grande si ya llegó; si no, nada (se sigue viendo la chica).
+    fn lock_big(&mut self, series: Option<usize>) -> Option<(TextureId, Vec2)> {
+        self.cover_hd(series?).filter(|(id, _)| !self.blank_tex.contains(id))
+    }
+
+    /// Pone al día las portadas del bloqueo: tu biblioteca (primero lo último que leíste) y, si son pocas, las
+    /// populares. Entran solo las que ya tienen su imagen; las que van cargando se suman después, al final.
+    fn lock_fill(&mut self, ctx: &egui::Context, cast: &mut Cast, session: u64) {
+        if cast.session != session {
+            *cast = Cast { session, ..Default::default() };
+        }
+        let mut own: Vec<(u64, usize)> = (0..self.series.len())
+            .filter(|&i| self.lock_cover(ctx, i).is_some())
+            .map(|i| (self.store.progress.get(&self.series[i].key).map(|p| p.last_read).unwrap_or(0), i))
+            .collect();
+        own.sort_by_key(|(at, i)| (std::cmp::Reverse(*at), *i));
+        own.truncate(60);
+        let mut ready: HashMap<String, Card> = HashMap::new();
+        let mut order: Vec<String> = vec![];
+        for (at, i) in own {
             let s = &self.series[i];
             let pr = self.store.progress.get(&s.key);
-            v.push(Card {
-                tex: self.covers.get(i).and_then(|c| c.as_ref()).map(|c| (c.tex.id(), c.tex.size_vec2())),
+            let card = Card {
+                tex: self.lock_cover(ctx, i),
                 color: self.cover_color(i),
                 title: s.title.clone(),
                 series: Some(i),
                 read: pr.map(|p| p.finished.len()).unwrap_or(0),
                 cap: pr.filter(|_| at > 0).and_then(|p| s.chapters.get(p.chapter).map(|c| c.number(p.chapter))),
-            });
+            };
+            order.push(s.key.clone());
+            ready.insert(s.key.clone(), card);
         }
-        if v.len() < 24 {
-            let more: Vec<(String, String)> = self.trending.iter().filter(|x| !x.cover.is_empty()).take(24 - v.len()).map(|x| (x.title.clone(), x.cover.clone())).collect();
+        if order.len() < 24 {
+            // se piden de más por si alguna no llega
+            let more: Vec<(String, String)> = self.trending.iter().filter(|x| !x.cover.is_empty()).take(40).map(|x| (x.title.clone(), x.cover.clone())).collect();
             for (title, url) in more {
+                if order.len() >= 24 {
+                    break;
+                }
                 let tex = self.url_texture(&url);
-                v.push(Card { tex, color: Color32::from_gray(0xcf), title, series: None, read: 0, cap: None });
+                if let Some(tex) = self.lock_ready(ctx, tex) {
+                    if !ready.contains_key(&url) {
+                        order.push(url.clone());
+                        ready.insert(url, Card { tex: Some(tex), color: Color32::from_gray(0xcf), title, series: None, read: 0, cap: None });
+                    }
+                }
             }
         }
-        v
+        cast.fill(order, ready);
     }
-
     /// Las animaciones elegidas (si no quedó ninguna válida, todas).
     fn lock_set(&self) -> Vec<u8> {
         let v: Vec<u8> = (0..LOCK_ANIMS.len() as u8).filter(|a| self.store.lock_anims.contains(a)).collect();
@@ -137,8 +221,9 @@ impl App {
         p.rect_filled(r, 0.0, Color32::from_rgb(0xec, 0xec, 0xec));
         animated_bg(p, r, t as f32, MENU);
         let s = (r.height() / 900.0).clamp(0.3, 2.5);
-        let cards = self.lock_cards();
-        if cards.is_empty() {
+        let mut cast = std::mem::take(&mut self.lock_cast);
+        self.lock_fill(p.ctx(), &mut cast, seed);
+        if cast.cards.is_empty() {
             text(p, r.center(), Align2::CENTER_CENTER, i18n::tr("todavía no hay portadas"), dela(26.0 * s.max(0.6)), alpha(INK, 0.5));
         } else {
             let set = only.map(|a| vec![a]).unwrap_or_else(|| self.lock_set());
@@ -146,11 +231,11 @@ impl App {
             let local = t - turn as f64 * SCENE;
             let seed = seed.wrapping_add(turn * 101);
             match set[((seed / 101 + turn) % set.len() as u64) as usize] {
-                1 => self.lock_pile(p, r, local, s, seed, &cards),
-                2 if cards.len() > 1 => self.lock_fight(p, r, local, s, seed, &cards),
-                3 => self.lock_deck(p, r, local, s, seed, &cards),
-                4 => lock_shelf(p, r, local, s, seed, &cards),
-                _ => lock_collage(p, r, local, s, seed, &cards, 0.75 * self.lock_wait()),
+                1 => self.lock_pile(p, r, local, s, seed, &mut cast),
+                2 if cast.cards.len() > 1 => self.lock_fight(p, r, local, s, seed, &mut cast),
+                3 => self.lock_deck(p, r, local, s, seed, &mut cast),
+                4 => lock_shelf(p, r, local, s, seed, &mut cast),
+                _ => lock_collage(p, r, local, s, seed, &mut cast, 0.75 * self.lock_wait()),
             }
             // entre una y otra pasa una franja que tapa la pantalla
             if set.len() > 1 {
@@ -163,6 +248,7 @@ impl App {
                 }
             }
         }
+        self.lock_cast = cast;
         // la hora, siempre legible arriba de las portadas
         let g = p.layout_no_wrap(chrono::Local::now().format("%H:%M").to_string(), dela(54.0 * s), WHITE);
         let b = Rect::from_min_max(r.right_bottom() - g.size() - Vec2::new(96.0, 64.0) * s, r.right_bottom() - Vec2::new(40.0, 44.0) * s);
@@ -190,15 +276,17 @@ impl App {
     }
 
     /// PELEA: dos portadas se chocan y gana la que más leíste.
-    fn lock_fight(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Card]) {
+    fn lock_fight(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cast: &mut Cast) {
         const ROUND: f64 = 7.0;
         let round = (t / ROUND) as usize;
         let u = (t - round as f64 * ROUND) as f32;
-        let n = cards.len();
         // de un lado siempre hay una tuya
-        let mine = cards.iter().filter(|c| c.series.is_some()).count();
-        let a = if mine > 0 { pick(round, mine, seed) } else { pick(round, n, seed) };
-        let b = Some(pick(round, n, seed + 3)).filter(|b| *b != a).unwrap_or((a + 1) % n);
+        let a = cast.turn_with(seed, round, |c| {
+            let mine: Vec<usize> = (0..c.len()).filter(|&i| c[i].series.is_some()).collect();
+            if mine.is_empty() { pick(round, c.len(), seed) } else { mine[pick(round, mine.len(), seed)] }
+        });
+        let b = cast.turn_with(seed + 3, round, |c| Some(pick(round, c.len(), seed + 3)).filter(|b| *b != a).unwrap_or((a + 1) % c.len()));
+        let cards = &cast.cards;
         let luck = rnd(seed + round as u64) < 0.5;
         let a_wins = if cards[a].read == cards[b].read { luck } else { cards[a].read > cards[b].read };
         let hits = [1.5f32, 2.3, 3.1];
@@ -245,7 +333,7 @@ impl App {
                 ang += side * 7.0 * d;
             }
             if w > 1.0 && r.expand(w * 2.0).contains(at) {
-                let big = cards[k].series.and_then(|i| self.cover_hd(i));
+                let big = self.lock_big(cards[k].series);
                 card(p, &cards[k], big, at, Vec2::new(w, w * RATIO), ang, 1.0, s);
                 if u < ko && u > 0.5 {
                     sign(p, Pos2::new(r.center().x + side * far, c.y + 285.0 * s), &short(&cards[k].title, 20), 20.0 * s, WHITE, INK);
@@ -283,13 +371,15 @@ impl App {
     }
 
     /// MAZO: las portadas se barajan y sale una grande, con el capítulo donde te quedaste.
-    fn lock_deck(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Card]) {
+    fn lock_deck(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cast: &mut Cast) {
         const HAND: f64 = 6.5;
         let hand = (t / HAND) as usize;
         let u = (t - hand as f64 * HAND) as f32;
         // salen primero las que estás leyendo; si no hay, cualquiera
-        let mine: Vec<usize> = (0..cards.len()).filter(|&i| cards[i].cap.is_some()).take(12).collect();
-        let k = if mine.is_empty() || (mine.len() < 3 && hand % 2 == 1) { pick(hand, cards.len(), seed) } else { mine[pick(hand, mine.len(), seed)] };
+        let k = cast.turn_with(seed, hand, |c| {
+            let mine: Vec<usize> = (0..c.len()).filter(|&i| c[i].cap.is_some()).take(12).collect();
+            if mine.is_empty() || (mine.len() < 3 && hand % 2 == 1) { pick(hand, c.len(), seed) } else { mine[pick(hand, mine.len(), seed)] }
+        });
         let deck = Pos2::new(r.center().x, r.center().y + 40.0 * s);
         let size = Vec2::new(210.0, 210.0 * RATIO) * s;
         // el mazo se corre a un costado cuando sale la carta
@@ -307,13 +397,14 @@ impl App {
         for i in 0..N {
             let (d, a) = shuffle(i);
             let f = (i as f32 - (N as f32 - 1.0) / 2.0) * out;
-            let c = &cards[pick(hand * 3 + i, cards.len(), seed + 5)];
+            let j = cast.turn(seed + 5, hand * 3 + i);
+            let c = &cast.cards[j];
             let at = base + d + Vec2::new(f * 26.0 * s, f * f * 3.0 * s - i as f32 * 2.0 * s);
             card(p, c, None, at, size, a + f * 0.07, 1.0, s * 0.7);
         }
         if u > 1.8 {
-            let c = &cards[k];
-            let big = c.series.and_then(|i| self.cover_hd(i));
+            let c = &cast.cards[k];
+            let big = self.lock_big(c.series);
             let at = deck + Vec2::new(out * r.width() * 0.04, -out * 60.0 * s);
             let w = mix(210.0, 390.0, out) * s;
             // se da vuelta mientras sale
@@ -344,7 +435,7 @@ impl App {
 }
 
 /// COLLAGE: aparecen por toda la pantalla, una encima de otra.
-fn lock_collage(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Card], every: f64) {
+fn lock_collage(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cast: &mut Cast, every: f64) {
     const LIVE: usize = 34;
     // las primeras entran rápido, después de a una
     let born = |k: usize| if k < 16 { k as f64 * 0.16 } else { 2.56 + (k - 16) as f64 * every };
@@ -361,7 +452,8 @@ fn lock_collage(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[
         }
         let z = 1.5 - 0.5 * ease_out_back(age / 0.45) + 0.0025 * age.min(20.0);
         let at = Pos2::new(mix(r.left() + w * 0.2, r.right() - w * 0.2, fx), mix(r.top() + w * 0.35, r.bottom() - w * 0.35, fy));
-        card(p, &cards[pick(k, cards.len(), seed)], None, at, Vec2::new(w, w * RATIO) * z, (rn(1) - 0.5) * 0.36, op, s);
+        let j = cast.turn(seed, k);
+        card(p, &cast.cards[j], None, at, Vec2::new(w, w * RATIO) * z, (rn(1) - 0.5) * 0.36, op, s);
     }
 }
 
@@ -384,7 +476,7 @@ const HEAP_W: f32 = 124.0;
 impl App {
     /// PILA: se van tirando portadas de arriba y caen con peso de verdad: chocan, giran, resbalan y se amontonan
     /// en una montaña. Cuando llega arriba se abre el piso y arranca otra.
-    fn lock_pile(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Card]) {
+    fn lock_pile(&mut self, p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cast: &mut Cast) {
         let width = (r.width() / s).round();
         let old = self.lock_heap.take().filter(|h| h.seed == seed && h.width == width && t >= h.at);
         let mut h = old.unwrap_or_else(|| Heap { seed, width, at: t, sim: Pile::new(width), dropped: 0, next: t, full: None, open: false, round: 0 });
@@ -416,14 +508,15 @@ impl App {
         for (k, b) in h.sim.bodies[WALLS..].iter().enumerate() {
             if b.at.y < HEIGHT + size.y * 2.0 {
                 let at = r.min + b.at * s;
-                card(p, &cards[pick(k, cards.len(), seed + h.round)], None, at, b.half * 2.0 * s, b.ang, 1.0, s * 0.6);
+                let j = cast.turn(seed + h.round, k);
+                card(p, &cast.cards[j], None, at, b.half * 2.0 * s, b.ang, 1.0, s * 0.6);
             }
         }
         self.lock_heap = Some(h);
     }
 }
 /// ESTANTERÍA: tus tomos se acomodan solos; los que leíste quedan de frente y los demás se asoman por turnos.
-fn lock_shelf(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Card]) {
+fn lock_shelf(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cast: &mut Cast) {
     const ROWS: usize = 3;
     let row_h = r.height() / ROWS as f32;
     let h = row_h * 0.8;
@@ -435,7 +528,8 @@ fn lock_shelf(p: &egui::Painter, r: Rect, t: f64, s: f32, seed: u64, cards: &[Ca
         while x < r.right() {
             let id = (row * 1000 + i) as u64;
             let rn = |j: u64| rnd(seed + id * 3 + j);
-            let c = &cards[pick(row * 17 + i, cards.len(), seed)];
+            let j = cast.turn_with(seed, row * 1000 + i, |c| pick(row * 17 + i, c.len(), seed));
+            let c = &cast.cards[j];
             // de canto o de frente: cambia de a poco, y los vecinos se corren para hacerle lugar
             let turn = ((t + rn(0) as f64 * 18.0) % 18.0) as f32;
             let peek = smooth(turn / 0.7) * (1.0 - smooth((turn - 5.0) / 0.7));
@@ -474,6 +568,33 @@ mod tests {
             let hit: std::collections::HashSet<(u32, u32)> = (0..16).map(|k| spot(k, seed * 31)).map(|(x, y)| ((x * 2.99) as u32, (y * 2.99) as u32)).collect();
             assert!(hit.len() >= 7, "arranque {seed}: {} sectores", hit.len());
         }
+    }
+
+    #[test]
+    fn nunca_sale_una_portada_vacia() {
+        let one = |k: &str, id: u64| (k.to_string(), Card { tex: Some((TextureId::User(id), Vec2::splat(9.0))), color: WHITE, title: k.into(), series: None, read: 0, cap: None });
+        let mut c = Cast::default();
+        c.fill(vec!["a".into(), "b".into()], [one("a", 1), one("b", 2)].into());
+        let first: Vec<usize> = (0..6).map(|k| c.turn(7, k)).collect();
+        // llegan más en el medio: los turnos que ya salieron no cambian
+        c.fill(vec!["z".into(), "a".into(), "b".into()], [one("z", 3), one("a", 1), one("b", 2)].into());
+        assert_eq!(first, (0..6).map(|k| c.turn(7, k)).collect::<Vec<_>>());
+        assert_eq!(c.cards[0].title, "a");
+        // a dos se les va la imagen: su lugar lo ocupa otra que sí la tiene
+        c.fill(vec!["b".into()], [one("b", 2)].into());
+        assert!(c.cards.len() == 3 && c.cards.iter().all(|c| c.tex.is_some()));
+    }
+
+    #[test]
+    fn una_hoja_lisa_no_es_portada() {
+        let mut img = egui::ColorImage::filled([200, 300], Color32::from_gray(250));
+        assert!(is_blank(&img));
+        for (i, p) in img.pixels_mut().iter_mut().enumerate() {
+            if i % 200 < 60 {
+                *p = INK;
+            }
+        }
+        assert!(!is_blank(&img));
     }
 
     #[test]

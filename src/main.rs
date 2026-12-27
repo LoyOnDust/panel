@@ -135,6 +135,9 @@ pub struct App {
     /// Ajustes › Bloqueo: la animación que recién tocaste (y cuándo), para verla en la vista previa.
     pub lock_show: Option<(u8, f64)>,
     pub lock_heap: Option<ui_lock::Heap>,
+    pub lock_cast: ui_lock::Cast,
+    /// Imágenes lisas (una hoja en blanco, un cartel vacío): el bloqueo no las usa.
+    pub blank_tex: std::collections::HashSet<egui::TextureId>,
     ani_queue: Vec<(String, String)>,
     genres_asked: std::collections::HashSet<i64>,
     ani_last: f64,
@@ -263,6 +266,8 @@ impl App {
             ani_busy: false,
             lock_show: None,
             lock_heap: None,
+            lock_cast: Default::default(),
+            blank_tex: Default::default(),
             ani_queue: vec![],
             ficha: None,
             details: HashMap::new(),
@@ -798,7 +803,11 @@ impl App {
             match done {
                 Done::Cover { series, image, color } => {
                     if let Some(i) = self.series.iter().position(|s| s.key == series) {
+                        let blank = ui_lock::is_blank(&image);
                         let tex = ctx.load_texture(format!("cover:{series}"), image, theme::SMOOTH);
+                        if blank {
+                            self.blank_tex.insert(tex.id());
+                        }
                         theme::tex_arrived(ctx, tex.id());
                         self.covers[i] = Some(Cover { tex, color });
                     }
@@ -811,14 +820,22 @@ impl App {
                         self.banners.insert(key.clone(), tex);
                     }
                     if let Ok(img) = image {
+                        let blank = ui_lock::is_blank(&img);
                         let tex = ctx.load_texture(format!("hd:{key}"), img, theme::SMOOTH);
+                        if blank {
+                            self.blank_tex.insert(tex.id());
+                        }
                         theme::tex_arrived(ctx, tex.id());
                         self.covers_hd.insert(key, Some(tex));
                     }
                 }
                 Done::Url { key, image } => {
                     if let Ok(img) = image {
+                        let blank = ui_lock::is_blank(&img);
                         let tex = ctx.load_texture(key.clone(), img, theme::SMOOTH);
+                        if blank {
+                            self.blank_tex.insert(tex.id());
+                        }
                         theme::tex_arrived(ctx, tex.id());
                         self.url_tex.insert(key, Some(tex));
                     }
