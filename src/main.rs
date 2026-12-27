@@ -15,6 +15,7 @@ mod offline;
 mod net;
 mod pdf;
 mod physics;
+mod single;
 mod sources;
 mod ui_guide;
 mod store;
@@ -708,7 +709,7 @@ impl App {
         if let Some(p) = ready {
             // primero se guarda todo; después se cambia el programa y se abre el nuevo
             self.save_now();
-            match update::swap_and_restart(&p) {
+            match update::swap_and_restart(&p, single::release) {
                 Ok(()) => std::process::exit(0),
                 Err(e) => self.toast(tf!("No se pudo actualizar: {e} · bajalo a mano desde GitHub", "Couldn't update: {e} · download it from GitHub")),
             }
@@ -1184,6 +1185,9 @@ impl eframe::App for App {
         self.poll_loader(ctx);
         self.poll_update(ctx);
         self.sync_tick(ctx);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            single::closing();
+        }
         self.trim_url_textures(self.frame_t);
         let br = self.store.yt_browser.clone();
         // Spotify mandó un permiso nuevo: se guarda (así no hay que volver a conectar)
@@ -1307,6 +1311,9 @@ impl Drop for App {
 }
 
 fn main() -> eframe::Result<()> {
+    if !single::claim() {
+        return Ok(());
+    }
     // el logo (la P en la rebanada) para la ventana y la barra de tareas
     let icon = image::load_from_memory(include_bytes!("../assets/logo/panel-256.png"))
         .map(|i| {

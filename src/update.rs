@@ -127,7 +127,7 @@ pub fn download_exe(url: &str, progress: &std::sync::atomic::AtomicU32) -> Resul
 /// Windows no deja pisar un programa abierto, pero sí cambiarle el nombre: el viejo queda como
 /// Panel.viejo.exe y se borra la próxima vez que abre Panel.
 #[cfg(not(target_os = "android"))]
-pub fn swap_and_restart(new: &std::path::Path) -> Result<(), String> {
+pub fn swap_and_restart(new: &std::path::Path, before: impl Fn()) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let old = exe.with_file_name("Panel.viejo.exe");
     let _ = std::fs::remove_file(&old);
@@ -136,6 +136,7 @@ pub fn swap_and_restart(new: &std::path::Path) -> Result<(), String> {
         let _ = std::fs::rename(&old, &exe);
         return Err(format!("no pude reemplazar Panel ({e})"));
     }
+    before();
     std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
