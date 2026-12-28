@@ -133,6 +133,43 @@ pub fn is_double(ratio: f32) -> bool {
     ratio < 0.9
 }
 
+/// Cuánto tiene que estar quieta la rueda para que lo próximo cuente como un giro nuevo.
+const WHEEL_QUIET: f64 = 0.18;
+
+/// El punto muerto de la rueda: después de cambiar de hoja, de parte o de capítulo, lo que sobra del mismo giro
+/// (y lo que gires mientras dura la animación) no cuenta. Vuelve a contar cuando la soltás un instante.
+struct WheelRest {
+    held: bool,
+    until: f64,
+    /// Cuánto lleva quieta la rueda. Se suma cuadro por cuadro: si Panel se traba un instante (al abrir un
+    /// capítulo), ese hueco no pasa por una pausa tuya.
+    still: f64,
+    seen: f64,
+}
+
+impl WheelRest {
+    /// Frena la rueda por lo menos `secs`.
+    fn hold(&mut self, t: f64, secs: f64) {
+        self.held = true;
+        self.until = t + secs;
+    }
+
+    /// Una vez por cuadro: si la rueda cuenta ahora. `moved`: se giró en este cuadro; `tail`: todavía llega el
+    /// final suave del giro anterior; `ready`: ya hay páginas.
+    fn frame(&mut self, t: f64, moved: bool, tail: bool, ready: bool) -> bool {
+        self.still += (t - self.seen).clamp(0.0, 0.034);
+        self.seen = t;
+        let quiet = self.still >= WHEEL_QUIET;
+        if moved {
+            self.still = 0.0;
+        }
+        if self.held && ready && quiet && (moved || !tail) && t >= self.until {
+            self.held = false;
+        }
+        !self.held
+    }
+}
+
 pub struct Reader {
     pub series: usize,
     pub chapter: usize,
@@ -177,8 +214,7 @@ pub struct Reader {
     cam_pan: Vec2,
     /// Por partes (Z): en qué parte de la hoja (o del par) estás; usize::MAX = la última.
     part: usize,
-    /// Por partes: hasta cuándo no se le hace caso a la rueda (el resto del mismo giro no salta otra parte).
-    part_lock: f64,
+    rest: WheelRest,
     /// Por partes: dónde cortar cada hoja (de arriba a abajo, en fracciones del alto).
     pub splits: HashMap<usize, Vec<(f32, f32)>>,
     /// Vertical: píxeles bajados dentro de la placa final (después de la última página).
@@ -254,7 +290,7 @@ impl Reader {
             cam_z: 1.0,
             cam_pan: Vec2::ZERO,
             part: 0,
-            part_lock: 0.0,
+            rest: WheelRest { held: true, until: now + 0.3, still: 0.0, seen: now },
             splits: HashMap::new(),
             extra: 0.0,
             finished_mark: false,
@@ -661,7 +697,6 @@ impl App {
             if parts_on {
                 if let Some(rd) = self.reader.as_mut() {
                     rd.wheel = -1000.0;
-                    rd.part_lock = 0.0;
                 }
             } else {
                 act = Act::Next;
@@ -671,7 +706,6 @@ impl App {
             if parts_on {
                 if let Some(rd) = self.reader.as_mut() {
                     rd.wheel = 1000.0;
-                    rd.part_lock = 0.0;
                 }
             } else {
                 act = Act::Prev;
@@ -707,6 +741,16 @@ impl App {
             self.music.set_volume(self.store.music_volume);
             self.mark_dirty();
         }
+        // recién cambiaste de hoja, de parte o de capítulo: la página se queda quieta hasta un giro nuevo
+        let turned = ui.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y != 0.0)));
+        let counts = self.reader.as_mut().is_none_or(|rd| {
+            let ready = rd.pages.is_some();
+            rd.rest.frame(t, turned, wheel != 0.0, ready)
+        });
+        if !counts {
+            ui.ctx().request_repaint();
+        }
+        let wheel = if counts { wheel } else { 0.0 };
         let mut v_finished = false;
         let mut v_go: Option<Act> = None;
         if vertical {
@@ -733,19 +777,16 @@ impl App {
                 let view = rd.view(dbl);
                 let total: usize = view.iter().map(|i| rd.parts_of(*i)).sum::<usize>().max(1);
                 let k = rd.part.min(total - 1);
-                // un giro de rueda = una parte: lo que sigue llegando del mismo giro (y de la inercia del
-                // touchpad) se descarta un ratito, si no se salteaba la parte de abajo y pasaba de hoja
+                // un giro de rueda = una parte (lo que sobra del mismo giro lo descarta `rest`)
                 // en la última parte, bajar dobla la punta como siempre (te avisa que vas a pasar de hoja)
                 let last_fwd = k + 1 >= total && rd.wheel < 0.0 && rd.wheel > -1000.0;
-                if t < rd.part_lock {
-                    rd.wheel = 0.0;
-                } else if last_fwd && self.store.page_anim >= 2 {
+                if last_fwd && self.store.page_anim >= 2 {
                     // lo maneja la punta de abajo
                 } else if k == 0 && rd.wheel > 0.0 && rd.wheel < 1000.0 && (self.store.page_anim == 3 || self.store.page_anim == 2 && !(dbl && view.len() == 2)) && rd.before(rd.first(dbl), dbl).is_some() {
                     // lo maneja la hoja que se inclina
                 } else if rd.wheel <= -50.0 {
                     rd.wheel = 0.0;
-                    rd.part_lock = t + 0.4;
+                    rd.rest.hold(t, 0.3);
                     if k + 1 < total {
                         rd.part = k + 1;
                     } else {
@@ -754,7 +795,7 @@ impl App {
                     }
                 } else if rd.wheel >= 50.0 {
                     rd.wheel = 0.0;
-                    rd.part_lock = t + 0.4;
+                    rd.rest.hold(t, 0.3);
                     if k > 0 {
                         rd.part = k - 1;
                     } else {
@@ -2480,6 +2521,7 @@ impl App {
 
     fn apply(&mut self, act: Act, t: f64) {
         let dbl = self.store.double_page && !self.store.vertical;
+        let (anim, by_parts) = (self.store.page_anim, self.store.parts && self.store.zoom <= 1.01);
         match act {
             Act::None => {}
             Act::Library => self.close_reader(),
@@ -2528,9 +2570,13 @@ impl App {
                     rd.card_time = t - 10.0;
                 }
                 let n = rd.len();
+                rd.wheel = 0.0;
                 if n == 0 {
                     return;
                 }
+                // la rueda no cuenta mientras dura el cambio (y, por partes, mientras la cámara se aleja y vuelve)
+                let turn = if anim >= 2 { FLIP_SECS + if anim == 2 { PEEL_SECS * (1.0 - peel.clamp(0.0, 1.0)) as f64 } else { 0.0 } } else { 0.45 };
+                rd.rest.hold(t, turn + if by_parts { PARTS_OUT + 0.3 } else { 0.0 });
                 let f = rd.first(dbl);
                 let (next, back) = (rd.after(f, dbl), rd.before(f, dbl));
                 if matches!(act, Act::Next) {
@@ -2562,7 +2608,6 @@ impl App {
                 }
                 rd.turn_time = t;
                 rd.turn_peel = peel;
-                rd.wheel = 0.0;
                 self.save_progress();
             }
         }
@@ -2775,6 +2820,31 @@ pub(crate) fn draw_icon(p: &egui::Painter, c: Pos2, name: &str) {
 mod partes_tests {
     use super::page_parts;
     use eframe::egui::{Color32, ColorImage};
+
+    #[test]
+    fn la_rueda_descansa_despues_de_pasar() {
+        // un giro largo que sigue 1 s después de pasar de hoja, con cuadros de 10 ms
+        let mut r = super::WheelRest { held: false, until: 0.0, still: 9.0, seen: 0.0 };
+        // `n` cuadros de 10 ms con la rueda quieta
+        let calm = |r: &mut super::WheelRest, t: f64, n: usize| (1..=n).any(|i| r.frame(t + i as f64 / 100.0, false, false, true));
+        assert!(r.frame(0.0, true, true, true));
+        r.hold(0.0, 0.6);
+        assert!((1..100).all(|i| !r.frame(i as f64 / 100.0, true, true, true)));
+        // la soltás: a los 0,18 s vuelve a contar
+        assert!(!calm(&mut r, 0.99, 17));
+        assert!(!r.frame(1.18, false, true, true), "el final suave del mismo giro no mueve la hoja");
+        assert!(r.frame(1.19, false, false, true));
+        // la soltás enseguida: igual espera a que termine la animación, y el primer giro nuevo cuenta entero
+        r.hold(2.0, 0.6);
+        assert!(!calm(&mut r, 2.0, 59));
+        assert!(r.frame(2.61, true, true, true));
+        // Panel se traba medio segundo en pleno giro: no es una pausa
+        r.hold(2.62, 0.0);
+        assert!(!r.frame(3.12, true, true, true));
+        // sin páginas todavía no cuenta
+        r.hold(4.0, 0.0);
+        assert!((0..100).all(|i| !r.frame(4.0 + i as f64 / 100.0, false, false, false)));
+    }
 
     #[test]
     fn corta_en_el_espacio_entre_vinetas() {
