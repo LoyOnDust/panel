@@ -20,21 +20,57 @@ pub(crate) fn agent() -> &'static ureq::Agent {
     })
 }
 
-/// Cada fuente dice cuánto esperar entre pedidos (por sitio).
+/// Quién pasa primero cuando un sitio hace esperar: lo de fondo (revisar capítulos nuevos, bajar para después),
+/// lo común, y lo que estás mirando ahora (buscar, abrir una ficha o un capítulo).
+pub const LOW: u8 = 0;
+pub const NORMAL: u8 = 1;
+pub const NOW: u8 = 2;
+
+thread_local! {
+    static PRIO: std::cell::Cell<u8> = const { std::cell::Cell::new(NORMAL) };
+}
+
+/// La prioridad de los pedidos de este hilo.
+pub fn set_prio(p: u8) {
+    PRIO.with(|c| c.set(p.min(NOW)));
+}
+
+pub fn prio() -> u8 {
+    PRIO.with(|c| c.get())
+}
+
+/// Lo que se sabe de un sitio: cuándo fue el último pedido y cuántos esperan de cada prioridad.
+#[derive(Default)]
+struct Site {
+    last: Option<Instant>,
+    waiting: [u32; 3],
+}
+
+/// Cada fuente dice cuánto esperar entre pedidos (por sitio). El turno no se reserva de antes: cada vez que se
+/// libera pasa el de más prioridad, así lo que buscás no queda detrás de una fila de revisiones.
 fn throttle(url: &str, ms: u64) {
     if ms == 0 {
         return;
     }
-    static LAST: OnceLock<Mutex<std::collections::HashMap<String, Instant>>> = OnceLock::new();
+    static SITES: OnceLock<Mutex<std::collections::HashMap<String, Site>>> = OnceLock::new();
     let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("").to_string();
-    let wait = {
-        let mut m = LAST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        let next = m.get(&host).map(|l| *l + Duration::from_millis(ms)).unwrap_or(now).max(now);
-        m.insert(host, next);
-        next - now
-    };
-    std::thread::sleep(wait);
+    let sites = || SITES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let (me, gap) = (prio() as usize, Duration::from_millis(ms));
+    sites().entry(host.clone()).or_default().waiting[me] += 1;
+    loop {
+        let wait = {
+            let mut m = sites();
+            let site = m.entry(host.clone()).or_default();
+            let left = site.last.map(|l| gap.saturating_sub(l.elapsed())).unwrap_or_default();
+            if left.is_zero() && site.waiting[me + 1..].iter().all(|n| *n == 0) {
+                site.waiting[me] -= 1;
+                site.last = Some(Instant::now());
+                return;
+            }
+            left.max(Duration::from_millis(30))
+        };
+        std::thread::sleep(wait);
+    }
 }
 
 /// Texto de una dirección cualquiera (con los encabezados de su fuente si es de alguna).
@@ -531,5 +567,33 @@ mod tests {
     #[test]
     fn strip() {
         assert_eq!(super::strip_html("Hola<br><br>mundo &amp; <i>todo</i>"), "Hola\n\nmundo & todo");
+    }
+}
+
+#[cfg(test)]
+mod prio_tests {
+    use super::*;
+
+    #[test]
+    fn lo_que_buscas_no_espera_detras_de_las_revisiones() {
+        // 12 revisiones de fondo en un sitio que pide 150 ms entre pedidos (casi 2 s de fila)
+        let url = "https://sitio-de-prueba/serie";
+        let ask = |p: u8| {
+            std::thread::spawn(move || {
+                set_prio(p);
+                throttle(url, 150);
+                Instant::now()
+            })
+        };
+        let low: Vec<_> = (0..12).map(|_| ask(LOW)).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        let mine = ask(NOW).join().unwrap();
+        assert!(mine - t < Duration::from_millis(400), "esperó {:?}", mine - t);
+        // las demás salen igual, y el sitio nunca recibe dos pedidos pegados
+        let mut all: Vec<Instant> = low.into_iter().map(|h| h.join().unwrap()).chain([mine]).collect();
+        all.sort();
+        assert!(*all.last().unwrap() > mine);
+        assert!(all.windows(2).all(|w| w[1] - w[0] >= Duration::from_millis(100)));
     }
 }

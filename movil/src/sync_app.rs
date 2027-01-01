@@ -184,7 +184,7 @@ impl App {
                     Some(i) => i,
                     None => {
                         self.store.series.push(store::Series { title: s.title.clone(), url: s.url.clone(), cover: s.cover.clone(), ..Default::default() });
-                        self.jobs.send(Job::Chapters { url: s.url.clone() });
+                        self.jobs.send_low(Job::Chapters { url: s.url.clone() });
                         self.store.series.len() - 1
                     }
                 }

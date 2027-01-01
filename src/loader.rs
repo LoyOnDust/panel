@@ -80,6 +80,10 @@ pub struct Loader {
     images: Sender<Job>,
     /// Lo que estás leyendo ahora (lista de páginas y páginas): fila propia, nunca espera detrás de portadas o WeebCentral.
     reader: Sender<Job>,
+    /// Lo que pediste recién (buscar, abrir una ficha, instalar una fuente).
+    now: Sender<Job>,
+    /// De fondo: revisar si hay capítulos nuevos. Con muchas series tarda minutos y no puede tapar a nadie.
+    checks: Sender<Job>,
     pub done: Receiver<Done>,
 }
 
@@ -93,12 +97,17 @@ impl Loader {
         let irx = Arc::new(Mutex::new(irx));
         let (rtx, rrx) = channel::<Job>();
         let rrx = Arc::new(Mutex::new(rrx));
+        let (ntx, nrx) = channel::<Job>();
+        let (ktx, crx) = channel::<Job>();
+        let (nrx, crx) = (Arc::new(Mutex::new(nrx)), Arc::new(Mutex::new(crx)));
         let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 4);
-        for k in 0..threads * 2 + 3 {
-            let rx = if k >= threads * 2 { rrx.clone() } else if k % 2 == 0 { jrx.clone() } else { irx.clone() };
+        let mut rows = vec![(rrx, 3, net::NOW), (nrx, 3, net::NOW), (crx, 2, net::LOW)];
+        rows.extend([(jrx, threads, net::NORMAL), (irx, threads, net::NORMAL)]);
+        for (rx, prio) in rows.iter().flat_map(|(rx, n, p)| (0..*n).map(move |_| (rx.clone(), *p))) {
             let dtx = dtx.clone();
             let ctx = ctx.clone();
             thread::spawn(move || loop {
+                net::set_prio(prio);
                 let job = match rx.lock() {
                     Ok(r) => match r.recv() {
                         Ok(j) => j,
@@ -130,16 +139,23 @@ impl Loader {
                 ctx.request_repaint();
             });
         }
-        Loader { jobs: jtx, images: itx, reader: rtx, done: drx }
+        Loader { jobs: jtx, images: itx, reader: rtx, now: ntx, checks: ktx, done: drx }
     }
 
     pub fn send(&self, job: Job) {
-        if matches!(job, Job::Pages { .. } | Job::Page { .. }) {
-            let _ = self.reader.send(job);
-            return;
-        }
-        let image = matches!(job, Job::CoverHd { .. } | Job::Cover { .. } | Job::CoverUrl { .. } | Job::CoverFile { .. } | Job::Url { .. });
-        let _ = if image { self.images.send(job) } else { self.jobs.send(job) };
+        let row = match job {
+            Job::Pages { .. } | Job::Page { .. } => &self.reader,
+            Job::CoverHd { .. } | Job::Cover { .. } | Job::CoverUrl { .. } | Job::CoverFile { .. } | Job::Url { .. } => &self.images,
+            Job::WcSearch { .. } | Job::Details { .. } | Job::RepoFetch { .. } | Job::SrcInstall { .. } => &self.now,
+            Job::WcChapters { .. } => &self.checks,
+            _ => &self.jobs,
+        };
+        let _ = row.send(job);
+    }
+
+    /// Para algo que normalmente va de fondo pero que esta vez estás esperando.
+    pub fn send_now(&self, job: Job) {
+        let _ = self.now.send(job);
     }
 }
 

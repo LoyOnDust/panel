@@ -1660,8 +1660,17 @@ pub fn from_all(each: impl Fn(&Spec) -> Option<Result<Vec<Item>, String>> + Sync
     let mut specs = installed();
     let main = main().map(|m| m.id).unwrap_or_default();
     specs.sort_by_key(|s| s.id != main);
+    let (each, prio) = (&each, crate::net::prio());
     let results: Vec<Result<Vec<Item>, String>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = specs.iter().map(|s| sc.spawn(|| each(s))).collect();
+        let hs: Vec<_> = specs
+            .iter()
+            .map(|s| {
+                sc.spawn(move || {
+                    crate::net::set_prio(prio);
+                    each(s)
+                })
+            })
+            .collect();
         hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     });
     let mut first_err = None;

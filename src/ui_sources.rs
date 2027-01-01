@@ -197,7 +197,7 @@ impl App {
             return;
         }
         self.store.web_series.push(WebSeries { title: crate::sources::clean_title(&it.title, &it.url), url: it.url.clone(), cover: it.cover.clone(), chapters: vec![], checked: 0 });
-        self.loader.send(Job::WcChapters { url: it.url.clone() });
+        self.loader.send_now(Job::WcChapters { url: it.url.clone() });
         self.loader.send(Job::WcAniId { url: it.url.clone() });
         self.save_now();
         self.rescan();

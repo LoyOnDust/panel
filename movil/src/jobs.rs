@@ -71,6 +71,7 @@ pub struct Jobs {
     page_tx: Sender<Job>,
     net_tx: Sender<Job>,
     now_tx: Sender<Job>,
+    low_tx: Sender<Job>,
     pub rx: Receiver<Done>,
 }
 
@@ -330,7 +331,7 @@ fn failed(job: &Job) -> Option<Done> {
     })
 }
 
-fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
+fn pool(n: usize, prio: u8, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..n {
@@ -338,6 +339,7 @@ fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
         let done = done.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || loop {
+            net::set_prio(prio);
             let job = match rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
                 Ok(j) => j,
                 Err(_) => return,
@@ -359,16 +361,29 @@ fn pool(n: usize, ctx: &egui::Context, done: Sender<Done>) -> Sender<Job> {
 impl Jobs {
     pub fn new(ctx: &egui::Context) -> Self {
         let (dtx, rx) = channel();
-        Jobs { img_tx: pool(4, ctx, dtx.clone()), page_tx: pool(3, ctx, dtx.clone()), net_tx: pool(3, ctx, dtx.clone()), now_tx: pool(2, ctx, dtx), rx }
+        Jobs {
+            img_tx: pool(4, net::NORMAL, ctx, dtx.clone()),
+            page_tx: pool(3, net::NOW, ctx, dtx.clone()),
+            net_tx: pool(3, net::NORMAL, ctx, dtx.clone()),
+            low_tx: pool(2, net::LOW, ctx, dtx.clone()),
+            now_tx: pool(4, net::NOW, ctx, dtx),
+            rx,
+        }
     }
 
     pub fn send(&self, j: Job) {
         let _ = match j {
             Job::Img { ref key, .. } if key.starts_with("pg:") => self.page_tx.send(j),
             Job::Img { .. } => self.img_tx.send(j),
+            Job::Browse { .. } | Job::Chapters { .. } | Job::RepoFetch { .. } | Job::Install { .. } => self.now_tx.send(j),
             Job::Pages { .. } | Job::Folder { .. } | Job::Details { .. } | Job::AniToken { .. } | Job::AniSet { .. } => self.now_tx.send(j),
             _ => self.net_tx.send(j),
         };
+    }
+
+    /// De fondo (revisar si hay capítulos nuevos): no le saca el turno a lo que estás mirando.
+    pub fn send_low(&self, j: Job) {
+        let _ = self.low_tx.send(j);
     }
 }
 

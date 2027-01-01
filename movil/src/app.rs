@@ -697,7 +697,7 @@ impl App {
         let now = store::now();
         for s in self.store.series.iter().filter(|s| !s.url.starts_with("local:")) {
             if now.saturating_sub(s.checked) > 3 * 3600 || s.chapters.is_empty() {
-                self.jobs.send(Job::Chapters { url: s.url.clone() });
+                self.jobs.send_low(Job::Chapters { url: s.url.clone() });
             }
         }
     }

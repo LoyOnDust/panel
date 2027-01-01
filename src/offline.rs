@@ -272,7 +272,10 @@ impl Offline {
         let (tx, rx) = channel::<Plan>();
         let status = Arc::new(Mutex::new(Status::default()));
         let st = status.clone();
-        std::thread::spawn(move || worker(rx, st, ctx));
+        std::thread::spawn(move || {
+            crate::net::set_prio(crate::net::LOW);
+            worker(rx, st, ctx)
+        });
         Offline { tx, status }
     }
 
